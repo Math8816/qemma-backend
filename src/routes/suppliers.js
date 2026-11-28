@@ -41,19 +41,9 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         s.id,
-         s.name,
-         s.phone,
-         s.email,
-         s.address,
-         s.category_id,
-         s.balance,
-         s.opening_balance,
-         s.total_paid,
-         s.tenant_id,
-         s.organization_id,
-         s.created_at,
-         s.updated_at,
+         s.id, s.name, s.phone, s.email, s.address, s.category_id,
+         s.balance, s.opening_balance, s.total_paid,
+         s.tenant_id, s.organization_id, s.created_at, s.updated_at,
          c.name AS category_name,
          c.color AS category_color
        FROM suppliers s
@@ -84,10 +74,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT 
-         s.*,
-         c.name AS category_name,
-         c.color AS category_color
+      `SELECT s.*, c.name AS category_name, c.color AS category_color
        FROM suppliers s
        LEFT JOIN categories c ON c.id = s.category_id
        WHERE s.id = $1`,
@@ -137,10 +124,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const {
-      name, phone, email, address,
-      category_id, opening_balance,
-    } = req.body;
+    const { name, phone, email, address, category_id, opening_balance } = req.body;
 
     if (!name || name.trim() === '') {
       client.release();
@@ -157,14 +141,10 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
     const openingBal = Number(opening_balance) || 0;
 
-    // ═══════════════════════════════════════════════════════════
-    //  🔐 Transaction: مورد + قيد افتتاحي
-    // ═══════════════════════════════════════════════════════════
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
 
-    // ─── 1. إنشاء المورد ───
     const supResult = await client.query(
       `INSERT INTO suppliers
          (name, phone, email, address, category_id,
@@ -173,28 +153,16 @@ router.post('/rls', optionalAuth, async (req, res) => {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
        RETURNING *`,
       [
-        name.trim(),
-        phone || null,
-        email || null,
-        address || null,
-        category_id || null,
-        openingBal,
-        openingBal,
-        0,
-        tenantId,
-        organizationId,
+        name.trim(), phone || null, email || null, address || null,
+        category_id || null, openingBal, openingBal, 0, tenantId, organizationId,
       ]
     );
 
     const supplier = supResult.rows[0];
 
-    // ─── 2. قيد الرصيد الافتتاحي ───
     if (openingBal !== 0) {
-      let debit = 0;
-      let credit = 0;
+      let debit = 0, credit = 0;
       const numAmount = Math.abs(openingBal);
-
-      // supplier: موجب = علينا له (credit)
       if (openingBal > 0) credit = numAmount;
       else debit = numAmount;
 
@@ -206,11 +174,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
          VALUES ($1, $2, $3, 'supplier', 'opening', NULL, NULL,
                  $4, $5, $6, $7, $8)`,
         [
-          tenantId,
-          organizationId,
-          supplier.id,
-          debit,
-          credit,
+          tenantId, organizationId, supplier.id, debit, credit,
           `رصيد افتتاحي - ${supplier.name}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({ source: 'opening_balance' }),
@@ -221,10 +185,8 @@ router.post('/rls', optionalAuth, async (req, res) => {
     await client.query('COMMIT');
 
     await req.audit({
-      action: 'create',
-      tableName: 'suppliers',
-      recordId: supplier.id,
-      newData: supplier,
+      action: 'create', tableName: 'suppliers',
+      recordId: supplier.id, newData: supplier,
     });
 
     res.status(201).json({ ok: true, data: supplier });
@@ -239,6 +201,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  PUT /api/suppliers/rls/:id — تحديث (مع RLS)
+//  ✅ يدعم opening_balance + يُحدّث balance + قيد adjustment
 // ═══════════════════════════════════════════════
 router.put('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -247,7 +210,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const { name, phone, email, address, category_id } = req.body;
+    const { name, phone, email, address, category_id, opening_balance } = req.body;
 
     if (!name || name.trim() === '') {
       return res.status(400).json({ ok: false, error: 'name is required' });
@@ -263,33 +226,64 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Supplier not found or access denied' });
     }
 
+    const oldSupplier = oldResult.rows[0];
+
+    const hasOpeningBalance = opening_balance !== undefined && opening_balance !== null;
+    const oldOpeningBal = Number(oldSupplier.opening_balance) || 0;
+    const newOpeningBal = hasOpeningBalance ? Number(opening_balance) || 0 : oldOpeningBal;
+
+    const openingDiff = hasOpeningBalance
+      ? Math.round((newOpeningBal - oldOpeningBal) * 100) / 100
+      : 0;
+
+    const oldBalance = Number(oldSupplier.balance) || 0;
+    const newBalance = Math.round((oldBalance + openingDiff) * 100) / 100;
+
     const result = await queryAsUser(
       user,
       `UPDATE suppliers
-       SET name = $1,
-           phone = $2,
-           email = $3,
-           address = $4,
-           category_id = $5,
+       SET name = $1, phone = $2, email = $3, address = $4,
+           category_id = $5, opening_balance = $6, balance = $7,
            updated_at = NOW()
-       WHERE id = $6
+       WHERE id = $8
        RETURNING *`,
       [
-        name.trim(),
-        phone || null,
-        email || null,
-        address || null,
-        category_id || null,
-        req.params.id,
+        name.trim(), phone || null, email || null, address || null,
+        category_id || null, newOpeningBal, newBalance, req.params.id,
       ]
     );
 
+    if (hasOpeningBalance && openingDiff !== 0) {
+      const debit = openingDiff < 0 ? Math.abs(openingDiff) : 0;
+      const credit = openingDiff > 0 ? openingDiff : 0;
+
+      await queryAsUser(
+        user,
+        `INSERT INTO ledger_entries
+          (tenant_id, organization_id, account_id, account_type,
+           entry_type, reference_id, reference_number,
+           debit, credit, description, entry_date, metadata)
+         VALUES ($1, $2, $3, 'supplier', 'adjustment', NULL, NULL,
+                 $4, $5, $6, $7, $8)`,
+        [
+          user.tenant_id, user.organization_id || null, req.params.id,
+          debit, credit,
+          `تصحيح رصيد افتتاحي - ${oldSupplier.name}: ${oldOpeningBal.toFixed(2)} → ${newOpeningBal.toFixed(2)}`,
+          new Date().toISOString().split('T')[0],
+          JSON.stringify({
+            source: 'opening_balance_update',
+            old_balance: oldOpeningBal,
+            new_balance: newOpeningBal,
+            difference: openingDiff,
+          }),
+        ]
+      );
+    }
+
     await req.audit({
-      action: 'update',
-      tableName: 'suppliers',
+      action: 'update', tableName: 'suppliers',
       recordId: result.rows[0].id,
-      oldData: oldResult.rows[0],
-      newData: result.rows[0],
+      oldData: oldSupplier, newData: result.rows[0],
     });
 
     res.json({ ok: true, data: result.rows[0] });
@@ -309,12 +303,9 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    // ─── 1. تحقق من وجود المورد + الرصيد ───
     const checkRes = await queryAsUser(
       user,
-      `SELECT id, balance, name 
-       FROM suppliers 
-       WHERE id = $1 AND is_active = true`,
+      `SELECT id, balance, name FROM suppliers WHERE id = $1 AND is_active = true`,
       [req.params.id]
     );
 
@@ -325,7 +316,6 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     const supplier = checkRes.rows[0];
     const balance = Number(supplier.balance) || 0;
 
-    // ─── 2. منع الحذف إذا فيه رصيد ───
     if (Math.abs(balance) > 0.01) {
       return res.status(409).json({
         ok: false,
@@ -334,23 +324,18 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       });
     }
 
-    // ─── 3. Soft Delete ───
     const result = await queryAsUser(
       user,
       `UPDATE suppliers
-       SET is_active = false,
-           deleted_at = NOW(),
-           updated_at = NOW()
+       SET is_active = false, deleted_at = NOW(), updated_at = NOW()
        WHERE id = $1
        RETURNING *`,
       [req.params.id]
     );
 
     await req.audit({
-      action: 'soft_delete',
-      tableName: 'suppliers',
-      recordId: result.rows[0].id,
-      oldData: result.rows[0],
+      action: 'soft_delete', tableName: 'suppliers',
+      recordId: result.rows[0].id, oldData: result.rows[0],
     });
 
     res.json({ ok: true, deleted: result.rows[0], soft: true });
