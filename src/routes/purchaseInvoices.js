@@ -11,6 +11,7 @@ const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { recordMovement } = require('../services/inventorySync');
+const { notifyAdmins } = require('../services/notificationService');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -304,6 +305,20 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
       newData: invoice,
     });
 
+    // 🔔 إشعار لمديري المحل
+    try {
+      await notifyAdmins({
+        tenantId,
+        organizationId: user.organization_id || null,
+        title: '📦 فاتورة شراء جديدة',
+        message: `${invoice_number} — ${Number(total).toFixed(2)} ر.ع${supplier_name ? ` — من ${supplier_name}` : ''}`,
+        type: 'info',
+        link: '/store/purchase',
+      });
+    } catch (notifErr) {
+      console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+    }
+
     res.status(201).json({ ok: true, data: invoice });
   } catch (err) {
     await client.query('ROLLBACK');
@@ -354,6 +369,20 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     if (result.rows.length === 0) {
       return res.status(404).json({ ok: false, error: 'Invoice not found or access denied' });
+    }
+
+    // 🔔 إشعار تحديث
+    try {
+      await notifyAdmins({
+        tenantId: user.tenant_id,
+        organizationId: user.organization_id || null,
+        title: '📝 تحديث فاتورة مشتريات',
+        message: `${result.rows[0].invoice_number} — ${result.rows[0].status || 'updated'}`,
+        type: 'info',
+        link: '/store/purchase',
+      });
+    } catch (notifErr) {
+      console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
     }
 
     res.json({ ok: true, data: result.rows[0] });

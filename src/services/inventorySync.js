@@ -2,6 +2,8 @@
 //  src/services/inventorySync.js
 // ═══════════════════════════════════════════════════════════
 
+const { notifyAdmins } = require('./notificationService');
+
 async function recordMovement(client, params) {
   const {
     tenantId,
@@ -111,6 +113,46 @@ async function recordMovement(client, params) {
        AND unit_id = $4`,
     [newQty, tenantId, productId, unitId]
   );
+
+    // ═══════════════════════════════════════════════════════════
+  //  🔔 إشعارات المخزون
+  // ═══════════════════════════════════════════════════════════
+  try {
+    const minQtyRes = await client.query(
+      `SELECT min_quantity FROM product_units
+       WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3`,
+      [tenantId, productId, unitId]
+    );
+    const minQuantity = Number(minQtyRes.rows[0]?.min_quantity) || 0;
+
+    // فقط للحركات التي تُنقص المخزون
+    if (changeAmount < 0 && minQuantity > 0) {
+      // ❌ نفد المخزون
+      if (newQty <= 0) {
+        await notifyAdmins({
+          tenantId,
+          organizationId,
+          title: '❌ نفد المخزون',
+          message: `${productName || 'منتج'} — نفد تماماً`,
+          type: 'error',
+          link: '/store/inventory',
+        });
+      }
+      // ⚠️ مخزون منخفض (تجاوز الحد الأدنى)
+      else if (newQty <= minQuantity && previousQty > minQuantity) {
+        await notifyAdmins({
+          tenantId,
+          organizationId,
+          title: '⚠️ مخزون منخفض',
+          message: `${productName || 'منتج'} — تبقى ${newQty} ${unitName || ''} (الحد الأدنى: ${minQuantity})`,
+          type: 'warning',
+          link: '/store/inventory',
+        });
+      }
+    }
+  } catch (notifErr) {
+    console.warn('⚠️ Stock notification failed (non-fatal):', notifErr.message);
+  }
 
   return {
     previousQty,

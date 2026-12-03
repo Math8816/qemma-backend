@@ -11,6 +11,7 @@ const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { recordMovement } = require('../services/inventorySync');
+const { notifyAdmins } = require('../services/notificationService');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -297,6 +298,20 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
       newData: result.rows[0],
     });
 
+    // 🔔 إشعار مرتجع جديد (يُطبَّق عند الاعتماد فقط — لكن نُعلم بإنشائه)
+    try {
+      await notifyAdmins({
+        tenantId,
+        organizationId: organizationId || null,
+        title: type === 'sales_return' ? '↩️ مرتجع مبيعات جديد' : '↩️ مرتجع مشتريات جديد',
+        message: `${return_number} — ${Number(total || 0).toFixed(2)} ر.ع — ${status || 'pending'}`,
+        type: 'info',
+        link: '/store/returns',
+      });
+    } catch (notifErr) {
+  console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+    }
+
     res.status(201).json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('POST /returns/rls error:', err.message);
@@ -574,6 +589,38 @@ router.put('/rls/:id/status', optionalAuth, async (req, res) => {
       oldData: { status: previousStatus },
       newData: { status },
     });
+
+    // 🔔 إشعار اعتماد / إلغاء
+    try {
+      const isApproved = status === 'approved';
+      const isRejected = status === 'rejected';
+      const isSalesReturn = returnData.type === 'sales_return';
+      const returnTypeLabel = isSalesReturn ? 'مرتجع مبيعات' : 'مرتجع مشتريات';
+
+      let title = '';
+      let notifType = 'info';
+
+      if (isApproved) {
+        title = `✅ اعتماد ${returnTypeLabel}`;
+        notifType = 'success';
+      } else if (isRejected) {
+        title = `❌ إلغاء ${returnTypeLabel}`;
+        notifType = 'error';
+      } else {
+        title = `📝 تعديل حالة ${returnTypeLabel}`;
+      }
+
+      await notifyAdmins({
+        tenantId,
+        organizationId: user.organization_id || null,
+        title,
+        message: `${returnData.return_number} — ${Number(returnData.total || 0).toFixed(2)} ر.ع`,
+        type: notifType,
+        link: '/store/returns',
+      });
+    } catch (notifErr) {
+      console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+    }
 
     res.json({ ok: true, data: updateRes.rows[0] });
   } catch (err) {
