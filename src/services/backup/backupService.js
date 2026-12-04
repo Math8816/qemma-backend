@@ -1,11 +1,13 @@
 // src/services/backup/backupService.js
 // ═══════════════════════════════════════════════════════════
 //  🎯 Backup Service — منطق النسخ (generic)
+//  ✅ الاستعادة ذرّية: معاملة واحدة، أو تراجع كامل
 // ═══════════════════════════════════════════════════════════
 
 const crypto = require('crypto');
 const backupStorage = require('./index');
 const { queryAsUser } = require('../../db-rls');
+const pool = require('../../db');
 
 const TENANT_TABLES = [
   'users', 'branches', 'units', 'categories', 'companies',
@@ -126,32 +128,56 @@ async function createBackup(user, scopeId, scopeType, metadata = {}) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📥 Restore Backup
+//  📥 Restore Backup — ذرّية بالكامل
 // ═══════════════════════════════════════════════════════════
 async function restoreBackup(user, backupId, scopeId, scopeType) {
-  // 1. Load
+  // 1. تحميل والتحقق قبل أي حذف
   const { data: backupData, metadata } = await backupStorage.load(backupId);
 
+  if (!backupData || typeof backupData !== 'object') {
+    throw new Error('Invalid backup payload');
+  }
   if (backupData.scope_id !== scopeId) {
     throw new Error('Backup scope mismatch');
   }
-
-  // 2. Get tenantIds
-  let tenantIds = [scopeId];
-  if (scopeType === 'organization') {
-    const r = await queryAsUser(
-      user,
-      `SELECT id FROM tenants WHERE organization_id = $1`,
-      [scopeId]
-    );
-    tenantIds = (r.rows || []).map((t) => t.id);
+  if (!backupData.tables || typeof backupData.tables !== 'object') {
+    throw new Error('Invalid backup payload');
   }
 
-  // 3. Delete (reverse order)
-  const reverseTables = [...TENANT_TABLES].reverse();
-  for (const table of reverseTables) {
-    if (table === 'users') continue;
-    try {
+  const client = await pool.connect();
+  let totalInserted = 0;
+
+  try {
+    await client.query('BEGIN');
+
+    // ─── سياق RLS داخل نفس المعاملة ───
+    await client.query('SET LOCAL role TO authenticated');
+    await client.query("SELECT set_config('request.jwt.claim.role', $1, true)", ['authenticated']);
+    if (user?.sub) {
+      await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [user.sub]);
+    }
+    if (user?.tenant_id) {
+      await client.query("SELECT set_config('request.jwt.claim.tenant_id', $1, true)", [user.tenant_id]);
+    }
+    if (user?.organization_id) {
+      await client.query("SELECT set_config('request.jwt.claim.organization_id', $1, true)", [user.organization_id]);
+    }
+
+    // 2. Get tenantIds
+    let tenantIds = [scopeId];
+    if (scopeType === 'organization') {
+      const r = await client.query(
+        `SELECT id FROM tenants WHERE organization_id = $1`,
+        [scopeId]
+      );
+      tenantIds = (r.rows || []).map((t) => t.id);
+    }
+
+    // 3. Delete (reverse order)
+    const reverseTables = [...TENANT_TABLES].reverse();
+    for (const table of reverseTables) {
+      if (table === 'users') continue;
+
       let sql, params;
       if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
         sql = `DELETE FROM ${table} WHERE organization_id = $1`;
@@ -164,22 +190,17 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
         sql = `DELETE FROM ${table} WHERE tenant_id = $1`;
         params = [scopeId];
       }
-      await queryAsUser(user, sql, params);
-    } catch (err) {
-      console.warn(`⚠️ delete ${table}:`, err.message);
+      await client.query(sql, params);
     }
-  }
 
-  // 4. Insert (normal order)
-  let totalInserted = 0;
-  for (const table of TENANT_TABLES) {
-    const rows = backupData.tables[table] || [];
-    if (rows.length === 0) continue;
+    // 4. Insert (normal order)
+    for (const table of TENANT_TABLES) {
+      const rows = backupData.tables[table] || [];
+      if (rows.length === 0) continue;
 
-    // ─── users: UPSERT ───
-    if (table === 'users') {
-      for (const row of rows) {
-        try {
+      // ─── users: UPSERT ───
+      if (table === 'users') {
+        for (const row of rows) {
           const fields = Object.keys(row);
           const values = fields.map((f) => row[f]);
           const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
@@ -188,26 +209,21 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
             .map((f) => `${f} = EXCLUDED.${f}`)
             .join(', ');
 
-          await queryAsUser(
-            user,
+          await client.query(
             `INSERT INTO users (${fields.join(', ')})
              VALUES (${placeholders})
              ON CONFLICT (id) DO UPDATE SET ${updates}`,
             values
           );
           totalInserted++;
-        } catch (e) {
-          console.warn(`⚠️ upsert user:`, e.message);
         }
+        continue;
       }
-      continue;
-    }
 
-    // ─── جداول أخرى: Bulk INSERT ───
-    const CHUNK_SIZE = 100;
-    for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
-      const chunk = rows.slice(i, i + CHUNK_SIZE);
-      try {
+      // ─── جداول أخرى: Bulk INSERT ───
+      const CHUNK_SIZE = 100;
+      for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+        const chunk = rows.slice(i, i + CHUNK_SIZE);
         const fields = Object.keys(chunk[0]);
         const allValues = [];
         const valueGroups = [];
@@ -220,18 +236,22 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
           valueGroups.push(`(${rowPlaceholders.join(', ')})`);
         }
 
-        await queryAsUser(
-          user,
+        await client.query(
           `INSERT INTO ${table} (${fields.join(', ')})
            VALUES ${valueGroups.join(', ')}
            ON CONFLICT (id) DO NOTHING`,
           allValues
         );
         totalInserted += chunk.length;
-      } catch (err) {
-        console.warn(`⚠️ bulk insert ${table} failed`);
       }
     }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
 
   return {

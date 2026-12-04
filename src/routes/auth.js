@@ -605,7 +605,9 @@ router.post('/recover', validate(recoverSchema), async (req, res) => {
 
     if (rows.length > 0) {
       const user = rows[0];
-      const code = String(Math.floor(100000 + Math.random() * 900000));
+      // ✅ مولّد آمن تشفيريًا + تخزين الهاش فقط
+      const code = String(crypto.randomInt(100000, 1000000));
+      const codeHash = crypto.createHash('sha256').update(code).digest('hex');
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
 
       await pool.query(
@@ -616,10 +618,25 @@ router.post('/recover', validate(recoverSchema), async (req, res) => {
       await pool.query(
         `INSERT INTO password_resets (user_id, email, code, expires_at)
          VALUES ($1, $2, $3, $4)`,
-        [user.id, user.email, code, expiresAt]
+        [user.id, user.email, codeHash, expiresAt]
       );
 
-      console.log(`\n📧 PASSWORD RESET for ${user.email}\n   Code: ${code}\n`);
+      // ✅ إرسال الكود بالبريد — لا يُطبع في السجلات أبدًا
+      try {
+        await sendEmail({
+          to: user.email,
+          subject: 'إعادة تعيين كلمة المرور — Qemma',
+          text: `رمز إعادة تعيين كلمة المرور: ${code}\nالرمز صالح لمدة 15 دقيقة ولا يجب مشاركته مع أي شخص.`,
+          html: `<div dir="rtl" style="font-family:sans-serif">
+            <p>طلب إعادة تعيين كلمة المرور لحسابك في <b>Qemma</b>.</p>
+            <p>رمز التحقق:</p>
+            <p style="font-size:26px;letter-spacing:6px;font-weight:bold">${code}</p>
+            <p>الرمز صالح لمدة 15 دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة.</p>
+          </div>`,
+        });
+      } catch (mailErr) {
+        console.error('❌ Reset email failed:', mailErr.message);
+      }
     }
 
     res.json({ message: 'If the email is registered, a reset code has been sent.' });
@@ -636,6 +653,7 @@ router.post('/verify', validate(verifySchema), async (req, res) => {
   try {
     const { email, code } = req.body || {};
     const normalizedCode = String(code).trim();
+    const codeHash = crypto.createHash('sha256').update(normalizedCode).digest('hex');
 
     const { rows } = await pool.query(
       `SELECT pr.id, pr.user_id, pr.code, pr.expires_at, pr.used_at, u.email
@@ -643,7 +661,7 @@ router.post('/verify', validate(verifySchema), async (req, res) => {
        JOIN users u ON u.id = pr.user_id
        WHERE pr.email = $1 AND pr.code = $2
        ORDER BY pr.created_at DESC LIMIT 1`,
-      [email.toLowerCase().trim(), normalizedCode]
+      [email.toLowerCase().trim(), codeHash]
     );
 
     if (!rows.length) {

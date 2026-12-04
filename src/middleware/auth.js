@@ -32,7 +32,8 @@ function requireAuth(req, res, next) {
     req.user = jwt.verify(token, JWT_SECRET);
     next();
   } catch (err) {
-    res.status(401).json({ ok: false, error: 'Invalid token: ' + err.message });
+    // لا نكشف سبب فشل التوكن
+    res.status(401).json({ ok: false, error: 'invalid_token' });
   }
 }
 

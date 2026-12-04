@@ -107,6 +107,15 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
   try {
     if (!requireAuth(req, res)) return;
 
+    // ⚠️ الاستعادة تحذف البيانات الحالية — تأكيد صريح إلزامي
+    if (req.body?.confirm !== true) {
+      return res.status(400).json({
+        ok: false,
+        error: 'confirmation_required',
+        message: 'أرسل { "confirm": true } لتأكيد استعادة النسخة (سيتم استبدال البيانات الحالية)',
+      });
+    }
+
     const allowed = await checkBackupAllowed(req.user);
     if (!allowed) {
       return res.status(403).json({ ok: false, error: 'Backup requires paid plan' });
@@ -169,6 +178,11 @@ router.get('/download/:id', optionalAuth, async (req, res) => {
 
     const { data, metadata } = await backupStorage.load(id);
 
+    // ⭐ التحقق من الملكية: النسخة يجب أن تخص نطاق الطالب
+    if (!data || data.scope_id !== scopeId) {
+      return res.status(404).json({ ok: false, error: 'Backup not found' });
+    }
+
     const fileName = `backup-${id}.json`;
     res.set('Content-Type', 'application/json');
     res.set('Content-Disposition', `attachment; filename="${fileName}"`);
@@ -191,6 +205,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     if (!requireAuth(req, res)) return;
 
     const { id } = req.params;
+    const { id: scopeId, type: scopeType } = getScope(req);
 
     // ⭐ تحقق مبكر
     if (!id || id === 'undefined' || id === 'null') {
@@ -199,6 +214,12 @@ router.delete('/:id', optionalAuth, async (req, res) => {
 
     const exists = await backupStorage.exists(id);
     if (!exists) {
+      return res.status(404).json({ ok: false, error: 'Backup not found' });
+    }
+
+    // ⭐ التحقق من الملكية قبل الحذف
+    const scope = await backupStorage.scopeOf(id);
+    if (!scope || scope.scope_type !== scopeType || scope.scope_id !== scopeId) {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
 

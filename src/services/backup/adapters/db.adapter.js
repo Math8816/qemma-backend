@@ -193,11 +193,29 @@ async function cleanup(scopeType, scopeId, keepCount = 10) {
   return { deleted: rowCount };
 }
 
+// ═══════════════════════════════════════════════════════════
+//  🔎 Scope Of — لعمليات التحقق من الملكية
+// ═══════════════════════════════════════════════════════════
+async function scopeOf(id) {
+  try {
+    if (!id || id === 'undefined' || id === 'null') return null;
+    const { rows } = await pool.query(
+      'SELECT scope_type, scope_id FROM backups WHERE id = $1',
+      [id]
+    );
+    return rows[0] || null;
+  } catch (err) {
+    if (err.code === '22P02') return null;
+    throw err;
+  }
+}
+
 module.exports = {
   save,
   load,
   list,
   delete: remove,
   exists,
+  scopeOf,
   cleanup,
 };

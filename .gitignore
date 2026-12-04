@@ -62,6 +62,10 @@ desktop.ini
 *.dump
 *.sqlite
 
+# ─── Migrations (تُرفع للمستودع) ───
+!migrations/
+!migrations/*.sql
+
 # ─── Temporary ───
 tmp/
 temp/

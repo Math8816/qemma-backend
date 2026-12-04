@@ -9,6 +9,9 @@
     "hash-passwords": "node scripts/hash-passwords.js",
     "migrate": "node scripts/apply-migrations.js",
     "verify:security": "node scripts/verify-security.js",
+    "db:role": "node scripts/provision-db-role.js",
+    "db:check": "node scripts/check-db-roles.js",
+    "test": "node tests/all.test.js",
     "cy:open": "cypress open",
     "cy:run": "cypress run",
     "cy:headless": "cypress run --headless"

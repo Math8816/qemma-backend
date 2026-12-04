@@ -30,6 +30,7 @@ module.exports = {
   list: (...args) => adapter.list(...args),
   delete: (...args) => adapter.delete(...args),
   exists: (...args) => adapter.exists(...args),
+  scopeOf: (...args) => adapter.scopeOf(...args),
   cleanup: (...args) => adapter.cleanup(...args),
   config,
 };

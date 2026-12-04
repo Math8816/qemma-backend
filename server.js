@@ -2,6 +2,8 @@
 //  Imports
 // ═══════════════════════════════════════════════
 require('./src/config/env');   // ← التحقق من متغيرات البيئة أولاً
+const requestId = require('./src/middleware/requestId');
+const errorEnvelope = require('./src/middleware/errorEnvelope');
 const logger = require('./src/utils/logger');
 const { initSentry, captureException, setUser } = require('./src/utils/sentry');
 const twoFactorRouter = require('./src/routes/twoFactor');
@@ -116,6 +118,12 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(optionalAuth);
 
 // ═══════════════════════════════════════════════
+//  Request ID + Error Envelope
+// ═══════════════════════════════════════════════
+app.use(requestId);
+app.use(errorEnvelope);
+
+// ═══════════════════════════════════════════════
 //  Logger
 // ═══════════════════════════════════════════════
 app.use((req, res, next) => {
@@ -186,11 +194,41 @@ app.get('/db-check', async (_req, res) => {
 });
 
 // ═══════════════════════════════════════════════
+//  Sensitive Limiter (verify / 2fa)
+// ═══════════════════════════════════════════════
+const sensitiveLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 10 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'too_many_requests',
+    error_description: 'Too many verification attempts. Try again later.',
+  },
+});
+
+// ═══════════════════════════════════════════════
 //  Auth Routes (مع Rate Limiters)
 // ═══════════════════════════════════════════════
 app.use('/auth/v1/token', authLimiter);
 app.use('/auth/v1/signup', signupLimiter);
 app.use('/auth/v1/recover', recoveryLimiter);
+app.use('/auth/v1/verify', sensitiveLimiter);
+app.use('/auth/v1/2fa/verify-login', sensitiveLimiter);
+// حد مستقل للتسجيل التجريبي: يمنع إنشاء آلاف الحسابات دون تقييد العرض
+app.use(
+  '/auth/v1/trial-signup',
+  rateLimit({
+    windowMs: 60 * 60 * 1000,
+    max: process.env.NODE_ENV === 'production' ? 20 : 200,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: {
+      error: 'too_many_requests',
+      error_description: 'Too many trial signups from this address. Try again later.',
+    },
+  })
+);
 app.use('/auth/v1', authRouter);
 app.use('/auth/v1/2fa', twoFactorRouter);
 app.use('/api/sync', syncRouter);
@@ -274,14 +312,16 @@ app.use((err, req, res, _next) => {
   }
 
   // ─── Internal Server Errors (5xx) ───
-  captureException(err, { url: req.url, method: req.method });
-  logger.logError(err, { url: req.url, method: req.method });
+  captureException(err, { url: req.url, method: req.method, request_id: req.id });
+  logger.logError(err, { url: req.url, method: req.method, request_id: req.id });
 
-  const isDev = process.env.NODE_ENV !== 'production';
+  // التفاصيل تُحذف تلقائيًا من الرد عبر errorEnvelope إلا إذا فُعّل
+  // ALLOW_ERROR_DETAILS=true صراحةً في بيئة تطوير
+  const isDev = process.env.NODE_ENV === 'development';
   res.status(err.statusCode || 500).json({
     ok: false,
     error: 'internal_server_error',
-    message: 'حدث خطأ داخلي في السيرفر',
+    message: 'حدث خطأ داخلي في الخادم',
     ...(isDev && {
       details: err.message,
       stack: err.stack,

@@ -12,6 +12,7 @@ const { auditMiddleware } = require('../middleware/audit');
 const { recordMovement } = require('../services/inventorySync');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { notifyAdmins } = require('../services/notificationService');
+const { computeTotals, money } = require('../utils/money');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -122,8 +123,8 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
       invoice_number,
       customer_id, customer_name, customer_phone, sales_rep_id,
       price_type, previous_balance,
-      subtotal, discount = 0, tax = 0, total,
-      paid = 0, remaining,
+      discount = 0, tax = 0,
+      paid = 0,
       date, notes,
       items = [],
     } = req.body;
@@ -134,6 +135,19 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     if (!Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ ok: false, error: 'items are required' });
     }
+
+    // ✅ الإجماليات تُحسب على الخادم من البنود — لا تُقبل من العميل
+    let totals;
+    try {
+      totals = computeTotals(items, { discount, tax, paid });
+    } catch (calcErr) {
+      return res.status(calcErr.statusCode || 400).json({
+        ok: false,
+        error: calcErr.code || 'invalid_invoice',
+        message: calcErr.message,
+      });
+    }
+    const { subtotal, total, paid: paidAmount, remaining } = totals;
 
     // جلب اسم الموظف
   const empRes = await pool.query(
@@ -169,13 +183,13 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
         user.sub,
         employeeName,
         price_type || 'retail',
-        Number(previous_balance) || 0,
-        Number(subtotal) || 0,
-        Number(discount) || 0,
-        Number(tax) || 0,
-        Number(total) || 0,
-        Number(paid) || 0,
-        Number(remaining) || 0,
+        money(previous_balance),
+        totals.subtotal,
+        totals.discount,
+        totals.tax,
+        totals.total,
+        totals.paid,
+        totals.remaining,
         date || new Date().toISOString().split('T')[0],
         notes || null,
         tenantId,
@@ -203,8 +217,8 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
           item.product_id || null,
           item.product_name || null,
           Number(item.quantity) || 0,
-          Number(item.price) || 0,
-          Number(item.quantity || 0) * Number(item.price || 0),
+          money(item.price),
+          money((Number(item.quantity) || 0) * (Number(item.price) || 0)),
           item.unit_id || null,
           uName,
           tenantId,
@@ -238,7 +252,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     }
 
     // ─── 4. Ledger (قيد مدين على العميل) ───
-    if (customer_id && Number(total) > 0) {
+    if (customer_id && totals.total > 0) {
       await client.query(
         `INSERT INTO ledger_entries
           (tenant_id, organization_id, account_id, account_type,
@@ -251,7 +265,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
           customer_id,
           invoiceId,
           invoice_number,
-          Number(total),
+          totals.total,
           `فاتورة مبيعات ${invoice_number}`,
           date || new Date().toISOString().split('T')[0],
           JSON.stringify({ invoice_number }),
@@ -260,7 +274,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     }
 
     // ─── 5. Ledger (قيد payment إذا paid > 0) ───
-    if (customer_id && Number(paid) > 0) {
+    if (customer_id && totals.paid > 0) {
       await client.query(
         `INSERT INTO ledger_entries
           (tenant_id, organization_id, account_id, account_type,
@@ -273,7 +287,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
           customer_id,
           invoiceId,
           invoice_number,
-          Number(paid),
+          totals.paid,
           `دفعة فاتورة ${invoice_number}`,
           date || new Date().toISOString().split('T')[0],
           JSON.stringify({
@@ -285,7 +299,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     }
 
     // ─── 6. تحديث cache (مرة واحدة للفاتورة والدفعة) ───
-    if (customer_id && (Number(total) > 0 || Number(paid) > 0)) {
+    if (customer_id && (totals.total > 0 || totals.paid > 0)) {
       await client.query(
         `UPDATE customers c
          SET balance = COALESCE(
@@ -314,7 +328,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
         tenantId,
         organizationId: user.organization_id || null,
         title: '✅ فاتورة مبيعات جديدة',
-        message: `${invoice_number} — ${Number(total).toFixed(2)} ر.ع${customer_name ? ` — ${customer_name}` : ''}`,
+        message: `${invoice_number} — ${totals.total.toFixed(3)} ر.ع${customer_name ? ` — ${customer_name}` : ''}`,
         type: 'success',
         link: '/store/sales',
       });
@@ -345,7 +359,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const allowed = ['status', 'paid', 'remaining', 'notes'];
+    const allowed = ['status', 'paid', 'notes'];
     const updates = {};
     for (const k of allowed) {
       if (req.body[k] !== undefined) updates[k] = req.body[k];
@@ -353,6 +367,36 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     if (Object.keys(updates).length === 0) {
       return res.status(400).json({ ok: false, error: 'No valid fields to update' });
+    }
+
+    // ✅ الدفعة تُعاد حسابها مع المتبقي — ولا يُقبل remaining من العميل
+    if (updates.paid !== undefined) {
+      const paid = money(updates.paid);
+      if (!Number.isFinite(Number(updates.paid)) || paid < 0) {
+        return res.status(400).json({ ok: false, error: 'invalid_paid_amount' });
+      }
+
+      const current = await queryAsUser(
+        user,
+        'SELECT total FROM sales_invoices WHERE id = $1',
+        [req.params.id]
+      );
+
+      if (current.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: 'Invoice not found or access denied' });
+      }
+
+      const total = money(current.rows[0].total);
+      if (paid > total) {
+        return res.status(400).json({
+          ok: false,
+          error: 'paid_exceeds_total',
+          message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة',
+        });
+      }
+
+      updates.paid = paid;
+      updates.remaining = money(total - paid);
     }
 
     const setClause = Object.keys(updates)
