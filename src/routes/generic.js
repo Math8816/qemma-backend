@@ -95,6 +95,101 @@ function isTableAllowed(table) {
   return ALLOWED_TABLES.includes(table);
 }
 
+// ═══════════════════════════════════════════════
+//  🔐 حماية الكتابة عبر /generic
+//  - منع الجداول الحساسة
+//  - منع أسماء أعمدة غير صالحة (SQL identifier injection)
+//  - منع الحقول الحساسة (role / tenant_id / ...)
+// ═══════════════════════════════════════════════
+const IDENT_RE = /^[a-z_][a-z0-9_]{0,62}$/;
+
+const WRITE_BLOCKED_TABLES = new Set([
+  'users',
+  'tenants',
+  'organizations',
+  'admin_settings',
+  'trial_signups',
+]);
+
+const PROTECTED_COLUMNS = new Set([
+  'role',
+  'is_active',
+  'password_hash',
+  'plan',
+  'subscription_plan',
+  'subscription_status',
+  'subscription_started_at',
+  'subscription_expires_at',
+  'owner_id',
+  'secret',
+  'permissions',
+]);
+
+function prepareWrite(user, table, rawRow) {
+  if (WRITE_BLOCKED_TABLES.has(table)) {
+    return {
+      error: {
+        status: 403,
+        body: {
+          ok: false,
+          error: 'write_not_allowed',
+          message: 'الكتابة على هذا الجدول محمية، استخدم المسار المخصص',
+        },
+      },
+    };
+  }
+
+  if (!rawRow || typeof rawRow !== 'object' || Array.isArray(rawRow)) {
+    return {
+      error: { status: 400, body: { ok: false, error: 'invalid_row' } },
+    };
+  }
+
+  const data = {};
+
+  for (const [key, value] of Object.entries(rawRow)) {
+    if (!IDENT_RE.test(key)) {
+      return {
+        error: {
+          status: 400,
+          body: { ok: false, error: 'invalid_column', message: `اسم عمود غير صالح: ${key}` },
+        },
+      };
+    }
+
+    if (PROTECTED_COLUMNS.has(key)) {
+      return {
+        error: {
+          status: 403,
+          body: { ok: false, error: 'protected_column', message: `لا يمكن تعديل الحقل: ${key}` },
+        },
+      };
+    }
+
+    if (key === 'tenant_id' || key === 'organization_id') {
+      const claim = key === 'tenant_id' ? user.tenant_id : user.organization_id;
+      if (user.role !== 'developer' && claim && value !== claim) {
+        return {
+          error: {
+            status: 403,
+            body: { ok: false, error: 'forbidden_scope', message: 'لا يمكنك الكتابة خارج نطاقك' },
+          },
+        };
+      }
+    }
+
+    data[key] = value;
+  }
+
+  if (Object.keys(data).length === 0) {
+    return {
+      error: { status: 400, body: { ok: false, error: 'empty_row' } },
+    };
+  }
+
+  return { data };
+}
+
 // ─── Helper: تحليل الفلاتر ───
 function parseFilters(query) {
   const where = [];
@@ -355,9 +450,18 @@ router.post('/:table', optionalAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'No data provided' });
     }
 
+    if (rows.length > 500) {
+      return res.status(413).json({ ok: false, error: 'too_many_rows' });
+    }
+
     const inserted = [];
     for (const rawRow of rows) {
-      const data = { ...rawRow };
+      const prepared = prepareWrite(user, table, rawRow);
+      if (prepared.error) {
+        return res.status(prepared.error.status).json(prepared.error.body);
+      }
+
+      const data = prepared.data;
       if (user.tenant_id && !data.tenant_id) data.tenant_id = user.tenant_id;
       if (user.organization_id && !data.organization_id) {
         data.organization_id = user.organization_id;
@@ -490,9 +594,15 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const data = { ...req.body };
+    const prepared = prepareWrite(user, table, req.body || {});
+    if (prepared.error) {
+      return res.status(prepared.error.status).json(prepared.error.body);
+    }
+
+    const data = prepared.data;
     delete data.id;
     delete data.created_at;
+    delete data.updated_at;
 
     if (Object.keys(data).length === 0) {
       return res.status(400).json({ ok: false, error: 'No valid fields provided' });
@@ -544,6 +654,10 @@ router.delete('/:table/:id', optionalAuth, async (req, res) => {
     const user = req.user;
     if (!user?.sub) {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+
+    if (WRITE_BLOCKED_TABLES.has(table)) {
+      return res.status(403).json({ ok: false, error: 'write_not_allowed' });
     }
 
     const result = await queryAsUser(

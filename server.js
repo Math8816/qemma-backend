@@ -1,6 +1,7 @@
 // ═══════════════════════════════════════════════
 //  Imports
 // ═══════════════════════════════════════════════
+require('./src/config/env');   // ← التحقق من متغيرات البيئة أولاً
 const logger = require('./src/utils/logger');
 const { initSentry, captureException, setUser } = require('./src/utils/sentry');
 const twoFactorRouter = require('./src/routes/twoFactor');
@@ -105,9 +106,9 @@ app.use(
 // ═══════════════════════════════════════════════
 //  Body Parser
 // ═══════════════════════════════════════════════
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
-app.use(express.urlencoded({ extended: true }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // ═══════════════════════════════════════════════
 //  Optional Auth
@@ -197,10 +198,11 @@ app.use('/api/sync', syncRouter);
 // ═══════════════════════════════════════════════
 //  API Routes (مع API Limiter أولاً)
 // ═══════════════════════════════════════════════
+app.use('/api', apiLimiter);            // ← قبل كل /api/*
 app.use('/api/tenants', tenantsRouter);
 app.use('/api/notifications', notificationsRouter);
+app.use('/storage/v1', apiLimiter);
 app.use('/storage/v1', storageRouter);
-app.use('/api', apiLimiter);            // ← قبل كل /api/*
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/organizations', organizationsRouter);
 app.use('/api/products', productsRouter);

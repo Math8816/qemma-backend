@@ -40,34 +40,37 @@ const transports = [
 ];
 
 // File transports (إذا كانت المكتبة مثبتة)
-try {
-  const DailyRotateFile = require('winston-daily-rotate-file');
+// LOG_TO_FILE=false → تسجيل على الطرفية فقط (مفيد للاختبارات والبيئات للقراءة فقط)
+if (process.env.LOG_TO_FILE !== 'false') {
+  try {
+    const DailyRotateFile = require('winston-daily-rotate-file');
 
-  transports.push(
-    new DailyRotateFile({
-      filename: path.join(LOG_DIR, 'error-%DATE%.log'),
-      datePattern: 'YYYY-MM-DD',
-      level: 'error',
-      maxSize: '20m',
-      maxFiles: '14d',
-      format: fileFormat,
-    }),
-    new DailyRotateFile({
-      filename: path.join(LOG_DIR, 'combined-%DATE%.log'),
-      datePattern: 'YYYY-MM-DD',
-      maxSize: '20m',
-      maxFiles: '14d',
-      format: fileFormat,
-    })
-  );
-} catch (e) {
-  // Fallback: simple file
-  transports.push(
-    new winston.transports.File({
-      filename: path.join(LOG_DIR, 'combined.log'),
-      format: fileFormat,
-    })
-  );
+    transports.push(
+      new DailyRotateFile({
+        filename: path.join(LOG_DIR, 'error-%DATE%.log'),
+        datePattern: 'YYYY-MM-DD',
+        level: 'error',
+        maxSize: '20m',
+        maxFiles: '14d',
+        format: fileFormat,
+      }),
+      new DailyRotateFile({
+        filename: path.join(LOG_DIR, 'combined-%DATE%.log'),
+        datePattern: 'YYYY-MM-DD',
+        maxSize: '20m',
+        maxFiles: '14d',
+        format: fileFormat,
+      })
+    );
+  } catch (e) {
+    // Fallback: simple file
+    transports.push(
+      new winston.transports.File({
+        filename: path.join(LOG_DIR, 'combined.log'),
+        format: fileFormat,
+      })
+    );
+  }
 }
 
 // ─── Logger ───

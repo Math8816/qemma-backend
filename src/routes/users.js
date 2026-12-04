@@ -9,6 +9,11 @@ const pool = require('../db');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const {
+  assertCanCreateUser,
+  assertCanMutateUser,
+  assertCanDeleteUser,
+} = require('../middleware/authz');
 
 const router = express.Router();
 
@@ -139,15 +144,24 @@ router.post('/', optionalAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'role is required' });
     }
 
+    // ═══ فحص الصلاحية: من يمكنه إنشاء مَن ═══
+    const finalTenantId = tenant_id || currentUser.tenant_id || null;
+    const finalOrgId = organization_id || currentUser.organization_id || null;
+
+    const authzError = assertCanCreateUser(currentUser, {
+      role,
+      tenant_id: finalTenantId,
+      organization_id: finalOrgId,
+    });
+    if (authzError) {
+      return res.status(authzError.status).json(authzError.body);
+    }
+
     // ─── تشفير كلمة المرور (إن وُجدت) ───
     let passwordHash = null;
     if (password && password.trim().length > 0) {
       passwordHash = await bcrypt.hash(password, 10);
     }
-
-    // ─── tenant من JWT (للأمان) ───
-    const finalTenantId = tenant_id || currentUser.tenant_id || null;
-    const finalOrgId = organization_id || currentUser.organization_id || null;
 
     const result = await queryAsUser(
       currentUser,
@@ -204,6 +218,15 @@ router.put('/:id', optionalAuth, async (req, res) => {
 
     if (oldResult.rows.length === 0) {
       return res.status(404).json({ ok: false, error: 'User not found or access denied' });
+    }
+
+    // ═══ فحص الصلاحية ═══
+    const authzError = assertCanMutateUser(currentUser, oldResult.rows[0], {
+      role,
+      is_active,
+    });
+    if (authzError) {
+      return res.status(authzError.status).json(authzError.body);
     }
 
     // بناء UPDATE ديناميكي
@@ -287,6 +310,12 @@ router.put('/:id/role', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'User not found' });
     }
 
+    // ═══ فحص الصلاحية ═══
+    const authzError = assertCanMutateUser(currentUser, oldResult.rows[0], { role });
+    if (authzError) {
+      return res.status(authzError.status).json(authzError.body);
+    }
+
     const result = await queryAsUser(
       currentUser,
       `UPDATE users SET role = $1, updated_at = NOW() WHERE id = $2
@@ -329,6 +358,22 @@ router.put('/:id/active', optionalAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'is_active (boolean) is required' });
     }
 
+    const targetResult = await queryAsUser(
+      currentUser,
+      `SELECT id, role, tenant_id, organization_id, is_active FROM users WHERE id = $1`,
+      [req.params.id]
+    );
+
+    if (targetResult.rows.length === 0) {
+      return res.status(404).json({ ok: false, error: 'User not found' });
+    }
+
+    // ═══ فحص الصلاحية ═══
+    const authzError = assertCanMutateUser(currentUser, targetResult.rows[0], { is_active });
+    if (authzError) {
+      return res.status(authzError.status).json(authzError.body);
+    }
+
     const result = await queryAsUser(
       currentUser,
       `UPDATE users SET is_active = $1, updated_at = NOW() WHERE id = $2
@@ -367,6 +412,22 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     // منع المستخدم من حذف نفسه
     if (currentUser.sub === req.params.id) {
       return res.status(400).json({ ok: false, error: 'لا يمكنك حذف حسابك الخاص' });
+    }
+
+    const targetResult = await queryAsUser(
+      currentUser,
+      `SELECT id, email, role, tenant_id, organization_id FROM users WHERE id = $1`,
+      [req.params.id]
+    );
+
+    if (targetResult.rows.length === 0) {
+      return res.status(404).json({ ok: false, error: 'User not found' });
+    }
+
+    // ═══ فحص الصلاحية ═══
+    const authzError = assertCanDeleteUser(currentUser, targetResult.rows[0]);
+    if (authzError) {
+      return res.status(authzError.status).json(authzError.body);
     }
 
     const result = await queryAsUser(

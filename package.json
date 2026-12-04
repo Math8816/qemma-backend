@@ -7,6 +7,8 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "hash-passwords": "node scripts/hash-passwords.js",
+    "migrate": "node scripts/apply-migrations.js",
+    "verify:security": "node scripts/verify-security.js",
     "cy:open": "cypress open",
     "cy:run": "cypress run",
     "cy:headless": "cypress run --headless"
