@@ -9,7 +9,7 @@ const express = require('express');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
-const pool = require('../db');
+const pool = require('../db-service');
 const { sendEmail } = require('../utils/mailer');
 
 const {

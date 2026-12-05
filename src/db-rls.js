@@ -6,11 +6,13 @@
 require('./db-config');
 const { Pool } = require('pg');
 
+const useAppRole = Boolean(process.env.DB_APP_USER);
+
 const rlsPool = new Pool({
   host:     process.env.DB_HOST,
   port:     Number(process.env.DB_PORT),
-  user:     process.env.DB_USER,
-  password: process.env.DB_PASSWORD,
+  user:     useAppRole ? process.env.DB_APP_USER : process.env.DB_USER,
+  password: useAppRole ? process.env.DB_APP_PASSWORD : process.env.DB_PASSWORD,
   database: process.env.DB_NAME,
   max:      10,
   ssl: process.env.NODE_ENV === 'production'
@@ -32,12 +34,14 @@ async function queryAsUser(user, sql, params = []) {
     // ─── بدء Transaction ───
     await client.query('BEGIN');
 
-    // ─── ضبط دور authenticated ───
-    await client.query('SET LOCAL role TO authenticated');
-    await client.query(
-      "SELECT set_config('request.jwt.claim.role', $1, true)",
-      ['authenticated']
-    );
+    // ─── ضبط دور authenticated (فقط عند الاتصال المالك) ───
+    if (!useAppRole) {
+      await client.query('SET LOCAL role TO authenticated');
+      await client.query(
+        "SELECT set_config('request.jwt.claim.role', $1, true)",
+        ['authenticated']
+      );
+    }
 
     // ─── ضبط هوية المستخدم ───
     if (user && user.sub) {

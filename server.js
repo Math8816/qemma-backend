@@ -4,6 +4,7 @@
 require('./src/config/env');   // ← التحقق من متغيرات البيئة أولاً
 const requestId = require('./src/middleware/requestId');
 const errorEnvelope = require('./src/middleware/errorEnvelope');
+const rlsContext = require('./src/middleware/rlsContext');
 const logger = require('./src/utils/logger');
 const { initSentry, captureException, setUser } = require('./src/utils/sentry');
 const twoFactorRouter = require('./src/routes/twoFactor');
@@ -118,9 +119,10 @@ app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 app.use(optionalAuth);
 
 // ═══════════════════════════════════════════════
-//  Request ID + Error Envelope
+//  Request ID + RLS Context + Error Envelope
 // ═══════════════════════════════════════════════
 app.use(requestId);
+app.use(rlsContext);
 app.use(errorEnvelope);
 
 // ═══════════════════════════════════════════════

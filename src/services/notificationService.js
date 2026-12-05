@@ -4,7 +4,7 @@
 //  ✅ إنشاء إشعار + إرسال فوري عبر WebSocket
 // ═══════════════════════════════════════════════════════════
 
-const pool = require('../db');
+const pool = require('../db-service');
 const { emitToUser } = require('../realtime/socket');
 
 /**
