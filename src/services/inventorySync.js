@@ -1,9 +1,22 @@
 // ═══════════════════════════════════════════════════════════
 //  src/services/inventorySync.js
+//  المخزون بوحدة الأساس فقط:
+//  - الرصيد المرجعي = SUM(base_quantity) للمنتج (كل الوحدات)
+//  - كل حركة تُحوَّل إلى وحدة الأساس قبل التخزين
+//  - product_units/stock تُحدَّث بقيم مشتقّة (الرصيد ÷ المعامل)
 // ═══════════════════════════════════════════════════════════
 
 const { notifyAdmins } = require('./notificationService');
 const { computeMovement, getStockAlert } = require('./inventory/movementMath');
+const { factorOf, baseUnitIdOf } = require('../helpers/unitConversion');
+const { round } = require('../utils/money');
+
+function noBaseUnit() {
+  const err = new Error('لم تُعرَّف وحدة أساس للمحل — عيّنها من شاشة وحدات القياس');
+  err.statusCode = 409;
+  err.code = 'no_base_unit';
+  return err;
+}
 
 async function recordMovement(client, params) {
   const {
@@ -24,42 +37,47 @@ async function recordMovement(client, params) {
     allowNegative = false,
   } = params;
 
-  // ═══ شبكة أمان: جلب unitName تلقائياً إن لم يُمرر ═══
+  // ═══ اسم الوحدة المدخلة ═══
   let unitName = params.unitName || null;
   if (!unitName && unitId) {
-    const uRes = await client.query(
-      `SELECT name FROM units WHERE id = $1`,
-      [unitId]
-    );
+    const uRes = await client.query(`SELECT name FROM units WHERE id = $1`, [unitId]);
     unitName = uRes.rows[0]?.name || null;
   }
 
-  // 1️⃣ احسب الرصيد الحقيقي من inventory_log (المصدر الوحيد)
+  // ═══ وحدة الأساس + معامل التحويل ═══
+  const baseUnitId = await baseUnitIdOf(client, tenantId);
+  if (!baseUnitId) throw noBaseUnit();
+
+  const conversionFactor = await factorOf(client, productId, unitId);
+  const baseDelta = round(Number(changeAmount) * conversionFactor);
+
+  // ═══ الرصيد المرجعي (بوحدة الأساس) ═══
   const balanceRows = await client.query(
-    `SELECT COALESCE(SUM(change_amount), 0)::numeric AS balance
-     FROM inventory_log
-     WHERE tenant_id = $1
-       AND product_id = $2
-       AND unit_id = $3`,
-    [tenantId, productId, unitId]
+    `SELECT COALESCE(SUM(COALESCE(base_quantity, change_amount)), 0)::numeric AS balance
+       FROM inventory_log
+      WHERE tenant_id = $1 AND product_id = $2`,
+    [tenantId, productId]
   );
 
   let movement;
   try {
     movement = computeMovement({
       previousQty: Number(balanceRows.rows[0]?.balance) || 0,
-      changeAmount,
+      changeAmount: baseDelta,
       entryType,
       allowNegative,
     });
   } catch (err) {
     if (err.code === 'INSUFFICIENT_STOCK') {
-      err.message = `الكمية غير كافية للـ "${productName}" — ${err.message}`;
+      err.message =
+        `الكمية غير كافية للـ "${productName}" — المتوفر: ${err.details.available} ` +
+        `(بوحدة الأساس)، المطلوب: ${err.details.requested}`;
       err.details = {
         ...err.details,
         product_id: productId,
         product_name: productName,
         unit_id: unitId,
+        conversion_factor: conversionFactor,
       };
     }
     throw err;
@@ -67,14 +85,14 @@ async function recordMovement(client, params) {
 
   const { previousQty, newQty } = movement;
 
-  // 3️⃣ سجّل الحركة في inventory_log (المصدر الوحيد)
+  // ═══ سجل الحركة: الكمية المدخلة + الكمية بالأساس ═══
   await client.query(
     `INSERT INTO inventory_log
       (tenant_id, organization_id, product_id, product_name, unit_id, unit_name,
        change_amount, previous_qty, new_qty, entry_type, reason,
        reference_id, reference_number, unit_cost, total_value,
-       created_by, created_by_name, date)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
+       created_by, created_by_name, date, base_quantity, conversion_factor)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
     [
       tenantId,
       organizationId,
@@ -82,7 +100,7 @@ async function recordMovement(client, params) {
       productName,
       unitId,
       unitName,
-      Number(changeAmount),
+      baseDelta, // change_amount = الكمية بوحدة الأساس (المصدر الوحيد للرصيد)
       previousQty,
       newQty,
       entryType,
@@ -90,43 +108,72 @@ async function recordMovement(client, params) {
       referenceId,
       referenceNumber,
       Number(unitCost) || 0,
-      Number(changeAmount) * (Number(unitCost) || 0),
+      Number(baseDelta) * (Number(unitCost) || 0),
       createdBy,
       createdByName,
       date,
+      baseDelta,
+      conversionFactor,
     ]
   );
 
-  // 4️⃣ Sync stock (cache)
+  // ═══ تحديث كل وحدات المنتج بقيم مشتقّة من رصيد الأساس ═══
+  const unitRows = await client.query(
+    `SELECT pu.unit_id,
+            GREATEST(COALESCE(pu.conversion_factor, u.conversion_factor, 1), 0.0001) AS factor
+       FROM product_units pu
+       JOIN units u ON u.id = pu.unit_id
+      WHERE pu.tenant_id = $1 AND pu.product_id = $2`,
+    [tenantId, productId]
+  );
+
+  for (const row of unitRows.rows) {
+    const qty = round(newQty / Number(row.factor));
+
+    await client.query(
+      `UPDATE product_units
+          SET quantity = $1, updated_at = NOW()
+        WHERE tenant_id = $2 AND product_id = $3 AND unit_id = $4`,
+      [qty, tenantId, productId, row.unit_id]
+    );
+
+    await client.query(
+      `UPDATE stock
+          SET quantity = $1, updated_at = NOW()
+        WHERE tenant_id = $2 AND product_id = $3 AND unit_id = $4`,
+      [qty, tenantId, productId, row.unit_id]
+    );
+  }
+
+  // ═══ ضمان وجود صفّي الأساس ═══
+  await client.query(
+    `INSERT INTO product_units
+       (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity, conversion_factor)
+     SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 0, 1
+      WHERE NOT EXISTS (
+        SELECT 1 FROM product_units
+         WHERE tenant_id = $1 AND product_id = $3 AND unit_id = $4
+      )`,
+    [tenantId, organizationId, productId, baseUnitId, newQty]
+  );
+
   await client.query(
     `INSERT INTO stock
-      (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
+       (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
      VALUES ($1, $2, $3, $4, $5, 0)
      ON CONFLICT (tenant_id, product_id, unit_id)
-     DO UPDATE SET
-       quantity = EXCLUDED.quantity,
-       updated_at = NOW()`,
-    [tenantId, organizationId, productId, unitId, newQty]
+     DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = NOW()`,
+    [tenantId, organizationId, productId, baseUnitId, newQty]
   );
 
-  // 5️⃣ Sync product_units (cache)
-  await client.query(
-    `UPDATE product_units
-     SET quantity = $1, updated_at = NOW()
-     WHERE tenant_id = $2
-       AND product_id = $3
-       AND unit_id = $4`,
-    [newQty, tenantId, productId, unitId]
-  );
-
-    // ═══════════════════════════════════════════════════════════
-  //  🔔 إشعارات المخزون
+  // ═══════════════════════════════════════════════════════════
+  //  🔔 إشعارات المخزون (بالوحدة الأساسية)
   // ═══════════════════════════════════════════════════════════
   try {
     const minQtyRes = await client.query(
       `SELECT min_quantity FROM product_units
-       WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3`,
-      [tenantId, productId, unitId]
+        WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3`,
+      [tenantId, productId, baseUnitId]
     );
     const minQuantity = Number(minQtyRes.rows[0]?.min_quantity) || 0;
 
@@ -134,7 +181,7 @@ async function recordMovement(client, params) {
       previousQty,
       newQty,
       minQuantity,
-      changeAmount,
+      changeAmount: baseDelta,
     });
 
     if (alert === 'out') {
@@ -151,7 +198,7 @@ async function recordMovement(client, params) {
         tenantId,
         organizationId,
         title: '⚠️ مخزون منخفض',
-        message: `${productName || 'منتج'} — تبقى ${newQty} ${unitName || ''} (الحد الأدنى: ${minQuantity})`,
+        message: `${productName || 'منتج'} — تبقى ${newQty} (بوحدة الأساس، الحد الأدنى: ${minQuantity})`,
         type: 'warning',
         link: '/store/inventory',
       });
@@ -164,6 +211,9 @@ async function recordMovement(client, params) {
     previousQty,
     newQty,
     changeAmount: Number(changeAmount),
+    baseQuantity: baseDelta,
+    conversionFactor,
+    baseUnitId,
   };
 }
 

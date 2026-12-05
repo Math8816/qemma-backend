@@ -52,7 +52,9 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
          COALESCE(pu.retail_price, 0)     AS retail_price,
          COALESCE(pu.retail_price, 0)     AS price,
          COALESCE(pu.wholesale_price, 0)  AS wholesale_price,
-         pu.barcode                       AS barcode
+         pu.barcode                       AS barcode,
+         COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor,
+         floor(COALESCE(s.quantity, 0))   AS available
        FROM stock s
        LEFT JOIN products p ON p.id = s.product_id
        LEFT JOIN units u ON u.id = s.unit_id
@@ -269,28 +271,32 @@ router.post('/rls/verify-balance', optionalAuth, async (req, res) => {
     const [stocksRes, logsRes] = await Promise.all([
       queryAsUser(
         user,
-        `SELECT product_id, unit_id, quantity FROM stock WHERE tenant_id = $1`,
+        `SELECT s.product_id, s.unit_id, s.quantity
+           FROM stock s
+           JOIN units u ON u.id = s.unit_id
+          WHERE s.tenant_id = $1 AND u.is_base = true`,
         [tenantId]
       ),
       queryAsUser(
         user,
-        `SELECT product_id, unit_id, change_amount
-         FROM inventory_log WHERE tenant_id = $1`,
+        `SELECT product_id,
+                SUM(COALESCE(base_quantity, change_amount)) AS base_amount
+           FROM inventory_log
+          WHERE tenant_id = $1
+          GROUP BY product_id`,
         [tenantId]
       ),
     ]);
 
     const logsMap = {};
     (logsRes.rows || []).forEach((l) => {
-      const k = `${l.product_id}_${l.unit_id}`;
-      logsMap[k] = (logsMap[k] || 0) + (Number(l.change_amount) || 0);
+      logsMap[l.product_id] = Number(l.base_amount) || 0;
     });
 
     const discrepancies = [];
     for (const s of stocksRes.rows || []) {
-      const k = `${s.product_id}_${s.unit_id}`;
       const cached = Number(s.quantity) || 0;
-      const calculated = logsMap[k] || 0;
+      const calculated = logsMap[s.product_id] || 0;
       const diff = cached - calculated;
 
       if (Math.abs(diff) > 0.001) {

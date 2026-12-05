@@ -14,7 +14,7 @@ const {
 const { recordMovement } = require('../src/services/inventorySync');
 
 // ─── عميل قاعدة بيانات وهمي لاختبار recordMovement ───
-function makeClient({ balance = 0, minQuantity = 0 } = {}) {
+function makeClient({ balance = 0, minQuantity = 0, factor = 1 } = {}) {
   const calls = [];
 
   return {
@@ -22,8 +22,20 @@ function makeClient({ balance = 0, minQuantity = 0 } = {}) {
     async query(sql, params = []) {
       const text = String(sql);
 
-      if (text.includes('SUM(change_amount)')) {
+      if (text.includes('SELECT name FROM units')) {
+        return { rows: [{ name: 'قطعة' }] };
+      }
+      if (text.includes('SELECT id FROM units') && text.includes('is_base')) {
+        return { rows: [{ id: 'base-unit' }] };
+      }
+      if (text.includes('COALESCE(pu.conversion_factor') && text.includes('LIMIT 1')) {
+        return { rows: [{ factor }] };
+      }
+      if (text.includes('SUM(COALESCE(base_quantity')) {
         return { rows: [{ balance: String(balance) }] };
+      }
+      if (text.includes('SELECT pu.unit_id')) {
+        return { rows: [{ unit_id: 'base-unit', factor }] };
       }
       if (text.includes('INSERT INTO inventory_log')) {
         calls.push({ type: 'log', params });
@@ -33,8 +45,16 @@ function makeClient({ balance = 0, minQuantity = 0 } = {}) {
         calls.push({ type: 'stock', params });
         return { rows: [] };
       }
+      if (text.includes('INSERT INTO product_units')) {
+        calls.push({ type: 'puInsert', params });
+        return { rows: [] };
+      }
       if (text.includes('UPDATE product_units')) {
         calls.push({ type: 'units', params });
+        return { rows: [] };
+      }
+      if (text.includes('UPDATE stock')) {
+        calls.push({ type: 'stockUpdate', params });
         return { rows: [] };
       }
       if (text.includes('SELECT min_quantity')) {
