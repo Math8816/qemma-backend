@@ -7,3 +7,5 @@
 require('./authz.test');
 require('./money.test');
 require('./errors.test');
+require('./accounting.test');
+require('./inventory.test');

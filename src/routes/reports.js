@@ -1,0 +1,586 @@
+// ═══════════════════════════════════════════════
+//  src/routes/reports.js
+//  تقارير مجمّعة للمرتجعات والفواتير
+//  ✅ تعمل عبر RLS (queryAsUser) + فلترة المستأجر
+// ═══════════════════════════════════════════════
+
+const express = require('express');
+const { queryAsUser } = require('../db-rls');
+const { optionalAuth } = require('../middleware/auth');
+
+const router = express.Router();
+
+// ─── Helpers ───
+function requireUser(req, res) {
+  const user = req.user;
+  if (!user?.sub) {
+    res.status(401).json({ ok: false, error: 'authentication_required' });
+    return null;
+  }
+  if (!user.tenant_id) {
+    res.status(400).json({ ok: false, error: 'tenant_required' });
+    return null;
+  }
+  return user;
+}
+
+function parseDays(value, fallback = 30) {
+  const n = parseInt(value, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(365, Math.max(1, n));
+}
+
+function parseYear(value) {
+  const n = parseInt(value, 10);
+  const now = new Date().getFullYear();
+  if (!Number.isFinite(n)) return now;
+  return Math.min(2100, Math.max(2000, n));
+}
+
+function num(value) {
+  const n = Number(value);
+  return Number.isFinite(n) ? n : 0;
+}
+
+// ═══════════════════════════════════════════════
+//  GET /api/reports/returns
+//  { stats, returns, monthly, reasons }
+// ═══════════════════════════════════════════════
+router.get('/returns', optionalAuth, async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+
+  const tenantId = user.tenant_id;
+  const days = parseDays(req.query.days);
+  const year = parseYear(req.query.year);
+
+  try {
+    const periodSql = `tenant_id = $1 AND date >= CURRENT_DATE - $2::int`;
+
+    const [statsRes, statusRes, reasonsRes, listRes, monthlyRes] = await Promise.all([
+      queryAsUser(
+        user,
+        `SELECT
+           COUNT(*)::int AS total,
+           COALESCE(SUM(total), 0) AS total_value,
+           COUNT(*) FILTER (WHERE type = 'sales_return')::int AS sales_count,
+           COALESCE(SUM(total) FILTER (WHERE type = 'sales_return'), 0) AS sales_total,
+           COUNT(*) FILTER (WHERE type = 'purchase_return')::int AS purchase_count,
+           COALESCE(SUM(total) FILTER (WHERE type = 'purchase_return'), 0) AS purchase_total
+         FROM returns
+         WHERE ${periodSql}`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT status, COUNT(*)::int AS count, COALESCE(SUM(total), 0) AS total
+         FROM returns
+         WHERE ${periodSql}
+         GROUP BY status`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT reason,
+                COUNT(*)::int AS count,
+                COALESCE(SUM(total), 0) AS total,
+                COUNT(*) FILTER (WHERE type = 'sales_return')::int AS sales_count,
+                COUNT(*) FILTER (WHERE type = 'purchase_return')::int AS purchase_count
+         FROM returns
+         WHERE ${periodSql}
+         GROUP BY reason
+         ORDER BY count DESC`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT return_number, type, customer_name, supplier_name,
+                total, reason, status, date
+         FROM returns
+         WHERE ${periodSql}
+         ORDER BY date DESC, created_at DESC
+         LIMIT 500`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT to_char(date, 'YYYY-MM') AS month,
+                COUNT(*)::int AS count,
+                COALESCE(SUM(total), 0) AS total,
+                COUNT(*) FILTER (WHERE type = 'sales_return')::int AS sales_return,
+                COUNT(*) FILTER (WHERE type = 'purchase_return')::int AS purchase_return
+         FROM returns
+         WHERE tenant_id = $1 AND EXTRACT(YEAR FROM date) = $2::int
+         GROUP BY 1
+         ORDER BY 1`,
+        [tenantId, year]
+      ),
+    ]);
+
+    const s = statsRes.rows[0] || {};
+    const byStatus = {};
+    for (const row of statusRes.rows) {
+      byStatus[row.status || 'unknown'] = { count: row.count, total: num(row.total) };
+    }
+
+    const reasons = {};
+    for (const row of reasonsRes.rows) {
+      const key = row.reason || 'غير محدد';
+      reasons[key] = { count: row.count, total: num(row.total) };
+    }
+
+    res.json({
+      ok: true,
+      stats: {
+        total: s.total || 0,
+        totalValue: num(s.total_value),
+        byType: {
+          sales_return: { count: s.sales_count || 0, total: num(s.sales_total) },
+          purchase_return: { count: s.purchase_count || 0, total: num(s.purchase_total) },
+        },
+        byStatus,
+        reasons,
+      },
+      returns: listRes.rows.map((r) => ({
+        ...r,
+        total: num(r.total),
+      })),
+      monthly: monthlyRes.rows.map((m) => ({
+        month: m.month,
+        count: m.count,
+        total: num(m.total),
+        salesReturn: m.sales_return,
+        purchaseReturn: m.purchase_return,
+      })),
+      reasons: reasonsRes.rows.map((r) => ({
+        reason: r.reason || 'غير محدد',
+        count: r.count,
+        total: num(r.total),
+        salesReturnCount: r.sales_count,
+        purchaseReturnCount: r.purchase_count,
+      })),
+    });
+  } catch (err) {
+    console.error('GET /reports/returns error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/reports/invoices?type=sales|purchase
+//  { stats, invoices, monthly }
+// ═══════════════════════════════════════════════
+router.get('/invoices', optionalAuth, async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+
+  const type = req.query.type === 'purchase' ? 'purchase' : 'sales';
+  const isPurchase = type === 'purchase';
+  const table = isPurchase ? 'purchase_invoices' : 'sales_invoices';
+  const itemsTable = isPurchase ? 'purchase_invoice_items' : 'sales_invoice_items';
+  const party = isPurchase ? 'supplier_name' : 'customer_name';
+
+  const tenantId = user.tenant_id;
+  const days = parseDays(req.query.days);
+  const year = parseYear(req.query.year);
+
+  try {
+    const periodSql = `tenant_id = $1 AND date >= CURRENT_DATE - $2::int`;
+
+    const [statsRes, statusRes, listRes, monthlyRes] = await Promise.all([
+      queryAsUser(
+        user,
+        `SELECT COUNT(*)::int AS total,
+                COALESCE(SUM(total), 0) AS total_value,
+                COALESCE(SUM(paid), 0) AS total_paid,
+                COALESCE(SUM(remaining), 0) AS total_remaining
+         FROM ${table}
+         WHERE ${periodSql}`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT status, COUNT(*)::int AS count,
+                COALESCE(SUM(total), 0) AS total,
+                COALESCE(SUM(paid), 0) AS paid,
+                COALESCE(SUM(remaining), 0) AS remaining
+         FROM ${table}
+         WHERE ${periodSql}
+         GROUP BY status`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT i.invoice_number, i.${party} AS party_name,
+                i.total, i.paid, i.remaining, i.status, i.date,
+                COALESCE(x.items_count, 0)::int AS items_count
+         FROM ${table} i
+         LEFT JOIN (
+           SELECT invoice_id, COUNT(*)::int AS items_count
+           FROM ${itemsTable}
+           WHERE tenant_id = $1
+           GROUP BY invoice_id
+         ) x ON x.invoice_id = i.id
+         WHERE i.tenant_id = $1
+           AND i.date >= CURRENT_DATE - $2::int
+         ORDER BY i.date DESC, i.created_at DESC
+         LIMIT 500`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT to_char(date, 'YYYY-MM') AS month,
+                COUNT(*)::int AS count,
+                COALESCE(SUM(total), 0) AS total,
+                COALESCE(SUM(paid), 0) AS paid,
+                COALESCE(SUM(remaining), 0) AS remaining
+         FROM ${table}
+         WHERE tenant_id = $1 AND EXTRACT(YEAR FROM date) = $2::int
+         GROUP BY 1
+         ORDER BY 1`,
+        [tenantId, year]
+      ),
+    ]);
+
+    const s = statsRes.rows[0] || {};
+    const byStatus = {};
+    for (const row of statusRes.rows) {
+      byStatus[row.status || 'unknown'] = {
+        count: row.count,
+        total: num(row.total),
+        paid: num(row.paid),
+        remaining: num(row.remaining),
+      };
+    }
+
+    res.json({
+      ok: true,
+      type,
+      stats: {
+        total: s.total || 0,
+        totalValue: num(s.total_value),
+        totalPaid: num(s.total_paid),
+        totalRemaining: num(s.total_remaining),
+        byStatus,
+        byMonth: monthlyRes.rows.map((m) => ({
+          month: m.month,
+          count: m.count,
+          total: num(m.total),
+          paid: num(m.paid),
+          remaining: num(m.remaining),
+        })),
+      },
+      invoices: listRes.rows.map((r) => ({
+        ...r,
+        total: num(r.total),
+        paid: num(r.paid),
+        remaining: num(r.remaining),
+      })),
+      monthly: monthlyRes.rows.map((m) => ({
+        month: m.month,
+        count: m.count,
+        total: num(m.total),
+        paid: num(m.paid),
+        remaining: num(m.remaining),
+      })),
+    });
+  } catch (err) {
+    console.error('GET /reports/invoices error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/reports/customers
+//  { stats, customers, newCustomers, regions }
+// ═══════════════════════════════════════════════
+router.get('/customers', optionalAuth, async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+
+  const tenantId = user.tenant_id;
+  const days = parseDays(req.query.days);
+
+  try {
+    const [statsRes, listRes, newRes, regionsRes] = await Promise.all([
+      queryAsUser(
+        user,
+        `SELECT
+           (SELECT COUNT(*)::int FROM customers WHERE tenant_id = $1) AS total_customers,
+           COUNT(DISTINCT i.customer_id)::int AS active_customers,
+           COALESCE(SUM(i.total), 0) AS total_revenue,
+           COALESCE(SUM(i.paid), 0) AS total_paid,
+           COALESCE(SUM(i.remaining), 0) AS total_remaining,
+           COUNT(i.id)::int AS invoices_count
+         FROM sales_invoices i
+         WHERE i.tenant_id = $1 AND i.date >= CURRENT_DATE - $2::int`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT c.id, c.full_name, c.phone,
+                COUNT(i.id)::int AS invoice_count,
+                COALESCE(SUM(i.total), 0) AS total_spent,
+                COALESCE(AVG(i.total), 0) AS average_invoice,
+                MAX(i.date) AS last_purchase
+         FROM customers c
+         JOIN sales_invoices i
+           ON i.customer_id = c.id AND i.tenant_id = c.tenant_id
+         WHERE c.tenant_id = $1
+         GROUP BY c.id
+         ORDER BY total_spent DESC
+         LIMIT 500`,
+        [tenantId]
+      ),
+      queryAsUser(
+        user,
+        `SELECT c.id, c.full_name, c.phone, c.created_at,
+                0::int AS invoice_count,
+                0::numeric AS total_spent,
+                0::numeric AS average_invoice,
+                NULL::date AS last_purchase
+         FROM customers c
+         WHERE c.tenant_id = $1
+           AND c.created_at >= NOW() - ($2::int || ' days')::interval
+         ORDER BY c.created_at DESC
+         LIMIT 200`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `SELECT COALESCE(NULLIF(TRIM(address), ''), 'غير محدد') AS region,
+                COUNT(*)::int AS count
+         FROM customers
+         WHERE tenant_id = $1
+         GROUP BY 1
+         ORDER BY count DESC
+         LIMIT 20`,
+        [tenantId]
+      ),
+    ]);
+
+    const s = statsRes.rows[0] || {};
+    const totalRevenue = num(s.total_revenue);
+    const activeCustomers = s.active_customers || 0;
+
+    res.json({
+      ok: true,
+      stats: {
+        totalCustomers: s.total_customers || 0,
+        activeCustomers,
+        customerCount: s.total_customers || 0,
+        totalRevenue,
+        totalPaid: num(s.total_paid),
+        totalRemaining: num(s.total_remaining),
+        invoicesCount: s.invoices_count || 0,
+        avgSpending:
+          activeCustomers > 0 ? Number((totalRevenue / activeCustomers).toFixed(3)) : 0,
+      },
+      customers: listRes.rows.map((c) => ({
+        ...c,
+        total_spent: num(c.total_spent),
+        average_invoice: num(c.average_invoice),
+      })),
+      newCustomers: newRes.rows.map((c) => ({
+        ...c,
+        total_spent: num(c.total_spent),
+        average_invoice: num(c.average_invoice),
+      })),
+      regions: regionsRes.rows,
+    });
+  } catch (err) {
+    console.error('GET /reports/customers error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/reports/profit
+//  { total, daily, monthly, byProduct, byCategory }
+// ═══════════════════════════════════════════════
+router.get('/profit', optionalAuth, async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+
+  const tenantId = user.tenant_id;
+  const days = parseDays(req.query.days);
+  const year = parseYear(req.query.year);
+
+  try {
+    const [totalRes, dailyRes, monthlyRes, productRes, categoryRes] = await Promise.all([
+      queryAsUser(
+        user,
+        `SELECT
+           COALESCE((SELECT SUM(total) FROM sales_invoices
+             WHERE tenant_id = $1 AND date >= CURRENT_DATE - $2::int), 0) AS revenue,
+           COALESCE((SELECT SUM(ABS(change_amount) * unit_cost) FROM inventory_log
+             WHERE tenant_id = $1 AND entry_type = 'sale'
+               AND date >= CURRENT_DATE - $2::int), 0) AS cost`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `WITH rev AS (
+           SELECT date, SUM(total) AS revenue, COUNT(*)::int AS items
+           FROM sales_invoices
+           WHERE tenant_id = $1 AND date >= CURRENT_DATE - $2::int
+           GROUP BY date
+         ), cst AS (
+           SELECT date, SUM(ABS(change_amount) * unit_cost) AS cost
+           FROM inventory_log
+           WHERE tenant_id = $1 AND entry_type = 'sale'
+             AND date >= CURRENT_DATE - $2::int
+           GROUP BY date
+         )
+         SELECT COALESCE(r.date, c.date) AS date,
+                COALESCE(r.revenue, 0) AS revenue,
+                COALESCE(c.cost, 0) AS cost,
+                COALESCE(r.revenue, 0) - COALESCE(c.cost, 0) AS profit,
+                COALESCE(r.items, 0) AS items
+         FROM rev r
+         FULL OUTER JOIN cst c ON c.date = r.date
+         ORDER BY 1`,
+        [tenantId, days]
+      ),
+      queryAsUser(
+        user,
+        `WITH rev AS (
+           SELECT to_char(date, 'YYYY-MM') AS month, SUM(total) AS revenue, COUNT(*)::int AS items
+           FROM sales_invoices
+           WHERE tenant_id = $1 AND EXTRACT(YEAR FROM date) = $2::int
+           GROUP BY 1
+         ), cst AS (
+           SELECT to_char(date, 'YYYY-MM') AS month, SUM(ABS(change_amount) * unit_cost) AS cost
+           FROM inventory_log
+           WHERE tenant_id = $1 AND entry_type = 'sale'
+             AND EXTRACT(YEAR FROM date) = $2::int
+           GROUP BY 1
+         )
+         SELECT COALESCE(r.month, c.month) AS month,
+                COALESCE(r.revenue, 0) AS revenue,
+                COALESCE(c.cost, 0) AS cost,
+                COALESCE(r.revenue, 0) - COALESCE(c.cost, 0) AS profit,
+                COALESCE(r.items, 0) AS items
+         FROM rev r
+         FULL OUTER JOIN cst c ON c.month = r.month
+         ORDER BY 1`,
+        [tenantId, year]
+      ),
+      queryAsUser(
+        user,
+        `WITH rev AS (
+           SELECT product_id, SUM(total) AS revenue, SUM(quantity) AS quantity
+           FROM sales_invoice_items
+           WHERE tenant_id = $1
+           GROUP BY product_id
+         ), cst AS (
+           SELECT product_id, SUM(ABS(change_amount) * unit_cost) AS cost
+           FROM inventory_log
+           WHERE tenant_id = $1 AND entry_type = 'sale'
+           GROUP BY product_id
+         )
+         SELECT COALESCE(r.product_id, c.product_id) AS product_id,
+                p.name AS product_name,
+                cat.name AS category,
+                COALESCE(r.quantity, 0) AS quantity,
+                COALESCE(r.revenue, 0) AS revenue,
+                COALESCE(c.cost, 0) AS cost,
+                COALESCE(r.revenue, 0) - COALESCE(c.cost, 0) AS profit
+         FROM rev r
+         FULL OUTER JOIN cst c ON c.product_id = r.product_id
+         LEFT JOIN products p ON p.id = COALESCE(r.product_id, c.product_id)
+         LEFT JOIN categories cat ON cat.id = p.category_id
+         ORDER BY profit DESC
+         LIMIT 200`,
+        [tenantId]
+      ),
+      queryAsUser(
+        user,
+        `WITH prod AS (
+           SELECT p.id, COALESCE(cat.name, 'غير مصنف') AS category
+           FROM products p
+           LEFT JOIN categories cat ON cat.id = p.category_id
+           WHERE p.tenant_id = $1
+         ), rev AS (
+           SELECT product_id, SUM(total) AS revenue, SUM(quantity) AS quantity
+           FROM sales_invoice_items
+           WHERE tenant_id = $1
+           GROUP BY product_id
+         ), cst AS (
+           SELECT product_id, SUM(ABS(change_amount) * unit_cost) AS cost
+           FROM inventory_log
+           WHERE tenant_id = $1 AND entry_type = 'sale'
+           GROUP BY product_id
+         ), agg AS (
+           SELECT prod.category,
+                  COALESCE(rev.revenue, 0) AS revenue,
+                  COALESCE(cst.cost, 0) AS cost,
+                  COALESCE(rev.quantity, 0) AS quantity
+           FROM prod
+           LEFT JOIN rev ON rev.product_id = prod.id
+           LEFT JOIN cst ON cst.product_id = prod.id
+         )
+         SELECT category,
+                SUM(revenue) AS revenue,
+                SUM(cost) AS cost,
+                SUM(revenue) - SUM(cost) AS profit,
+                SUM(quantity) AS quantity
+         FROM agg
+         GROUP BY category
+         ORDER BY profit DESC`,
+        [tenantId]
+      ),
+    ]);
+
+    const t = totalRes.rows[0] || {};
+    const revenue = num(t.revenue);
+    const cost = num(t.cost);
+    const profit = Number((revenue - cost).toFixed(3));
+
+    res.json({
+      ok: true,
+      total: {
+        totalRevenue: revenue,
+        totalCost: cost,
+        totalProfit: profit,
+        profitMargin: revenue > 0 ? Number(((profit / revenue) * 100).toFixed(2)) : 0,
+      },
+      daily: dailyRes.rows.map((r) => ({
+        date: r.date,
+        revenue: num(r.revenue),
+        cost: num(r.cost),
+        profit: num(r.profit),
+        items: r.items,
+      })),
+      monthly: monthlyRes.rows.map((r) => ({
+        month: r.month,
+        revenue: num(r.revenue),
+        cost: num(r.cost),
+        profit: num(r.profit),
+        items: r.items,
+      })),
+      byProduct: productRes.rows.map((r) => ({
+        product_id: r.product_id,
+        product_name: r.product_name,
+        category: r.category,
+        quantity: num(r.quantity),
+        revenue: num(r.revenue),
+        cost: num(r.cost),
+        profit: num(r.profit),
+      })),
+      byCategory: categoryRes.rows.map((r) => ({
+        category: r.category,
+        revenue: num(r.revenue),
+        cost: num(r.cost),
+        profit: num(r.profit),
+        quantity: num(r.quantity),
+      })),
+    });
+  } catch (err) {
+    console.error('GET /reports/profit error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+module.exports = router;
+

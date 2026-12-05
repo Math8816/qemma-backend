@@ -50,6 +50,7 @@ const authRouter = require('./src/routes/auth');
 const auditRouter = require('./src/routes/audit');
 const genericRouter = require('./src/routes/generic');
 const storageRouter = require('./src/routes/storage');
+const reportsRouter = require('./src/routes/reports');
 
 const app = express();
 initSentry(app);
@@ -244,6 +245,7 @@ app.use('/api/notifications', notificationsRouter);
 app.use('/storage/v1', apiLimiter);
 app.use('/storage/v1', storageRouter);
 app.use('/api/dashboard', dashboardRouter);
+app.use('/api/reports', reportsRouter);
 app.use('/api/organizations', organizationsRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/categories', categoriesRouter);

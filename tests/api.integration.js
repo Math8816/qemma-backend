@@ -203,6 +203,32 @@ async function req(path, opts = {}) {
     const anon = await req('/storage/v1/list/backups');
     anon.status === 401 ? ok('التخزين محمي', anon.status) : bad('التخزين محمي', anon.status);
 
+    // ─── تقارير مجمّعة ───
+    const repReturns = await req('/api/reports/returns?days=365', { headers: auth });
+    repReturns.status === 200 && typeof repReturns.body?.stats?.total === 'number'
+      ? ok('تقرير المرتجعات', `total=${repReturns.body.stats.total}`)
+      : bad('تقرير المرتجعات', repReturns.status);
+
+    const repSales = await req('/api/reports/invoices?type=sales&days=365', { headers: auth });
+    repSales.status === 200 && Array.isArray(repSales.body?.invoices)
+      ? ok('تقرير فواتير البيع', `rows=${repSales.body.invoices.length}`)
+      : bad('تقرير فواتير البيع', repSales.status);
+
+    const repPurch = await req('/api/reports/invoices?type=purchase&days=365', { headers: auth });
+    repPurch.status === 200 && Array.isArray(repPurch.body?.invoices)
+      ? ok('تقرير فواتير الشراء', `rows=${repPurch.body.invoices.length}`)
+      : bad('تقرير فواتير الشراء', repPurch.status);
+
+    const repCustomers = await req('/api/reports/customers?days=365', { headers: auth });
+    repCustomers.status === 200 && typeof repCustomers.body?.stats?.totalCustomers === 'number'
+      ? ok('تقرير العملاء', `customers=${repCustomers.body.stats.totalCustomers}`)
+      : bad('تقرير العملاء', repCustomers.status);
+
+    const repProfit = await req('/api/reports/profit?days=365', { headers: auth });
+    repProfit.status === 200 && typeof repProfit.body?.total?.totalRevenue === 'number'
+      ? ok('تقرير الأرباح', `revenue=${repProfit.body.total.totalRevenue}`)
+      : bad('تقرير الأرباح', repProfit.status);
+
     console.log(`\nالنتيجة: ${pass} ناجح، ${fail} فاشل`);
     if (fail > 0) process.exitCode = 1;
   } catch (err) {

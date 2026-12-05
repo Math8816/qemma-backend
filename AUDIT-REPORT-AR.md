@@ -494,6 +494,117 @@ DB_APP_PASSWORD=<نفس الكلمة>
 **ما يمنع 7.5+:** تدوير الأسرار (بيد المالك)، تفعيل `DB_APP_USER` على Render،
 4 ثغرات متوسطة في Sentry، وغياب اختبارات وحدات للمسارات المعقدة (محاسبة/مخزون).
 
+---
+
+## 15) اختبارات المحاسبة والمخزون (2026-12-05)
+
+### 15.1 استخراج المنطق إلى وحدات نقية
+
+| الملف | المحتوى |
+|---|---|
+| `src/services/accounting/ledgerMath.js` | `computeBalance` (عميل/مورد/عام)، `findLockingPeriod` |
+| `src/services/inventory/movementMath.js` | `computeMovement` (منع السالب، الكسور)، `getStockAlert` (نفاد/انخفاض) |
+
+وأُعيد ربط: `src/routes/ledger.js` (الرصيد وقفل الفترة)،
+`src/services/inventorySync.js` (الحركة والتنبيهات).
+
+### 15.2 الاختبارات الجديدة
+
+| الملف | الحالات |
+|---|---|
+| `tests/accounting.test.js` | 9 حالات: رصيد مدين/دائن لكل نوع، قيم فارغة، دقة 3 خانات، فترات مقفلة/مفتوحة/خارجية/تواريخ غير صالحة |
+| `tests/inventory.test.js` | 13 حالة: بيع كافٍ/غير كافٍ، `allowNegative`، شراء، كسور، تنبيهات، و`recordMovement` بعميل وهمي يتحقق من قيم SQL المُدخلة |
+
+### 15.3 التحقق
+
+| الفحص | النتيجة |
+|---|---|
+| اختبارات الوحدة | **49/49** (كانت 27) |
+| اختبارات التكامل | **18/18** |
+| `recordMovement` على مخطط حقيقي داخل معاملة ثم ROLLBACK | ✅ 25 → 26 ثم تراجع |
+
+### 15.4 الأثر على التقييم
+
+| المجال | قبل | بعد |
+|---|---|---|
+| الاختبارات | 5.0 | **5.7** |
+| جودة الكود | 6.0 | **6.1** |
+| **الإجمالي** | 6.2 | **6.3** |
+
+المتبقي في الاختبارات: تقارير دفتر الأستاذ (ledgerReports)، المرتجعات،
+والمشتريات المتعددة البنود — تُغطّى باختبارات مسارات لاحقًا.
+
+---
+
+## 16) ربط صفحات التقارير بالبيانات الحقيقية (2026-12-05)
+
+### 16.1 السبب الجذري
+
+صفحات `ReturnReports` و`InvoiceReports` و`CustomerReports` و`ProfitReports`
+تستدعي دوالًا من `src/api/store/index.js` معرّفة كـ**stubs** تُرجع صفرًا:
+
+```js
+// index.js:212
+export const getReturnStats = async () => ({ total: 0, totalValue: 0, byType: {}, ... });
+export const getReturnsByPeriod = async () => { console.warn('stub'); return []; };
+```
+
+لذلك تظهر الصفحات فارغة بلا أي خطأ — وليست صفحات بلا جلب.
+
+### 16.2 ما أُضيف في الخلفية
+
+| المسار | الاستجابة |
+|---|---|
+| `GET /api/reports/returns?days&year` | `{ stats, returns, monthly, reasons }` |
+| `GET /api/reports/invoices?type=sales\|purchase&days&year` | `{ stats, invoices, monthly }` |
+
+- تجميع كامل (إجماليات، حسب الحالة، حسب الشهر، الأسباب) عبر RLS.
+- فواتير المشتريات تعيد `items_count` لكل فاتورة (لتقرير متعدد البنود).
+- `monthly` للمرتجعات يعيد `salesReturn`/`purchaseReturn` مطابقةً للصفحة.
+- **إصلاح تاريخي:** `DATE` أصبح يُعاد كنص `YYYY-MM-DD` بدل `Date` (كان يُزيح اليوم
+  مع المنطقة الزمنية `+04`).
+
+### 16.3 الواجهة
+
+`docs/frontend-reports-patch.md` يحتوي الاستبدال الجاهز لباقي الدوال
+(returns + invoices) دون تعديل أي JSX.
+
+### 16.4 التحقق
+
+| الفحص | النتيجة |
+|---|---|
+| `/api/reports/returns` | 200 — 5 مرتجعات بقيمة 4005.83، توزيع حسب النوع/الحالة/السبب |
+| `/api/reports/invoices?type=sales` | 200 — 9 فواتير، إجمالي 13310.11 |
+| `/api/reports/invoices?type=purchase` | 200 — 6 فواتير، إجمالي 15427.95، مع عدد البنود |
+| وصول مجهول | 401 |
+| اختبارات التكامل | **21/21** (أُضيفت 3 فحوص للتقارير) |
+
+### 16.5 لوحة التقارير المكتملة
+
+| المسار | الاستجابة |
+|---|---|
+| `GET /api/reports/returns?days&year` | `{ stats, returns, monthly, reasons }` |
+| `GET /api/reports/invoices?type=sales\|purchase&days&year` | `{ stats, invoices, monthly }` |
+| `GET /api/reports/customers?days` | `{ stats, customers, newCustomers, regions }` |
+| `GET /api/reports/profit?days&year` | `{ total, daily, monthly, byProduct, byCategory }` |
+
+**التحقق:** العملاء → 5 عملاء، 4 نشطاء، إيراد 13310.11. الأرباح → إيراد 13310.11،
+تكلفة 1310، ربح 12000.11، هامش 90.16%، 5 أيام، منتجان، فئة واحدة.
+اختبارات التكامل **23/23**.
+
+**التعديلات المطلوبة في الواجهة:** ملف واحد `src/api/store/index.js` —
+16 دالة موثّقة في `docs/frontend-reports-patch.md`، دون أي تعديل على JSX.
+
+**ملاحظة بيانات:** هامش الربح المرتفع سببه أن بعض أصناف البيع بلا `unit_cost`
+في `inventory_log` — مشكلة إدخال بيانات لا كود.
+
+**متبقٍ في الـstubs:** `getAccounts`، `getTransactions`، `getDailySales`،
+`getMonthlySales`، `getYearlySales`، `getTopCustomers`، `getTopProducts`،
+`getSalesByCategory`، `getCustomerStatement`، `getSupplierStatement`، `getSettings`
+— لا تستدعيها صفحات التقارير التسع.
+
+
+
 
 
 

@@ -19,6 +19,9 @@ types.setTypeParser(1700, (v) => {
   return numericAsString ? v : parseFloat(v);                             // NUMERIC / DECIMAL
 });
 
+// DATE يُعاد كنص 'YYYY-MM-DD' لتفادي إزاحة اليوم حسب المنطقة الزمنية
+types.setTypeParser(1082, (v) => v);
+
 // ═══════════════════════════════════════════════════════════
 //  📅 Date/Time — الإبقاء كما هي (string ISO)
 // ═══════════════════════════════════════════════════════════

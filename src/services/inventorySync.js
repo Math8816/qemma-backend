@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════
 
 const { notifyAdmins } = require('./notificationService');
+const { computeMovement, getStockAlert } = require('./inventory/movementMath');
 
 async function recordMovement(client, params) {
   const {
@@ -34,7 +35,7 @@ async function recordMovement(client, params) {
   }
 
   // 1️⃣ احسب الرصيد الحقيقي من inventory_log (المصدر الوحيد)
-  const balanceRes = await client.query(
+  const balanceRows = await client.query(
     `SELECT COALESCE(SUM(change_amount), 0)::numeric AS balance
      FROM inventory_log
      WHERE tenant_id = $1
@@ -43,24 +44,28 @@ async function recordMovement(client, params) {
     [tenantId, productId, unitId]
   );
 
-  const previousQty = Number(balanceRes.rows[0]?.balance) || 0;
-  const newQty = previousQty + Number(changeAmount);
-
-  // 2️⃣ منع الرصيد السالب (لحركات البيع فقط)
-  if (newQty < 0 && entryType === 'sale' && !allowNegative) {
-    const err = new Error(
-      `الكمية غير كافية للـ "${productName}" — المتوفر: ${previousQty}, المطلوب: ${Math.abs(changeAmount)}`
-    );
-    err.statusCode = 409;
-    err.code = 'INSUFFICIENT_STOCK';
-    err.details = {
-      product_id: productId,
-      product_name: productName,
-      available: previousQty,
-      requested: Math.abs(changeAmount),
-    };
+  let movement;
+  try {
+    movement = computeMovement({
+      previousQty: Number(balanceRows.rows[0]?.balance) || 0,
+      changeAmount,
+      entryType,
+      allowNegative,
+    });
+  } catch (err) {
+    if (err.code === 'INSUFFICIENT_STOCK') {
+      err.message = `الكمية غير كافية للـ "${productName}" — ${err.message}`;
+      err.details = {
+        ...err.details,
+        product_id: productId,
+        product_name: productName,
+        unit_id: unitId,
+      };
+    }
     throw err;
   }
+
+  const { previousQty, newQty } = movement;
 
   // 3️⃣ سجّل الحركة في inventory_log (المصدر الوحيد)
   await client.query(
@@ -125,30 +130,31 @@ async function recordMovement(client, params) {
     );
     const minQuantity = Number(minQtyRes.rows[0]?.min_quantity) || 0;
 
-    // فقط للحركات التي تُنقص المخزون
-    if (changeAmount < 0 && minQuantity > 0) {
-      // ❌ نفد المخزون
-      if (newQty <= 0) {
-        await notifyAdmins({
-          tenantId,
-          organizationId,
-          title: '❌ نفد المخزون',
-          message: `${productName || 'منتج'} — نفد تماماً`,
-          type: 'error',
-          link: '/store/inventory',
-        });
-      }
-      // ⚠️ مخزون منخفض (تجاوز الحد الأدنى)
-      else if (newQty <= minQuantity && previousQty > minQuantity) {
-        await notifyAdmins({
-          tenantId,
-          organizationId,
-          title: '⚠️ مخزون منخفض',
-          message: `${productName || 'منتج'} — تبقى ${newQty} ${unitName || ''} (الحد الأدنى: ${minQuantity})`,
-          type: 'warning',
-          link: '/store/inventory',
-        });
-      }
+    const alert = getStockAlert({
+      previousQty,
+      newQty,
+      minQuantity,
+      changeAmount,
+    });
+
+    if (alert === 'out') {
+      await notifyAdmins({
+        tenantId,
+        organizationId,
+        title: '❌ نفد المخزون',
+        message: `${productName || 'منتج'} — نفد تماماً`,
+        type: 'error',
+        link: '/store/inventory',
+      });
+    } else if (alert === 'low') {
+      await notifyAdmins({
+        tenantId,
+        organizationId,
+        title: '⚠️ مخزون منخفض',
+        message: `${productName || 'منتج'} — تبقى ${newQty} ${unitName || ''} (الحد الأدنى: ${minQuantity})`,
+        type: 'warning',
+        link: '/store/inventory',
+      });
     }
   } catch (notifErr) {
     console.warn('⚠️ Stock notification failed (non-fatal):', notifErr.message);

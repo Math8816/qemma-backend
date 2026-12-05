@@ -11,6 +11,7 @@ const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { recordMovement } = require('../services/inventorySync');
+const { computeBalance, findLockingPeriod } = require('../services/accounting/ledgerMath');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -35,14 +36,7 @@ async function calculateBalance(user, tenantId, accountId, accountType) {
   const totalDebit = Number(row.total_debit) || 0;
   const totalCredit = Number(row.total_credit) || 0;
 
-  let balance;
-  if (accountType === 'customer') {
-    balance = totalDebit - totalCredit;
-  } else if (accountType === 'supplier') {
-    balance = totalCredit - totalDebit;
-  } else {
-    balance = totalDebit - totalCredit;
-  }
+  const balance = computeBalance(accountType, totalDebit, totalCredit);
 
   return { balance, totalDebit, totalCredit };
 }
@@ -114,7 +108,7 @@ async function checkPeriodLock(user, tenantId, entryDate) {
     [tenantId, entryDate]
   );
 
-  return result.rows[0] || null;
+  return findLockingPeriod(result.rows, entryDate);
 }
 
 // ═══════════════════════════════════════════════
