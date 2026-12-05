@@ -33,6 +33,13 @@ rawPool.on('error', (err) => {
   console.error('❌ DB Pool Error:', err.message);
 });
 
+// بعض مُجمّعات الاتصال (مثل Neon pooler) تُرجع search_path فارغًا
+rawPool.on('connect', (client) => {
+  client
+    .query('SET search_path TO public, auth, storage')
+    .catch((err) => console.error('❌ search_path:', err.message));
+});
+
 console.log(
   `🔐 DB pool role: ${useAppRole ? 'qemma_app (limited)' : 'owner (privileged)'}`
 );

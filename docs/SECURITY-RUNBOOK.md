@@ -64,6 +64,14 @@ npm run verify:security
 
 الترحيلات idempotent، وتُسجَّل في جدول `schema_migrations`.
 
+- `000_baseline_schema.sql`: المخطط الكامل (44 جدولًا، 50 سياسة، 12 دالة، فهارس، صلاحيات).
+- على قاعدة قائمة: يعتمد المشغّل `000` تلقائيًا ويتجاوزه.
+- إعادة التوليد: `DATABASE_URL="..." node scripts/dump-schema.js migrations/000_baseline_schema.sql`
+- التفاصيل: `migrations/README.md`.
+
+⚠️ **`search_path`:** واجهة Neon المجمّعة قد تُرجع `search_path` فارغًا؛
+التطبيق والسكربتات تضبطه صراحةً على كل اتصال.
+
 ---
 
 ## 2.1) أدوار قاعدة البيانات (qemma_app)

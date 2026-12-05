@@ -107,6 +107,8 @@ async function expectApplied(name, actorId, sql, params) {
     await client.connect();
     console.log(`الهدف: ${target}\n`);
 
+    await client.query('SET search_path TO public, auth, storage');
+
     const trg = await client.query(
       "SELECT tgname FROM pg_trigger WHERE tgname = 'users_guard_write'"
     );

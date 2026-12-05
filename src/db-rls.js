@@ -20,6 +20,12 @@ const rlsPool = new Pool({
     : false,
 });
 
+rlsPool.on('connect', (client) => {
+  client
+    .query('SET search_path TO public, auth, storage')
+    .catch((err) => console.error('❌ rls search_path:', err.message));
+});
+
 /**
  * تنفيذ استعلام في جلسة RLS مُعدّة
  * @param {object} user - { sub, tenant_id, organization_id }

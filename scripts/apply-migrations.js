@@ -51,6 +51,9 @@ function clientConfig() {
     await client.connect();
     console.log(`✅ متصل بـ ${target}`);
 
+    // بعض المُجمّعات (Neon pooler) تُرجع search_path فارغًا
+    await client.query('SET search_path TO public, auth, storage');
+
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         name text PRIMARY KEY,
@@ -79,6 +82,20 @@ function clientConfig() {
       if (rows.length > 0) {
         console.log(`⏭️  تم سابقًا: ${file}`);
         continue;
+      }
+
+      // ─── اعتماد الأساس على قاعدة قائمة (بدون تنفيذ) ───
+      // ملفات 000_baseline تُنشئ المخطط كاملًا؛ إن كانت القاعدة تحتوي
+      // الجداول بالفعل فهي قاعدة قائمة — نسجّلها كـ"مُطبَّقة" ونتجاوزها.
+      if (file.startsWith('000_')) {
+        const existing = await client.query(
+          `SELECT to_regclass('public.users') AS t`
+        );
+        if (existing.rows[0]?.t) {
+          await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
+          console.log(`⏭️  اعتماد الأساس (قاعدة قائمة): ${file}`);
+          continue;
+        }
       }
 
       const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
