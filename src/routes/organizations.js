@@ -47,7 +47,7 @@ router.post('/', optionalAuth, async (req, res) => {
     res.status(201).json({ ok: true, success: true, organization: rows[0] });
   } catch (err) {
     console.error('POST /organizations error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -63,7 +63,7 @@ router.get('/me/current', optionalAuth, async (req, res) => {
     );
     res.json({ ok: true, data: rows[0] || null });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -88,7 +88,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ ok: false, error: 'Organization not found' });
     res.json({ ok: true, data: rows[0] });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -124,7 +124,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
     if (rows.length === 0) return res.status(404).json({ ok: false, error: 'Not found' });
     res.json({ ok: true, success: true, organization: rows[0] });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -149,7 +149,7 @@ router.get('/:id/branches', optionalAuth, async (req, res) => {
 
     res.json({ ok: true, count: rows.length, data: rows });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -240,7 +240,7 @@ const tenantRes = await client.query(
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /organizations/:id/branches error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -305,7 +305,7 @@ router.delete('/:id/branches/:branchId', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -333,7 +333,7 @@ router.get('/:id/check-limit', optionalAuth, async (req, res) => {
       isUnlimited: false,
     });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -353,7 +353,7 @@ router.get('/:id/staff', optionalAuth, async (req, res) => {
     );
     res.json({ ok: true, count: rows.length, data: rows });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -405,7 +405,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -424,7 +424,7 @@ router.post('/:id/link-owner', optionalAuth, async (req, res) => {
     await pool.query(`UPDATE organizations SET owner_id = $1 WHERE id = $2`, [ownerId, req.params.id]);
     res.json({ ok: true, success: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -438,7 +438,7 @@ router.post('/:id/unlink-owner', optionalAuth, async (req, res) => {
     await pool.query(`UPDATE organizations SET owner_id = NULL WHERE id = $1`, [req.params.id]);
     res.json({ ok: true, success: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -474,7 +474,7 @@ router.get('/', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: rows.length, data: rows });
   } catch (err) {
     console.error('GET /organizations error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

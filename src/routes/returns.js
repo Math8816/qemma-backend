@@ -152,7 +152,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /returns/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -187,7 +187,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('GET /returns/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -315,7 +315,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     res.status(201).json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('POST /returns/rls error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -420,7 +420,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /returns/rls error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -637,7 +637,7 @@ router.put('/rls/:id/status', optionalAuth, async (req, res) => {
       });
     }
 
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -673,7 +673,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, deleted: result.rows[0] });
   } catch (err) {
     console.error('DELETE /returns/rls error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

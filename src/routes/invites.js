@@ -474,7 +474,7 @@ router.post('/', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /api/invites error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -504,7 +504,7 @@ router.post('/:userId/accept', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true });
   } catch (err) {
     console.error('POST /api/invites/:id/accept error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -618,7 +618,7 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /api/invites/:id/resend error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -698,7 +698,7 @@ router.delete('/:userId', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true });
   } catch (err) {
     console.error('DELETE /api/invites/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

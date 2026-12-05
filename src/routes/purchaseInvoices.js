@@ -67,7 +67,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
     console.error('GET /purchase-invoices/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -99,7 +99,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('GET /purchase-invoices/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -343,7 +343,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     if (err.code === '23505') {
       return res.status(409).json({ ok: false, error: 'Invoice number already exists' });
     }
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -435,7 +435,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /purchase-invoices/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -474,7 +474,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('DELETE /purchase-invoices/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }

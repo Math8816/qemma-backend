@@ -123,7 +123,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /periods/rls/list error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message, periods: [] });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error', periods: [] });
   }
 });
 
@@ -149,7 +149,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('GET /periods/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -173,7 +173,7 @@ router.get('/rls/:id/history', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true, log: result.rows });
   } catch (err) {
     console.error('GET /periods/rls/:id/history error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message, log: [] });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error', log: [] });
   }
 });
 
@@ -213,7 +213,7 @@ router.get('/rls/check-lock', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /periods/rls/check-lock error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message, isLocked: false });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error', isLocked: false });
   }
 });
 
@@ -293,7 +293,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
     res.status(201).json({ ok: true, success: true, period });
   } catch (err) {
     console.error('POST /periods/rls error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 
@@ -424,7 +424,7 @@ router.post('/rls/:id/close', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /periods/rls/:id/close error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -514,7 +514,7 @@ router.post('/rls/:id/reopen', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /periods/rls/:id/reopen error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -571,7 +571,7 @@ router.post('/rls/:id/lock', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true });
   } catch (err) {
     console.error('POST /periods/rls/:id/lock error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 

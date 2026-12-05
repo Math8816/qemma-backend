@@ -64,7 +64,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
     console.error('GET /stock/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -122,7 +122,7 @@ router.get('/rls/detailed', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /stock/rls/detailed error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -155,7 +155,7 @@ router.get('/rls/product/:productId', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
     console.error('GET /stock/rls/product error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -187,7 +187,7 @@ router.get('/rls/low-stock', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
     console.error('GET /stock/rls/low-stock error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -247,7 +247,7 @@ router.get('/rls/log', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
     console.error('GET /stock/rls/log error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -312,7 +312,7 @@ router.post('/rls/verify-balance', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /stock/rls/verify-balance error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -407,7 +407,7 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
       });
     }
 
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -483,7 +483,7 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /stock/rls/apply-invoice error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -560,7 +560,7 @@ router.post('/rls/apply-return', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /stock/rls/apply-return error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -594,7 +594,7 @@ router.post('/rls/check-availability', optionalAuth, async (req, res) => {
     res.json({ ok: unavailable.length === 0, available: unavailable.length === 0, unavailable });
   } catch (err) {
     console.error('POST /stock/rls/check-availability error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

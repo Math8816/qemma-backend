@@ -79,7 +79,7 @@ router.post('/create', optionalAuth, async (req, res) => {
     res.json({ ok: true, ...result });
   } catch (err) {
     console.error('POST /api/backup/create error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -96,7 +96,7 @@ router.get('/list', optionalAuth, async (req, res) => {
     res.json({ ok: true, files, count: files.length });
   } catch (err) {
     console.error('GET /api/backup/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -148,7 +148,7 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
     console.error('POST /api/backup/restore error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -193,7 +193,7 @@ router.get('/download/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
     console.error('GET /api/backup/download error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -231,7 +231,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
     console.error('DELETE /api/backup error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

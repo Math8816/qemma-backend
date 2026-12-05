@@ -134,7 +134,7 @@ router.get('/journal', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/reports/journal error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message, entries: [] });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error', entries: [] });
   }
 });
 
@@ -210,7 +210,7 @@ router.get('/trial-balance', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/reports/trial-balance error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message, accounts: [], totals: {} });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error', accounts: [], totals: {} });
   }
 });
 
@@ -269,7 +269,7 @@ router.get('/sales-purchases', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true, ...report });
   } catch (err) {
     console.error('GET /ledger/reports/sales-purchases error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 
@@ -331,7 +331,7 @@ router.get('/cash-flow', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true, ...report });
   } catch (err) {
     console.error('GET /ledger/reports/cash-flow error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 
@@ -405,7 +405,7 @@ router.get('/tax', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true, ...report });
   } catch (err) {
     console.error('GET /ledger/reports/tax error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 
@@ -505,7 +505,7 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
     res.json({ ok: true, success: true, ...report });
   } catch (err) {
     console.error('GET /ledger/reports/balance-sheet error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 
@@ -595,7 +595,7 @@ router.get('/income-statement', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/reports/income-statement error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 
@@ -658,7 +658,7 @@ router.get('/detailed', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/reports/detailed error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 

@@ -222,7 +222,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /expenses/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -295,7 +295,7 @@ router.get('/rls/summary', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /expenses/rls/summary error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -328,7 +328,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: rows[0] });
   } catch (err) {
     console.error('GET /expenses/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -491,7 +491,7 @@ router.post(
         });
       }
 
-      res.status(500).json({ ok: false, error: err.message });
+      res.status(500).json({ ok: false, error: 'internal_server_error' });
     } finally {
       client.release();
     }
@@ -676,7 +676,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       });
     }
 
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -772,7 +772,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       });
     }
 
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }

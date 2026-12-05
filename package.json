@@ -12,6 +12,7 @@
     "db:role": "node scripts/provision-db-role.js",
     "db:check": "node scripts/check-db-roles.js",
     "test": "node tests/all.test.js",
+    "test:api": "node tests/api.integration.js",
     "cy:open": "cypress open",
     "cy:run": "cypress run",
     "cy:headless": "cypress run --headless"
@@ -46,5 +47,8 @@
   },
   "devDependencies": {
     "cypress": "^16.1.1"
+  },
+  "overrides": {
+    "ws": "^8.23.1"
   }
 }

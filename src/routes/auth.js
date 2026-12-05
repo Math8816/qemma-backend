@@ -409,7 +409,7 @@ if (trialRows.length > 0) {
     console.error('❌ Auth /token error:', err.message);
     res.status(500).json({
       error: 'server_error',
-      error_description: err.message,
+      error_description: 'internal_error',
     });
   }
 });
@@ -586,7 +586,7 @@ router.post('/token/refresh', async (req, res) => {
     res.json(response);
   } catch (err) {
     console.error('❌ Refresh error:', err.message);
-    res.status(500).json({ error: 'server_error', error_description: err.message });
+    res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
 
@@ -642,7 +642,7 @@ router.post('/recover', validate(recoverSchema), async (req, res) => {
     res.json({ message: 'If the email is registered, a reset code has been sent.' });
   } catch (err) {
     console.error('❌ Recover error:', err.message);
-    res.status(500).json({ error: 'server_error', error_description: err.message });
+    res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
 
@@ -687,7 +687,7 @@ router.post('/verify', validate(verifySchema), async (req, res) => {
     res.json({ access_token: tempToken, token_type: 'bearer', message: 'Code verified.' });
   } catch (err) {
     console.error('❌ Verify error:', err.message);
-    res.status(500).json({ error: 'server_error', error_description: err.message });
+    res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
 
@@ -736,7 +736,7 @@ router.put('/user', validate(updatePasswordSchema), async (req, res) => {
     res.json({ message: 'Password updated successfully.' });
   } catch (err) {
     console.error('❌ PUT /user error:', err.message);
-    res.status(500).json({ error: 'server_error', error_description: err.message });
+    res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
 
@@ -840,7 +840,7 @@ router.post('/2fa/verify-login', async (req, res) => {
     console.error('❌ 2FA verify-login error:', err.message);
     res.status(500).json({
       error: 'server_error',
-      error_description: err.message,
+      error_description: 'internal_error',
     });
   }
 });
@@ -867,7 +867,7 @@ router.post('/logout', async (req, res) => {
 
     res.json({ ok: true });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -928,7 +928,7 @@ router.post('/signup', validate(signupSchema), async (req, res) => {
 
   } catch (err) {
     console.error('❌ Signup error:', err.message);
-    res.status(500).json({ error: 'server_error', error_description: err.message });
+    res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
 
@@ -1059,7 +1059,7 @@ router.post('/trial-signup', async (req, res) => {
     console.error('❌ Trial signup error:', err.message);
     res.status(500).json({
       error: 'server_error',
-      error_description: err.message,
+      error_description: 'internal_error',
     });
   } finally {
     client.release();

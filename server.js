@@ -340,4 +340,50 @@ const server = app.listen(PORT, () => {
 });
 
 // ─── Socket.io ───
-initSocket(server);
+const io = initSocket(server);
+
+// ═══════════════════════════════════════════════
+//  Graceful Shutdown
+//  Render يرسل SIGTERM عند كل نشر — نغلق بلطف
+// ═══════════════════════════════════════════════
+const { rlsPool } = require('./src/db-rls');
+const servicePool = require('./src/db-service');
+
+let shuttingDown = false;
+
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+
+  console.log(`🛑 ${signal} — بدء الإيقاف اللطيف`);
+
+  const forceTimer = setTimeout(() => {
+    console.error('⏱️ تجاوز مهلة الإيقاف — خروج قسري');
+    process.exit(1);
+  }, 15000);
+  forceTimer.unref();
+
+  try {
+    if (io) {
+      io.close();
+    }
+
+    await new Promise((resolve) => server.close(resolve));
+    console.log('✅ توقّف استقبال الطلبات');
+
+    await Promise.allSettled([
+      pool.end(),
+      servicePool.end(),
+      rlsPool.end(),
+    ]);
+    console.log('✅ أُغلقت اتصالات قواعد البيانات');
+  } catch (err) {
+    console.error('❌ خطأ أثناء الإيقاف:', err.message);
+  } finally {
+    clearTimeout(forceTimer);
+    process.exit(0);
+  }
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));

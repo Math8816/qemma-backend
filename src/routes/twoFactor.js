@@ -111,7 +111,7 @@ router.post('/enable', requireAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('❌ 2FA enable error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -190,7 +190,7 @@ router.post('/verify', requireAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('❌ 2FA verify error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -251,7 +251,7 @@ router.post('/disable', requireAuth, async (req, res) => {
     res.json({ ok: true, message: '2FA disabled successfully' });
   } catch (err) {
     console.error('❌ 2FA disable error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -286,7 +286,7 @@ router.get('/status', requireAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('❌ 2FA status error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -418,7 +418,7 @@ router.post('/verify-backup', async (req, res) => {
     });
   } catch (err) {
     console.error('❌ 2FA verify-backup error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

@@ -141,7 +141,7 @@ router.post('/convert', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /api/trials/convert error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -197,7 +197,7 @@ router.post('/extend', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /api/trials/extend error:', err.message);
-    res.status(500).json({ ok: false, success: false, error: err.message });
+    res.status(500).json({ ok: false, success: false, error: 'internal_server_error' });
   }
 });
 
@@ -227,7 +227,7 @@ router.get('/', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
     console.error('GET /api/trials error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -252,7 +252,7 @@ router.get('/:email', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('GET /api/trials/:email error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

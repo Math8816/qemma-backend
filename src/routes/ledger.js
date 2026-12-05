@@ -175,7 +175,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -254,7 +254,7 @@ router.get('/rls/accounts', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/rls/accounts error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -290,7 +290,7 @@ router.get('/rls/balance/:accountId', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/rls/balance error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -416,7 +416,7 @@ router.get('/rls/statement/:accountId', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /ledger/rls/statement error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -535,7 +535,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /ledger/rls error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -623,7 +623,7 @@ router.post('/rls/record-invoice', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /ledger/rls/record-invoice error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -766,7 +766,7 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /ledger/rls/record-payment error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -845,7 +845,7 @@ router.post('/rls/record-return', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /ledger/rls/record-return error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -1000,7 +1000,7 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
       });
     }
 
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
   }
@@ -1068,7 +1068,7 @@ router.post('/rls/expense', optionalAuth, async (req, res) => {
     res.status(201).json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('POST /ledger/rls/expense error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -1121,7 +1121,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, deleted_id: req.params.id });
   } catch (err) {
     console.error('DELETE /ledger/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -1165,7 +1165,7 @@ router.post('/rls/recalc-all', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /ledger/rls/recalc-all error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

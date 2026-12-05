@@ -93,7 +93,7 @@ router.get('/', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /users error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -117,7 +117,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -193,7 +193,7 @@ router.post('/', optionalAuth, async (req, res) => {
     if (err.code === '23505') {
       return res.status(409).json({ ok: false, error: 'Email or ID already exists' });
     }
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -281,7 +281,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /users error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -334,7 +334,7 @@ router.put('/:id/role', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /users/:id/role error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -395,7 +395,7 @@ router.put('/:id/active', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /users/:id/active error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -450,7 +450,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, deleted: result.rows[0] });
   } catch (err) {
     console.error('DELETE /users error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

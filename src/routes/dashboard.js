@@ -95,7 +95,7 @@ router.get('/rls/overview', optionalAuth, async (req, res) => {
     console.error('GET /dashboard/rls/overview error:', err.message);
     res.status(500).json({
       ok: false,
-      error: err.message,
+      error: 'internal_server_error',
       branchesCount: 0,
       productsCount: 0,
       customersCount: 0,
@@ -156,7 +156,7 @@ router.get('/rls/branches-stats', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: filtered.length, data: filtered });
   } catch (err) {
     console.error('GET /dashboard/rls/branches-stats error:', err.message);
-    res.status(500).json({ ok: false, error: err.message, data: [] });
+    res.status(500).json({ ok: false, error: 'internal_server_error', data: [] });
   }
 });
 
@@ -202,7 +202,7 @@ router.get('/rls/branches-sales', optionalAuth, async (req, res) => {
     res.json({ ok: true, days, count: data.length, data });
   } catch (err) {
     console.error('GET /dashboard/rls/branches-sales error:', err.message);
-    res.status(500).json({ ok: false, error: err.message, data: [] });
+    res.status(500).json({ ok: false, error: 'internal_server_error', data: [] });
   }
 });
 
@@ -245,7 +245,7 @@ router.get('/rls/top-products', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: data.length, data });
   } catch (err) {
     console.error('GET /dashboard/rls/top-products error:', err.message);
-    res.status(500).json({ ok: false, error: err.message, data: [] });
+    res.status(500).json({ ok: false, error: 'internal_server_error', data: [] });
   }
 });
 
@@ -290,7 +290,7 @@ router.get('/rls/top-customers', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: data.length, data });
   } catch (err) {
     console.error('GET /dashboard/rls/top-customers error:', err.message);
-    res.status(500).json({ ok: false, error: err.message, data: [] });
+    res.status(500).json({ ok: false, error: 'internal_server_error', data: [] });
   }
 });
 
@@ -333,7 +333,7 @@ router.get('/rls/period-stats', optionalAuth, async (req, res) => {
     console.error('GET /dashboard/rls/period-stats error:', err.message);
     res.status(500).json({
       ok: false,
-      error: err.message,
+      error: 'internal_server_error',
       invoicesCount: 0,
       totalRevenue: 0,
       avgInvoice: 0,
@@ -492,7 +492,7 @@ router.get('/rls/branch-health', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: data.length, data });
   } catch (err) {
     console.error('GET /dashboard/rls/branch-health error:', err.message);
-    res.status(500).json({ ok: false, error: err.message, data: [] });
+    res.status(500).json({ ok: false, error: 'internal_server_error', data: [] });
   }
 });
 
@@ -575,7 +575,7 @@ router.get('/rls/comparison', optionalAuth, async (req, res) => {
     console.error('GET /dashboard/rls/comparison error:', err.message);
     res.status(500).json({
       ok: false,
-      error: err.message,
+      error: 'internal_server_error',
       current: {},
       previous: {},
       changes: {},
@@ -779,7 +779,7 @@ router.get('/rls/alerts', optionalAuth, async (req, res) => {
     console.error('GET /dashboard/rls/alerts error:', err.message);
     res.status(500).json({
       ok: false,
-      error: err.message,
+      error: 'internal_server_error',
       critical: [], warning: [], info: [], total: 0,
     });
   }

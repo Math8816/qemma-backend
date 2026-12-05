@@ -120,7 +120,7 @@ router.get('/full', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /api/sync/full error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -196,7 +196,7 @@ router.get('/invoices', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /api/sync/invoices error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -245,7 +245,7 @@ router.get('/returns', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /api/sync/returns error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -286,7 +286,7 @@ router.get('/transactions', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /api/sync/transactions error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -323,7 +323,7 @@ router.post('/batch', optionalAuth, async (req, res) => {
     res.json({ ok: true, results });
   } catch (err) {
     console.error('POST /api/sync/batch error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

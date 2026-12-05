@@ -45,7 +45,7 @@ router.get('/', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /audit error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -76,7 +76,7 @@ router.get('/stats', async (_req, res) => {
     });
   } catch (err) {
     console.error('GET /audit/stats error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -126,7 +126,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /audit/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -179,7 +179,7 @@ router.get('/rls/stats', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /audit/rls/stats error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

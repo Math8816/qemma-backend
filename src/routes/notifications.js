@@ -52,7 +52,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /notifications/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -78,7 +78,7 @@ router.get('/rls/count', optionalAuth, async (req, res) => {
     res.json({ ok: true, count: result.rows[0]?.count || 0 });
   } catch (err) {
     console.error('GET /notifications/rls/count error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -105,7 +105,7 @@ router.put('/rls/mark-all-read', optionalAuth, async (req, res) => {
     res.json({ ok: true, updated: result.rows.length });
   } catch (err) {
     console.error('PUT /notifications/rls/mark-all-read error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -137,7 +137,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /notifications/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -161,7 +161,7 @@ router.delete('/rls/all', optionalAuth, async (req, res) => {
     res.json({ ok: true, deleted: result.rows.length });
   } catch (err) {
     console.error('DELETE /notifications/rls/all error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -190,7 +190,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, deleted: result.rows[0] });
   } catch (err) {
     console.error('DELETE /notifications/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

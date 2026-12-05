@@ -26,7 +26,7 @@ router.get('/', async (_req, res) => {
     );
     res.json({ ok: true, count: rows.length, data: rows });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -54,7 +54,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /units/rls/list error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -82,7 +82,7 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /units/rls/active error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -102,7 +102,7 @@ router.get('/:id', async (req, res) => {
 
     res.json({ ok: true, data: rows[0] });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -160,7 +160,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
     res.status(201).json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('POST /units/rls error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -222,7 +222,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /units/rls error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -273,7 +273,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, deleted: result.rows[0] });
   } catch (err) {
     console.error('DELETE /units/rls error:', err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 

@@ -396,7 +396,7 @@ router.get('/:table', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error(`GET /generic/${req.params.table} error:`, err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -423,7 +423,7 @@ router.get('/:table/:id', optionalAuth, async (req, res) => {
 
     res.json({ ok: true, table, data: result.rows[0] });
   } catch (err) {
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -575,7 +575,7 @@ if (table === 'product_units') {
     res.status(201).json({ ok: true, table, data: responseData });
   } catch (err) {
     console.error(`POST /generic/${req.params.table} error:`, err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -637,7 +637,7 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, table, data: result.rows[0] });
   } catch (err) {
     console.error(`PUT /generic/${req.params.table} error:`, err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
@@ -680,7 +680,7 @@ router.delete('/:table/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, table, deleted: result.rows[0] });
   } catch (err) {
     console.error(`DELETE /generic/${req.params.table} error:`, err.message);
-    res.status(500).json({ ok: false, error: err.message });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
 
