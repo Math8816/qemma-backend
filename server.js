@@ -41,6 +41,7 @@ const returnsRouter = require('./src/routes/returns');
 const periodsRouter = require('./src/routes/periods');
 const expensesRouter = require('./src/routes/expenses');
 const ledgerRouter = require('./src/routes/ledger');
+const inventoryValuationRouter = require('./src/routes/inventoryValuation');
 const ledgerReportsRouter = require('./src/routes/ledgerReports');
 const stockRouter = require('./src/routes/stock');
 const invitesRouter = require('./src/routes/invites');
@@ -114,6 +115,15 @@ app.use(
 app.use(express.json({ limit: '1mb' }));
 
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// ═══════════════════════════════════════════════
+//  UUID Validation (params + body)
+// ═══════════════════════════════════════════════
+const { UUID_PARAMS, uuidParam, validateUuidBody } = require('./src/middleware/validateUuid');
+
+// app.param لكل اسم على حدة (أكثر توافقًا من تمرير مصفوفة)
+UUID_PARAMS.forEach((name) => app.param(name, uuidParam));
+app.use(validateUuidBody);
 
 // ═══════════════════════════════════════════════
 //  Optional Auth
@@ -262,6 +272,7 @@ app.use('/api/purchase-invoices', purchaseInvoicesRouter);
 app.use('/api/periods', periodsRouter);
 app.use('/api/expenses', expensesRouter);
 app.use('/api/ledger', ledgerRouter);
+app.use('/api/inventory', inventoryValuationRouter);
 app.use('/api/ledger/reports', ledgerReportsRouter);
 app.use('/api/stock', stockRouter);
 app.use('/api/invites', invitesRouter);
@@ -270,6 +281,24 @@ app.use('/api/backup', backupRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/audit', auditRouter);
 app.use('/api/generic', genericRouter);
+
+// ═══════════════════════════════════════════════
+//  UUID Validation on mounted routers
+//  app.param لا يُطبَّق على الراوترات المركّبة — نسجّله على كل راوتر
+// ═══════════════════════════════════════════════
+function applyUuidParams(router) {
+  if (!router || typeof router.param !== 'function' || !Array.isArray(router.stack)) {
+    return;
+  }
+  UUID_PARAMS.forEach((name) => router.param(name, uuidParam));
+  router.stack.forEach((layer) => {
+    const handle = layer && layer.handle;
+    if (handle && Array.isArray(handle.stack)) applyUuidParams(handle);
+  });
+}
+
+app._router.stack.forEach((layer) => applyUuidParams(layer && layer.handle));
+
 
 // ═══════════════════════════════════════════════
 //  Root

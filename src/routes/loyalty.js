@@ -52,24 +52,15 @@ const computeTier = (totalEarned) => {
 //     استبدل runAs(user, ...) بـ queryAsUser(user, sql, params, client).
 // ═══════════════════════════════════════════════
 const runAs = async (client, user, sql, params = []) => {
-  // 1. تفعيل RLS المتوافق مع باقي الملفات (app.user_id, app.tenant_id)
-  await client.query("SELECT set_config('app.user_id', $1, true)", [user.sub]);
-  await client.query("SELECT set_config('app.tenant_id', $1, true)", [user.tenant_id]);
-  
-  if (user.organization_id) {
-    await client.query("SELECT set_config('app.organization_id', $1, true)", [user.organization_id]);
-  }
-  
-  // 2. إبقاء الـ claims (لأن بعض سياسات RLS في جداول الولاء قد تعتمد عليها)
   const claims = {
     sub: user.sub || null,
     role: user.role || null,
     tenant_id: user.tenant_id || null,
     organization_id: user.organization_id || null,
   };
-  await client.query("SELECT set_config('request.jwt.claims', $1, true)", [JSON.stringify(claims)]);
-
-  // 3. تنفيذ الاستعلام
+  await client.query("SELECT set_config('request.jwt.claims', $1, true)", [
+    JSON.stringify(claims),
+  ]);
   return client.query(sql, params);
 };
 
@@ -84,6 +75,21 @@ const requireAuth = (req, res) => {
   }
   return true;
 };
+
+// ═══════════════════════════════════════════════════════════════
+//  GET /api/loyalty/config
+//  ثوابت الولاء الرسمية (المصدر الوحيد) — للعرض في العملاء فقط
+// ═══════════════════════════════════════════════════════════════
+router.get('/config', optionalAuth, (req, res) => {
+  res.json({
+    ok: true,
+    data: {
+      currency_per_point: CURRENCY_PER_POINT,
+      point_redeem_value: POINT_REDEEM_VALUE,
+      tiers: TIERS,
+    },
+  });
+});
 
 // ═══════════════════════════════════════════════════════════════
 //  POST /api/loyalty/earn

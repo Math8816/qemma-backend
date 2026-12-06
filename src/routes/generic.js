@@ -3,6 +3,10 @@
 //  Generic CRUD — يدعم صيغتي الفلترة
 //  ✅ مباشر: ?tenant_id=xxx
 //  ✅ QueryBuilder: ?filter[0][op]=eq&filter[0][col]=tenant_id&filter[0][val]=xxx
+//
+//  🔧 تعديلات إصلاح الإعدادات:
+//  ✅ admin_settings: كتابة للمطوّر فقط (بدل حظر كامل)
+//  ✅ tenants: استثناء حقل logo فقط لمستأجر المستخدم
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -103,11 +107,11 @@ function isTableAllowed(table) {
 // ═══════════════════════════════════════════════
 const IDENT_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 
+// ⚠️ admin_settings أُزيل من الحظر، وحمايته الآن بالدور داخل prepareWrite
 const WRITE_BLOCKED_TABLES = new Set([
   'users',
   'tenants',
   'organizations',
-  'admin_settings',
   'trial_signups',
 ]);
 
@@ -134,6 +138,20 @@ function prepareWrite(user, table, rawRow) {
           ok: false,
           error: 'write_not_allowed',
           message: 'الكتابة على هذا الجدول محمية، استخدم المسار المخصص',
+        },
+      },
+    };
+  }
+
+  // 🔐 إعدادات المنصة: للمطوّر فقط
+  if (table === 'admin_settings' && user?.role !== 'developer') {
+    return {
+      error: {
+        status: 403,
+        body: {
+          ok: false,
+          error: 'forbidden_table',
+          message: 'إعدادات المنصة متاحة للمطوّر فقط',
         },
       },
     };
@@ -594,6 +612,41 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
+    // 🖼️ استثناء: شعار المتجر فقط، ولمستأجر المستخدم نفسه
+    if (table === 'tenants') {
+      const bodyKeys = Object.keys(req.body || {});
+      const logoOnly = bodyKeys.length > 0 && bodyKeys.every((k) => k === 'logo');
+      const ownTenant =
+        user.role === 'developer' || String(id) === String(user.tenant_id);
+
+      if (!logoOnly || !ownTenant) {
+        return res.status(403).json({
+          ok: false,
+          error: 'forbidden_scope',
+          message: 'يمكن تعديل الشعار فقط لمحلك الحالي',
+        });
+      }
+
+      const result = await queryAsUser(
+        user,
+        `UPDATE tenants SET logo = $1 WHERE id = $2 RETURNING *`,
+        [req.body.logo, id]
+      );
+
+      if (result.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: 'tenant_not_found' });
+      }
+
+      await req.audit({
+        action: 'update',
+        tableName: 'tenants',
+        recordId: id,
+        newData: result.rows[0],
+      });
+
+      return res.json({ ok: true, table, data: result.rows[0] });
+    }
+
     const prepared = prepareWrite(user, table, req.body || {});
     if (prepared.error) {
       return res.status(prepared.error.status).json(prepared.error.body);
@@ -658,6 +711,11 @@ router.delete('/:table/:id', optionalAuth, async (req, res) => {
 
     if (WRITE_BLOCKED_TABLES.has(table)) {
       return res.status(403).json({ ok: false, error: 'write_not_allowed' });
+    }
+
+    // 🔐 إعدادات المنصة: الحذف للمطوّر فقط
+    if (table === 'admin_settings' && user.role !== 'developer') {
+      return res.status(403).json({ ok: false, error: 'forbidden_table' });
     }
 
     const result = await queryAsUser(

@@ -13,6 +13,9 @@
 | `006_product_units_barcode_indexes.sql` | باركود الوحدات: عمود + فهرس فريد لكل محل + فهرس بحث | مُطبَّق |
 | `007_unit_conversion.sql` | التحويل بين الوحدات: معامل لكل منتج/وحدة، `base_quantity`، فهرس وحدة أساس واحدة | مُطبَّق |
 | `008_stock_base_unit_only.sql` | تفعيل نموذج «المخزون بوحدة الأساس»: إزالة تكرار `product_units`، تعيين وحدة أساس، إعادة بناء الأرصدة والسجل | مُطبَّق |
+| `009_loyalty_schema_ensure.sql` | ضمان مخطط الولاء: أعمدة `loyalty_points`/`loyalty_transactions`، فهارس فريدة، قيود القيم، تهيئة المستويات | مُطبَّق |
+| `010_settings_schema_ensure.sql` | ضمان جداول/أعمدة `settings` و`admin_settings` + مفاتيح فريدة | مُطبَّق |
+| `011_tenant_logo_function.sql` | دالة `set_tenant_logo` (SECURITY DEFINER) لتحديث الشعار دون توسيع سياسة UPDATE | مُطبَّق |
 
 ---
 

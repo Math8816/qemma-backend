@@ -1,8 +1,15 @@
-// ═══════════════════════════════════════════════
-//  src/routes/purchaseInvoices.js
+// ═══════════════════════════════════════════════════════════════
+//  src/routes/purchaseInvoices.js  —  v2 (الجولة 3)
 //  فواتير المشتريات + الأصناف + Ledger + Stock
-//  ✅ inventory_log = المصدر الوحيد
-// ═══════════════════════════════════════════════
+//
+//  ✅ الإجماليات من البنود (نسب discount_percent/tax_percent)
+//  ✅ previous_balance من DB (لا من العميل)
+//  ✅ line_total من المحرّك
+//  ✅ تكلفة البند تُحدّث product_units.cost (آخر تكلفة)
+//  ✅ PUT paid ⇒ قيد + إعادة رصيد المورد
+//  ✅ PUT cancelled ⇒ عكس مخزون + قيد عكسي
+//  ✅ DELETE ⇒ عكس كامل ثم حذف
+// ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
 const pool = require('../db');
@@ -12,18 +19,199 @@ const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
-const { computeTotals, money } = require('../utils/money');
+const { computeTotals, money, badRequest } = require('../utils/money');
 
 const router = express.Router();
 router.use(auditMiddleware);
 
+// 🔁 أثناء الترحيل: الواجهة ترسل النسب داخل discount/tax
+const LEGACY_FIELDS_ARE_PERCENT =
+  String(process.env.LEGACY_DISCOUNT_IS_PERCENT ?? 'true') === 'true';
+
+function computeFromBody(items, body, paid) {
+  const hasDiscountPercent = body.discount_percent !== undefined && body.discount_percent !== null;
+  const hasTaxPercent = body.tax_percent !== undefined && body.tax_percent !== null;
+
+  const discountPercent = hasDiscountPercent
+    ? body.discount_percent
+    : LEGACY_FIELDS_ARE_PERCENT
+    ? body.discount
+    : undefined;
+
+  const taxPercent = hasTaxPercent
+    ? body.tax_percent
+    : LEGACY_FIELDS_ARE_PERCENT
+    ? body.tax
+    : undefined;
+
+  return computeTotals(items, {
+    discountPercent,
+    taxPercent,
+    ...(discountPercent === undefined ? { discount: body.discount } : {}),
+    ...(taxPercent === undefined ? { tax: body.tax } : {}),
+    paid,
+  });
+}
+
+function todayLocal() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function pickDate(value) {
+  return value || todayLocal();
+}
+
+// ───────────────────────────────────────────────
+//  🔎 بيانات الوحدات
+// ───────────────────────────────────────────────
+async function loadUnitMeta(client, tenantId, items) {
+  const map = new Map();
+
+  for (const item of items) {
+    if (!item.product_id || !item.unit_id) continue;
+    const key = `${item.product_id}::${item.unit_id}`;
+    if (map.has(key)) continue;
+
+    const res = await client.query(
+      `SELECT pu.cost, pu.retail_price, u.name AS unit_name
+       FROM product_units pu
+       LEFT JOIN units u ON u.id = pu.unit_id
+       WHERE pu.product_id = $1 AND pu.unit_id = $2 AND pu.tenant_id = $3`,
+      [item.product_id, item.unit_id, tenantId]
+    );
+
+    const row = res.rows[0];
+    map.set(key, {
+      exists: Boolean(row),
+      unit_name: row?.unit_name || null,
+      cost: row ? Number(row.cost) || 0 : 0,
+      retail_price: row ? Number(row.retail_price) || 0 : 0,
+    });
+  }
+
+  return map;
+}
+
+// ───────────────────────────────────────────────
+//  📦 تجهيز بنود الشراء (price = cost)
+// ───────────────────────────────────────────────
+function prepareItems(rawItems, unitMeta) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw badRequest('items_required', 'الفاتورة تحتاج بندًا واحدًا على الأقل');
+  }
+
+  return rawItems.map((item) => {
+    const quantity = Number(item.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw badRequest('invalid_item', 'كمية البند يجب أن تكون أكبر من صفر');
+    }
+
+    const key = `${item.product_id}::${item.unit_id}`;
+    const meta = unitMeta.get(key) || {};
+
+    const rawPrice =
+      item.cost !== undefined && item.cost !== null && item.cost !== ''
+        ? item.cost
+        : item.price !== undefined && item.price !== null && item.price !== ''
+        ? item.price
+        : meta.cost;
+
+    const price = Number(rawPrice);
+    if (!Number.isFinite(price) || price < 0) {
+      throw badRequest('invalid_item', 'تكلفة البند غير صالحة');
+    }
+
+    return {
+      product_id: item.product_id || null,
+      product_name: item.product_name || null,
+      unit_id: item.unit_id || null,
+      unit_name: item.unit_name || meta.unit_name || null,
+      quantity,
+      price,
+      discount: Number(item.discount ?? 0) || 0,
+      cost: price,
+    };
+  });
+}
+
+// ───────────────────────────────────────────────
+//  💰 رصيد المورد من الـ ledger
+// ───────────────────────────────────────────────
+async function refreshSupplierBalance(client, tenantId, supplierId) {
+  await client.query(
+    `UPDATE suppliers s
+     SET balance = COALESCE(
+       (SELECT COALESCE(SUM(credit), 0) - COALESCE(SUM(debit), 0)
+        FROM ledger_entries
+        WHERE tenant_id = $1 AND account_id = $2 AND account_type = 'supplier'),
+       0
+     ), updated_at = NOW()
+     WHERE id = $2 AND tenant_id = $1`,
+    [tenantId, supplierId]
+  );
+
+  const res = await client.query(
+    `SELECT balance FROM suppliers WHERE id = $1 AND tenant_id = $2`,
+    [supplierId, tenantId]
+  );
+  return Number(res.rows[0]?.balance || 0);
+}
+
+// ───────────────────────────────────────────────
+//  ↩️ عكس أثر فاتورة الشراء
+// ───────────────────────────────────────────────
+async function reverseInvoiceEffects(client, user, invoice, items, reason) {
+  const tenantId = user.tenant_id;
+
+  for (const item of items) {
+    if (!item.product_id || !item.unit_id) continue;
+    await recordMovement(client, {
+      tenantId,
+      organizationId: user.organization_id || null,
+      productId: item.product_id,
+      productName: item.product_name,
+      unitId: item.unit_id,
+      changeAmount: -Math.abs(Number(item.quantity || 0)),
+      entryType: 'adjustment',
+      reason,
+      referenceId: invoice.id,
+      referenceNumber: `${invoice.invoice_number}-REVERSE`,
+      unitCost: Number(item.cost || 0),
+      createdBy: user.sub,
+      createdByName: user.email,
+      date: todayLocal(),
+      allowNegative: true,
+    });
+  }
+
+  if (invoice.supplier_id) {
+    await client.query(
+      `DELETE FROM ledger_entries
+       WHERE tenant_id = $1 AND reference_id = $2 AND account_id = $3
+         AND account_type = 'supplier' AND entry_type IN ('invoice', 'payment')`,
+      [tenantId, invoice.id, invoice.supplier_id]
+    );
+    await refreshSupplierBalance(client, tenantId, invoice.supplier_id);
+  }
+}
+
+async function safeNotify(payload) {
+  try {
+    await notifyAdmins(payload);
+  } catch (notifErr) {
+    console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+  }
+}
+
 // ═══════════════════════════════════════════════
-//  GET /api/purchase-invoices/rls/list
+//  GET list / detail
 // ═══════════════════════════════════════════════
 router.get('/rls/list', optionalAuth, async (req, res) => {
   try {
     const user = req.user || { sub: null };
-    const { supplier_id, status, start_date, end_date, limit = 200 } = req.query;
+    const { supplier_id, status, start_date, end_date, include, limit = 200 } = req.query;
 
     let where = 'WHERE 1=1';
     const params = [];
@@ -47,16 +235,12 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     params.push(Math.min(parseInt(limit) || 200, 500));
 
+    const itemsSelect = `, COALESCE((SELECT json_agg(pii ORDER BY pii.created_at)
+                       FROM purchase_invoice_items pii WHERE pii.invoice_id = pi.id), '[]'::json) AS purchase_invoice_items`;
+
     const result = await queryAsUser(
       user,
-      `SELECT 
-         pi.*,
-         COALESCE(
-           (SELECT json_agg(pii ORDER BY pii.created_at)
-            FROM purchase_invoice_items pii
-            WHERE pii.invoice_id = pi.id),
-           '[]'::json
-         ) AS purchase_invoice_items
+      `SELECT pi.*${itemsSelect}
        FROM purchase_invoices pi
        ${where}
        ORDER BY pi.created_at DESC
@@ -71,29 +255,21 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
   }
 });
 
-// ═══════════════════════════════════════════════
-//  GET /api/purchase-invoices/rls/:id
-// ═══════════════════════════════════════════════
 router.get('/rls/:id', optionalAuth, async (req, res) => {
   try {
     const user = req.user || { sub: null };
     const result = await queryAsUser(
       user,
-      `SELECT 
-         pi.*,
-         COALESCE(
-           (SELECT json_agg(pii ORDER BY pii.created_at)
-            FROM purchase_invoice_items pii
-            WHERE pii.invoice_id = pi.id),
-           '[]'::json
-         ) AS purchase_invoice_items
+      `SELECT pi.*,
+         COALESCE((SELECT json_agg(pii ORDER BY pii.created_at)
+                   FROM purchase_invoice_items pii WHERE pii.invoice_id = pi.id), '[]'::json) AS purchase_invoice_items
        FROM purchase_invoices pi
        WHERE pi.id = $1`,
       [req.params.id]
     );
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Invoice not found or access denied' });
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
     }
 
     res.json({ ok: true, data: result.rows[0] });
@@ -104,8 +280,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
-//  POST /api/purchase-invoices/rls
-//  إنشاء فاتورة: invoice + items + stock (+) + ledger (credit)
+//  POST — إنشاء (ذرّي)
 // ═══════════════════════════════════════════════
 router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
   const client = await pool.connect();
@@ -122,43 +297,44 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
     const {
       invoice_number,
       supplier_id, supplier_name, supplier_phone,
-      previous_balance,
-      discount = 0, tax = 0,
       paid = 0,
       date, notes,
-      items = [],
+      items: rawItems = [],
     } = req.body;
 
     if (!invoice_number) {
-      return res.status(400).json({ ok: false, error: 'invoice_number is required' });
-    }
-    if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ ok: false, error: 'items are required' });
-    }
-
-    // ✅ الإجماليات تُحسب على الخادم (تكلفة البند = cost أو price)
-    let totals;
-    try {
-      const normalized = items.map((it) => ({
-        ...it,
-        price: Number(it.cost ?? it.price ?? 0),
-      }));
-      totals = computeTotals(normalized, { discount, tax, paid });
-    } catch (calcErr) {
-      return res.status(calcErr.statusCode || 400).json({
-        ok: false,
-        error: calcErr.code || 'invalid_invoice',
-        message: calcErr.message,
-      });
+      return res.status(400).json({ ok: false, error: 'invoice_number_required' });
     }
 
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
-    if (tenantId) {
-      await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    const unitMeta = await loadUnitMeta(client, tenantId, rawItems);
+    const items = prepareItems(rawItems, unitMeta);
+
+    let totals;
+    try {
+      totals = computeFromBody(items, req.body, paid);
+    } catch (calcErr) {
+      await client.query('ROLLBACK');
+      return res.status(calcErr.statusCode || 400).json({
+        ok: false,
+        error: calcErr.code || 'invalid_invoice',
+        message: calcErr.message,
+        ...(calcErr.details && { details: calcErr.details }),
+      });
     }
 
-    // ─── 1. purchase_invoices ───
+    let previousBalance = 0;
+    if (supplier_id) {
+      const balRes = await client.query(
+        `SELECT balance FROM suppliers WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+        [supplier_id, tenantId]
+      );
+      previousBalance = Number(balRes.rows[0]?.balance || 0);
+    }
+
     const invResult = await client.query(
       `INSERT INTO purchase_invoices
         (invoice_number, supplier_id, supplier_name, supplier_phone,
@@ -171,57 +347,51 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
         supplier_id || null,
         supplier_name || null,
         supplier_phone || null,
-        money(previous_balance),
+        money(previousBalance),
         totals.subtotal,
-        totals.discount,
-        totals.tax,
+        totals.discount_amount,
+        totals.tax_amount,
         totals.total,
         totals.paid,
         totals.remaining,
-        date || new Date().toISOString().split('T')[0],
+        pickDate(date),
         notes || null,
         tenantId,
         user.organization_id || null,
       ]
     );
     const invoice = invResult.rows[0];
-    const invoiceId = invoice.id;
 
-    // ─── 2. items ───
-    for (const item of items) {
-      // جلب اسم الوحدة إن لم يُمرر
-      let uName = item.unit_name;
-      if (!uName && item.unit_id) {
-        const uRes = await client.query(`SELECT name FROM units WHERE id = $1`, [item.unit_id]);
-        uName = uRes.rows[0]?.name || null;
-      }
-      await client.query(
-        `INSERT INTO purchase_invoice_items
-          (invoice_id, product_id, product_name, quantity, cost, total,
-           unit_id, unit_name, tenant_id, organization_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-        [
-          invoiceId,
-          item.product_id || null,
-          item.product_name || null,
-          Number(item.quantity) || 0,
-          money(item.cost || item.price || 0),
-          money((Number(item.quantity) || 0) * Number(item.cost || item.price || 0)),
-          item.unit_id || null,
-          uName,
-          tenantId,
-          user.organization_id || null,
-        ]
+    // البنود (bulk)
+    const values = [];
+    const placeholders = totals.items.map((item, i) => {
+      const base = i * 10;
+      values.push(
+        invoice.id,
+        item.product_id,
+        item.product_name,
+        item.quantity,
+        money(item.price),
+        money(item.line_total),
+        item.unit_id,
+        item.unit_name,
+        tenantId,
+        user.organization_id || null
       );
-    }
+      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10})`;
+    });
 
-    // ─── 3. تسجيل حركة المخزون (شراء = إضافة) ───
-    // ✅ inventory_log = المصدر الوحيد
-    // ✅ stock + product_units يُزامنان تلقائياً
-    for (const item of items) {
+    await client.query(
+      `INSERT INTO purchase_invoice_items
+        (invoice_id, product_id, product_name, quantity, cost, total,
+         unit_id, unit_name, tenant_id, organization_id)
+       VALUES ${placeholders.join(',')}`,
+      values
+    );
+
+    // المخزون + تحديث آخر تكلفة
+    for (const item of totals.items) {
       if (!item.product_id || !item.unit_id) continue;
-
-      const itemCost = Number(item.cost || item.price || 0);
 
       await recordMovement(client, {
         tenantId,
@@ -229,29 +399,27 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
         productId: item.product_id,
         productName: item.product_name,
         unitId: item.unit_id,
-        changeAmount: Number(item.quantity || 0),   // ← موجب (إضافة)
+        changeAmount: Number(item.quantity || 0),
         entryType: 'purchase',
         reason: 'فاتورة مشتريات',
-        referenceId: invoiceId,
+        referenceId: invoice.id,
         referenceNumber: invoice_number,
-        unitCost: itemCost,
+        unitCost: item.cost,
         createdBy: user.sub,
         createdByName: user.email,
-        date: date || new Date().toISOString().split('T')[0],
+        date: pickDate(date),
       });
 
-      // ─── تحديث cost (آخر تكلفة شراء) ───
-      if (itemCost > 0) {
+      if (item.cost > 0) {
         await client.query(
           `UPDATE product_units
            SET cost = $1, updated_at = NOW()
            WHERE product_id = $2 AND unit_id = $3 AND tenant_id = $4`,
-          [itemCost, item.product_id, item.unit_id, tenantId]
+          [item.cost, item.product_id, item.unit_id, tenantId]
         );
       }
     }
 
-    // ─── 4. Ledger (قيد invoice) ───
     if (supplier_id && totals.total > 0) {
       await client.query(
         `INSERT INTO ledger_entries
@@ -260,21 +428,312 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
            debit, credit, description, entry_date, metadata)
          VALUES ($1,$2,$3,'supplier','invoice',$4,$5,0,$6,$7,$8,$9)`,
         [
-          tenantId,
-          user.organization_id || null,
-          supplier_id,
-          invoiceId,
-          invoice_number,
-          totals.total,
-          `فاتورة مشتريات ${invoice_number}`,
-          date || new Date().toISOString().split('T')[0],
-          JSON.stringify({ invoice_number }),
+          tenantId, user.organization_id || null,
+          supplier_id, invoice.id, invoice_number,
+          totals.total, `فاتورة مشتريات ${invoice_number}`,
+          pickDate(date), JSON.stringify({ invoice_number }),
         ]
       );
     }
 
-    // ─── 5. Ledger (قيد payment إذا paid > 0) ───
     if (supplier_id && totals.paid > 0) {
+      await client.query(
+        `INSERT INTO ledger_entries
+          (tenant_id, organization_id, account_id, account_type,
+           entry_type, reference_id, reference_number,
+           debit, credit, description, entry_date, metadata)
+         VALUES ($1,$2,$3,'supplier','payment',$4,$5,$6,0,$7,$8,$9)`,
+        [
+          tenantId, user.organization_id || null,
+          supplier_id, invoice.id, invoice_number,
+          totals.paid, `دفعة فاتورة ${invoice_number}`,
+          pickDate(date),
+          JSON.stringify({ payment_type: 'invoice_payment', invoice_number }),
+        ]
+      );
+    }
+
+    let supplierBalanceAfter = null;
+    if (supplier_id && (totals.total > 0 || totals.paid > 0)) {
+      supplierBalanceAfter = await refreshSupplierBalance(client, tenantId, supplier_id);
+    }
+
+    await client.query('COMMIT');
+
+    await req.audit({
+      action: 'create',
+      tableName: 'purchase_invoices',
+      recordId: invoice.id,
+      newData: invoice,
+    });
+
+    await safeNotify({
+      tenantId,
+      organizationId: user.organization_id || null,
+      title: '📦 فاتورة شراء جديدة',
+      message: `${invoice_number} — ${Number(totals.total).toFixed(3)} ر.ع${supplier_name ? ` — من ${supplier_name}` : ''}`,
+      type: 'info',
+      link: '/store/purchase',
+    });
+
+    res.status(201).json({
+      ok: true,
+      data: {
+        ...invoice,
+        purchase_invoice_items: totals.items.map((item) => ({
+          product_id: item.product_id,
+          product_name: item.product_name,
+          unit_id: item.unit_id,
+          unit_name: item.unit_name,
+          quantity: item.quantity,
+          cost: money(item.price),
+          total: money(item.line_total),
+        })),
+        supplier_balance_after: supplierBalanceAfter,
+        totals: {
+          subtotal: totals.subtotal,
+          discount_amount: totals.discount_amount,
+          taxable_amount: totals.taxable_amount,
+          tax_amount: totals.tax_amount,
+          total: totals.total,
+          paid: totals.paid,
+          remaining: totals.remaining,
+        },
+      },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('POST /purchase-invoices/rls error:', err.message);
+
+    if (err.code === '23505') {
+      return res.status(409).json({ ok: false, error: 'invoice_number_exists' });
+    }
+    if (err.statusCode && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code,
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      });
+    }
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  PUT — paid / status / notes
+// ═══════════════════════════════════════════════
+router.put('/rls/:id', optionalAuth, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const user = req.user;
+    if (!user || !user.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+    const tenantId = user.tenant_id;
+
+    const allowed = ['status', 'paid', 'notes'];
+    const updates = {};
+    for (const k of allowed) {
+      if (req.body[k] !== undefined) updates[k] = req.body[k];
+    }
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ ok: false, error: 'no_valid_fields' });
+    }
+
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    const curRes = await client.query(
+      `SELECT * FROM purchase_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+      [req.params.id, tenantId]
+    );
+    if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+    const current = curRes.rows[0];
+    let balanceAfter = null;
+
+    if (updates.paid !== undefined) {
+      const newPaid = money(updates.paid);
+      if (!Number.isFinite(Number(updates.paid)) || newPaid < 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ ok: false, error: 'invalid_paid_amount' });
+      }
+      const total = money(current.total);
+      if (newPaid > total) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          ok: false,
+          error: 'paid_exceeds_total',
+          message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة',
+        });
+      }
+
+      const delta = money(newPaid - money(current.paid));
+      updates.paid = newPaid;
+      updates.remaining = money(total - newPaid);
+
+      if (current.supplier_id && delta !== 0) {
+        // للمورد: الدفع يزيد المدين (debit) ويخفّض الالتزام
+        const debit = delta > 0 ? Math.abs(delta) : 0;
+        const credit = delta < 0 ? Math.abs(delta) : 0;
+        await client.query(
+          `INSERT INTO ledger_entries
+            (tenant_id, organization_id, account_id, account_type,
+             entry_type, reference_id, reference_number,
+             debit, credit, description, entry_date, metadata)
+           VALUES ($1,$2,$3,'supplier','payment',$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            tenantId,
+            user.organization_id || null,
+            current.supplier_id,
+            current.id,
+            current.invoice_number,
+            debit,
+            credit,
+            delta > 0
+              ? `دفعة إضافية ${current.invoice_number}`
+              : `تسوية دفعة ${current.invoice_number}`,
+            todayLocal(),
+            JSON.stringify({ payment_type: 'invoice_payment_adjustment', delta }),
+          ]
+        );
+        balanceAfter = await refreshSupplierBalance(client, tenantId, current.supplier_id);
+      }
+    }
+
+    if (updates.status !== undefined) {
+      const next = updates.status;
+      if (next === 'cancelled' && current.status !== 'cancelled') {
+        const itemsRes = await client.query(
+          `SELECT * FROM purchase_invoice_items WHERE invoice_id = $1`,
+          [current.id]
+        );
+        await reverseInvoiceEffects(
+          client, user, current, itemsRes.rows,
+          `إلغاء الفاتورة ${current.invoice_number}`
+        );
+        balanceAfter = current.supplier_id
+          ? await refreshSupplierBalance(client, tenantId, current.supplier_id)
+          : balanceAfter;
+      } else if (next !== 'cancelled' && current.status === 'cancelled') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: 'invalid_status_transition',
+          message: 'لا يمكن إعادة تفعيل فاتورة ملغاة — أنشئ فاتورة جديدة',
+        });
+      }
+    }
+
+    const setClause = Object.keys(updates)
+      .map((k, i) => `${k} = $${i + 1}`)
+      .join(', ');
+    const values = Object.values(updates);
+    values.push(req.params.id);
+
+    const result = await client.query(
+      `UPDATE purchase_invoices
+       SET ${setClause}, updated_at = NOW()
+       WHERE id = $${values.length}
+       RETURNING *`,
+      values
+    );
+
+    await client.query('COMMIT');
+
+    await req.audit({
+      action: 'update',
+      tableName: 'purchase_invoices',
+      recordId: req.params.id,
+      oldData: current,
+      newData: result.rows[0],
+    });
+
+    await safeNotify({
+      tenantId,
+      organizationId: user.organization_id || null,
+      title: '📝 تحديث فاتورة مشتريات',
+      message: `${result.rows[0].invoice_number} — ${result.rows[0].status || 'updated'}`,
+      type: 'info',
+      link: '/store/purchase',
+    });
+
+    res.json({
+      ok: true,
+      data: { ...result.rows[0], supplier_balance_after: balanceAfter },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('PUT /purchase-invoices/rls/:id error:', err.message);
+
+    if (err.statusCode && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code,
+        message: err.message,
+      });
+    }
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  POST /api/purchase-invoices/rls/:id/payments
+//  دفعة لمورد على فاتورة قائمة — قيد + رصيد
+// ═══════════════════════════════════════════════
+router.post('/rls/:id/payments', optionalAuth, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const user = req.user;
+    if (!user || !user.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+    const tenantId = user.tenant_id;
+
+    const amount = money(req.body.amount);
+    if (!Number.isFinite(Number(req.body.amount)) || amount <= 0) {
+      return res.status(400).json({ ok: false, error: 'invalid_amount' });
+    }
+
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    const curRes = await client.query(
+      `SELECT * FROM purchase_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+      [req.params.id, tenantId]
+    );
+    if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+    const current = curRes.rows[0];
+
+    if (current.status === 'cancelled') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ ok: false, error: 'invoice_cancelled' });
+    }
+
+    const remainingNow = money(money(current.total) - money(current.paid));
+    if (amount > remainingNow) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        ok: false,
+        error: 'amount_exceeds_remaining',
+        message: 'الدفعة أكبر من المتبقي على الفاتورة',
+        details: { remaining: remainingNow },
+      });
+    }
+
+    if (current.supplier_id) {
       await client.query(
         `INSERT INTO ledger_entries
           (tenant_id, organization_id, account_id, account_type,
@@ -284,65 +743,55 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
         [
           tenantId,
           user.organization_id || null,
-          supplier_id,
-          invoiceId,
-          invoice_number,
-          totals.paid,
-          `دفعة فاتورة ${invoice_number}`,
-          date || new Date().toISOString().split('T')[0],
+          current.supplier_id,
+          current.id,
+          current.invoice_number,
+          amount,
+          `دفعة للفاتورة ${current.invoice_number}`,
+          pickDate(req.body.date),
           JSON.stringify({
             payment_type: 'invoice_payment',
-            invoice_number,
+            method: req.body.method || 'cash',
           }),
         ]
       );
     }
 
-    // ─── 6. تحديث cache (مرة واحدة) ───
-    if (supplier_id && (totals.total > 0 || totals.paid > 0)) {
-      await client.query(
-        `UPDATE suppliers s
-         SET balance = COALESCE(
-           (SELECT COALESCE(SUM(credit),0) - COALESCE(SUM(debit),0)
-            FROM ledger_entries
-            WHERE tenant_id = $1 AND account_id = $2 AND account_type = 'supplier'),
-           0
-         ), updated_at = NOW()
-         WHERE id = $2 AND tenant_id = $1`,
-        [tenantId, supplier_id]
-      );
-    }
+    const newPaid = money(money(current.paid) + amount);
+    const newRemaining = money(money(current.total) - newPaid);
+
+    const upd = await client.query(
+      `UPDATE purchase_invoices
+       SET paid = $1, remaining = $2, updated_at = NOW()
+       WHERE id = $3 AND tenant_id = $4
+       RETURNING *`,
+      [newPaid, newRemaining, current.id, tenantId]
+    );
+
+    const balanceAfter = current.supplier_id
+      ? await refreshSupplierBalance(client, tenantId, current.supplier_id)
+      : null;
 
     await client.query('COMMIT');
 
     await req.audit({
-      action: 'create',
+      action: 'payment',
       tableName: 'purchase_invoices',
-      recordId: invoiceId,
-      newData: invoice,
+      recordId: current.id,
+      newData: { amount, paid: newPaid, remaining: newRemaining },
     });
 
-    // 🔔 إشعار لمديري المحل
-    try {
-      await notifyAdmins({
-        tenantId,
-        organizationId: user.organization_id || null,
-        title: '📦 فاتورة شراء جديدة',
-        message: `${invoice_number} — ${totals.total.toFixed(3)} ر.ع${supplier_name ? ` — من ${supplier_name}` : ''}`,
-        type: 'info',
-        link: '/store/purchase',
-      });
-    } catch (notifErr) {
-      console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
-    }
-
-    res.status(201).json({ ok: true, data: invoice });
+    res.json({
+      ok: true,
+      data: {
+        ...upd.rows[0],
+        amount,
+        supplier_balance_after: balanceAfter,
+      },
+    });
   } catch (err) {
-    await client.query('ROLLBACK');
-    console.error('POST /purchase-invoices/rls error:', err.message);
-    if (err.code === '23505') {
-      return res.status(409).json({ ok: false, error: 'Invoice number already exists' });
-    }
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('POST /purchase-invoices/rls/:id/payments error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
@@ -350,97 +799,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
-//  PUT /api/purchase-invoices/rls/:id
-// ═══════════════════════════════════════════════
-router.put('/rls/:id', optionalAuth, async (req, res) => {
-  try {
-    const user = req.user;
-    if (!user || !user.sub) {
-      return res.status(401).json({ ok: false, error: 'Authentication required' });
-    }
-
-    const allowed = ['status', 'paid', 'notes'];
-    const updates = {};
-    for (const k of allowed) {
-      if (req.body[k] !== undefined) updates[k] = req.body[k];
-    }
-
-    if (Object.keys(updates).length === 0) {
-      return res.status(400).json({ ok: false, error: 'No valid fields to update' });
-    }
-
-    // ✅ الدفعة تُعاد حسابها مع المتبقي — ولا يُقبل remaining من العميل
-    if (updates.paid !== undefined) {
-      const paid = money(updates.paid);
-      if (!Number.isFinite(Number(updates.paid)) || paid < 0) {
-        return res.status(400).json({ ok: false, error: 'invalid_paid_amount' });
-      }
-
-      const current = await queryAsUser(
-        user,
-        'SELECT total FROM purchase_invoices WHERE id = $1',
-        [req.params.id]
-      );
-
-      if (current.rows.length === 0) {
-        return res.status(404).json({ ok: false, error: 'Invoice not found or access denied' });
-      }
-
-      const total = money(current.rows[0].total);
-      if (paid > total) {
-        return res.status(400).json({
-          ok: false,
-          error: 'paid_exceeds_total',
-          message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة',
-        });
-      }
-
-      updates.paid = paid;
-      updates.remaining = money(total - paid);
-    }
-
-    const setClause = Object.keys(updates)
-      .map((k, i) => `${k} = $${i + 1}`)
-      .join(', ');
-    const values = Object.values(updates);
-    values.push(req.params.id);
-
-    const result = await queryAsUser(
-      user,
-      `UPDATE purchase_invoices
-       SET ${setClause}, updated_at = NOW()
-       WHERE id = $${values.length}
-       RETURNING *`,
-      values
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Invoice not found or access denied' });
-    }
-
-    // 🔔 إشعار تحديث
-    try {
-      await notifyAdmins({
-        tenantId: user.tenant_id,
-        organizationId: user.organization_id || null,
-        title: '📝 تحديث فاتورة مشتريات',
-        message: `${result.rows[0].invoice_number} — ${result.rows[0].status || 'updated'}`,
-        type: 'info',
-        link: '/store/purchase',
-      });
-    } catch (notifErr) {
-      console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
-    }
-
-    res.json({ ok: true, data: result.rows[0] });
-  } catch (err) {
-    console.error('PUT /purchase-invoices/rls/:id error:', err.message);
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
-// ═══════════════════════════════════════════════
-//  DELETE /api/purchase-invoices/rls/:id
+//  DELETE — عكس ثم حذف
 // ═══════════════════════════════════════════════
 router.delete('/rls/:id', optionalAuth, async (req, res) => {
   const client = await pool.connect();
@@ -449,30 +808,56 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     if (!user || !user.sub) {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
+    const tenantId = user.tenant_id;
 
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
-    if (user.tenant_id) {
-      await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [user.tenant_id]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    const curRes = await client.query(
+      `SELECT * FROM purchase_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+      [req.params.id, tenantId]
+    );
+    if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
     }
+    const current = curRes.rows[0];
 
-    await client.query(`DELETE FROM purchase_invoice_items WHERE invoice_id = $1`, [req.params.id]);
-
-    const result = await client.query(
-      `DELETE FROM purchase_invoices WHERE id = $1 RETURNING *`,
-      [req.params.id]
+    const itemsRes = await client.query(
+      `SELECT * FROM purchase_invoice_items WHERE invoice_id = $1`,
+      [current.id]
     );
 
-    if (result.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ ok: false, error: 'Invoice not found or access denied' });
+    if (current.status !== 'cancelled') {
+      await reverseInvoiceEffects(
+        client, user, current, itemsRes.rows,
+        `حذف الفاتورة ${current.invoice_number}`
+      );
+    } else if (current.supplier_id) {
+      await client.query(
+        `DELETE FROM ledger_entries
+         WHERE tenant_id = $1 AND reference_id = $2 AND account_type = 'supplier'`,
+        [tenantId, current.id]
+      );
+      await refreshSupplierBalance(client, tenantId, current.supplier_id);
     }
+
+    await client.query(`DELETE FROM purchase_invoice_items WHERE invoice_id = $1`, [current.id]);
+    await client.query(`DELETE FROM purchase_invoices WHERE id = $1 AND tenant_id = $2`, [current.id, tenantId]);
 
     await client.query('COMMIT');
 
-    res.json({ ok: true, deleted: result.rows[0] });
+    await req.audit({
+      action: 'delete',
+      tableName: 'purchase_invoices',
+      recordId: current.id,
+      oldData: current,
+    });
+
+    res.json({ ok: true, deleted: current });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     console.error('DELETE /purchase-invoices/rls/:id error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {

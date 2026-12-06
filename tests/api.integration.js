@@ -189,15 +189,30 @@ async function req(path, opts = {}) {
         : bad('عزل المستأجرين', `count=${leak.body?.count}`);
     }
 
-    // ─── غلاف الأخطاء ───
+    // ─── رفض الفلاتر غير الصالحة (بدل 500) ───
     const err = await req('/api/generic/users?filter[0][op]=eq&filter[0][col]=id&filter[0][val]=bad-uuid', {
       headers: auth,
     });
-    err.status === 500 &&
-    err.body?.error === 'internal_server_error' &&
+    err.status === 400 &&
+    err.body?.error === 'invalid_filter' &&
     err.body?.request_id
-      ? ok('غلاف الأخطاء 5xx', err.body.request_id.slice(0, 8))
-      : bad('غلاف الأخطاء 5xx', `${err.status} ${JSON.stringify(err.body).slice(0, 120)}`);
+      ? ok('رفض فلتر UUID غير صالح', 400)
+      : bad('رفض فلتر UUID غير صالح', `${err.status} ${JSON.stringify(err.body).slice(0, 120)}`);
+
+    // ─── رفض معرّفات UUID غير الصالحة (params + body) ───
+    const badParam = await req('/api/tenants/rls/undefined', { headers: auth });
+    badParam.status === 400 && badParam.body?.error === 'invalid_tenant_id'
+      ? ok('رفض tenant_id غير صالح في المسار', 400)
+      : bad('رفض tenant_id في المسار', `${badParam.status} ${JSON.stringify(badParam.body).slice(0, 100)}`);
+
+    const badBody = await req('/api/generic/settings', {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ tenant_id: 'undefined', key: 'x' }),
+    });
+    badBody.status === 400 && badBody.body?.error === 'invalid_tenant_id'
+      ? ok('رفض tenant_id غير صالح في الجسم', 400)
+      : bad('رفض tenant_id في الجسم', `${badBody.status} ${JSON.stringify(badBody.body).slice(0, 100)}`);
 
     // ─── حماية التخزين ───
     const anon = await req('/storage/v1/list/backups');

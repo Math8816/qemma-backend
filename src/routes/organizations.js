@@ -1,6 +1,10 @@
 // ═══════════════════════════════════════════════
 //  src/routes/organizations.js
 //  إدارة السلاسل والفروع
+//
+//  🔧 تعديل إصلاح إعدادات المالك:
+//  ✅ owner / org_admin يعدّلان «اسم» سلستهما فقط
+//  ✅ المطوّر فقط يعدّل plan / is_active / subscription_status
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -95,7 +99,47 @@ router.get('/:id', optionalAuth, async (req, res) => {
 // ═══ PUT /api/organizations/:id ═══
 router.put('/:id', optionalAuth, async (req, res) => {
   try {
-    const check = requireRole(req.user, ['developer']);
+    const user = req.user;
+
+    // ✅ المالك/مدير السلسلة: تعديل الاسم فقط لسلسته
+    const isOwnerOfOrg =
+      ['owner', 'org_admin'].includes(user?.role) &&
+      user?.organization_id &&
+      String(user.organization_id) === String(req.params.id);
+
+    if (isOwnerOfOrg) {
+      const name = req.body?.name;
+      if (typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ ok: false, error: 'name_required' });
+      }
+
+      const { rows } = await pool.query(
+        `UPDATE organizations SET name = $1, updated_at = NOW()
+         WHERE id = $2 RETURNING *`,
+        [name.trim(), req.params.id]
+      );
+
+      if (rows.length === 0) {
+        return res.status(404).json({ ok: false, error: 'Not found' });
+      }
+
+      try {
+        if (typeof req.audit === 'function') {
+          await req.audit({
+            action: 'update',
+            tableName: 'organizations',
+            recordId: req.params.id,
+            newData: rows[0],
+          });
+        }
+      } catch (auditErr) {
+        console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
+      }
+
+      return res.json({ ok: true, success: true, organization: rows[0] });
+    }
+
+    const check = requireRole(user, ['developer']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const { name, plan, is_active, subscription_status } = req.body;

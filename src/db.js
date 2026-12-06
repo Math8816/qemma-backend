@@ -95,21 +95,30 @@ async function query(text, params) {
   const store = getStore();
   if (!store || !store.user?.sub) return rawPool.query(text, params);
 
-  const client = await acquireTx(store);
+  // تسلسل الاستعلامات على اتصال الطلب الواحد
+  // (يمنع تحذير pg عن تنفيذ استعلامين متزامنين على نفس الاتصال)
+  const run = async () => {
+    const client = await acquireTx(store);
 
-  await client.query('SAVEPOINT rls_sp');
-  try {
-    const result = await client.query(text, params);
-    await client.query('RELEASE SAVEPOINT rls_sp');
-    return result;
-  } catch (err) {
+    await client.query('SAVEPOINT rls_sp');
     try {
-      await client.query('ROLLBACK TO SAVEPOINT rls_sp');
-    } catch {
-      // المعاملة قد تكون منتهية — تجاهل
+      const result = await client.query(text, params);
+      await client.query('RELEASE SAVEPOINT rls_sp');
+      return result;
+    } catch (err) {
+      try {
+        await client.query('ROLLBACK TO SAVEPOINT rls_sp');
+      } catch {
+        // المعاملة قد تكون منتهية — تجاهل
+      }
+      throw err;
     }
-    throw err;
-  }
+  };
+
+  const previous = store.queryChain || Promise.resolve();
+  const task = previous.then(run, run);
+  store.queryChain = task.catch(() => {});
+  return task;
 }
 
 // ═══════════════════════════════════════════════
@@ -155,6 +164,15 @@ async function finalizeRequest(store, aborted) {
   const tx = store.tx;
   if (!tx || tx.finished) return;
   tx.finished = true;
+
+  // انتظر انتهاء أي استعلام جارٍ قبل إغلاق المعاملة
+  if (store.queryChain) {
+    try {
+      await store.queryChain;
+    } catch {
+      // أخطاء الاستعلامات سبق التعامل معها
+    }
+  }
 
   try {
     await tx.client.query(aborted ? 'ROLLBACK' : 'COMMIT');
