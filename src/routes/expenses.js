@@ -12,10 +12,13 @@ const express = require('express');
 const pool = require('../db');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const { requirePermission } = require('../middleware/permissions');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 
 const router = express.Router();
 router.use(auditMiddleware);
+// 🔐 المصاريف: تتطلب صلاحية الحسابات (store_admin/developer يتجاوزان)
+router.use(optionalAuth, requirePermission('accounts'));
 
 
 // ═══════════════════════════════════════════════════════════════════

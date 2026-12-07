@@ -101,44 +101,6 @@ router.put('/:id', optionalAuth, async (req, res) => {
   try {
     const user = req.user;
 
-    // ✅ المالك/مدير السلسلة: تعديل الاسم فقط لسلسته
-    const isOwnerOfOrg =
-      ['owner', 'org_admin'].includes(user?.role) &&
-      user?.organization_id &&
-      String(user.organization_id) === String(req.params.id);
-
-    if (isOwnerOfOrg) {
-      const name = req.body?.name;
-      if (typeof name !== 'string' || !name.trim()) {
-        return res.status(400).json({ ok: false, error: 'name_required' });
-      }
-
-      const { rows } = await pool.query(
-        `UPDATE organizations SET name = $1, updated_at = NOW()
-         WHERE id = $2 RETURNING *`,
-        [name.trim(), req.params.id]
-      );
-
-      if (rows.length === 0) {
-        return res.status(404).json({ ok: false, error: 'Not found' });
-      }
-
-      try {
-        if (typeof req.audit === 'function') {
-          await req.audit({
-            action: 'update',
-            tableName: 'organizations',
-            recordId: req.params.id,
-            newData: rows[0],
-          });
-        }
-      } catch (auditErr) {
-        console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
-      }
-
-      return res.json({ ok: true, success: true, organization: rows[0] });
-    }
-
     const check = requireRole(user, ['developer']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
@@ -284,6 +246,156 @@ const tenantRes = await client.query(
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /organizations/:id/branches error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ═══ PUT /api/organizations/:id/branches/:branchId ═══
+// المالك/المطوّر: تعديل اسم الفرع + بيانات الاتصال (يُزامن tenants)
+router.put('/:id/branches/:branchId', optionalAuth, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const check = requireRole(req.user, ['developer', 'owner']);
+    if (!check.ok) { client.release(); return res.status(check.code).json({ ok: false, error: check.error }); }
+
+    if (req.user.role !== 'developer' && req.user.organization_id !== req.params.id) {
+      client.release();
+      return res.status(403).json({ ok: false, error: 'Access denied' });
+    }
+
+    const { name, code = null, address = null, phone = null } = req.body || {};
+    if (!name?.trim()) { client.release(); return res.status(400).json({ ok: false, error: 'branch_name_required' }); }
+
+    await client.query('BEGIN');
+
+    const branchRes = await client.query(
+      `SELECT b.id, b.tenant_id
+       FROM branches b
+       WHERE b.id = $1 AND b.organization_id = $2
+       FOR UPDATE`,
+      [req.params.branchId, req.params.id]
+    );
+    if (branchRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'Branch not found' });
+    }
+
+    const { tenant_id: tenantId } = branchRes.rows[0];
+    if (tenantId) {
+      await client.query(`SELECT id FROM tenants WHERE id = $1 FOR UPDATE`, [tenantId]);
+    }
+
+    const updatedBranch = await client.query(
+      `UPDATE branches
+       SET name = $1, code = $2, address = $3, phone = $4, updated_at = NOW()
+       WHERE id = $5
+       RETURNING *`,
+      [name.trim(), code, address, phone, req.params.branchId]
+    );
+
+    if (tenantId) {
+      const tenantUpdate = await client.query(
+        `UPDATE tenants
+         SET name = $1,
+             phone = COALESCE($2, phone),
+             address = COALESCE($3, address),
+             updated_at = NOW()
+         WHERE id = $4`,
+        [name.trim(), phone, address, tenantId]
+      );
+
+      if (tenantUpdate.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({
+          ok: false,
+          error: 'tenant_sync_failed',
+          message: 'فشل تحديث بيانات المحل المرتبط (RLS)',
+        });
+      }
+    }
+
+    await client.query('COMMIT');
+
+    try {
+      await req.audit({
+        action: 'update',
+        tableName: 'branches',
+        recordId: req.params.branchId,
+        newData: updatedBranch.rows[0],
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
+    }
+
+    res.json({ ok: true, success: true, branch: updatedBranch.rows[0] });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('PUT /organizations/:id/branches/:branchId error:', err.message);
+    if (err.code === '42501') return res.status(403).json({ ok: false, error: 'tenant_name_locked' });
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ═══ PATCH /api/organizations/:id/branches/:branchId/status ═══
+// يزامن branches.is_active + tenants.is_active
+router.patch('/:id/branches/:branchId/status', optionalAuth, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const check = requireRole(req.user, ['developer', 'owner']);
+    if (!check.ok) { client.release(); return res.status(check.code).json({ ok: false, error: check.error }); }
+
+    if (req.user.role !== 'developer' && req.user.organization_id !== req.params.id) {
+      client.release();
+      return res.status(403).json({ ok: false, error: 'Access denied' });
+    }
+
+    if (typeof req.body?.is_active !== 'boolean') {
+      client.release();
+      return res.status(400).json({ ok: false, error: 'is_active_required' });
+    }
+    const isActive = req.body.is_active;
+    await client.query('BEGIN');
+
+    const branchRes = await client.query(
+      `SELECT tenant_id FROM branches WHERE id = $1 AND organization_id = $2 FOR UPDATE`,
+      [req.params.branchId, req.params.id]
+    );
+    if (branchRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'Branch not found' });
+    }
+
+    await client.query(
+      `UPDATE branches SET is_active = $1, updated_at = NOW() WHERE id = $2`,
+      [isActive, req.params.branchId]
+    );
+
+    const tenantId = branchRes.rows[0].tenant_id;
+    if (tenantId) {
+      const tenantUpdate = await client.query(
+        `UPDATE tenants SET is_active = $1, updated_at = NOW() WHERE id = $2`,
+        [isActive, tenantId]
+      );
+
+      if (tenantUpdate.rowCount === 0) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({
+          ok: false,
+          error: 'tenant_sync_failed',
+          message: 'فشل تحديث حالة المحل المرتبط (RLS)',
+        });
+      }
+    }
+
+    await client.query('COMMIT');
+    res.json({ ok: true, success: true, is_active: isActive });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('PATCH branch status error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();

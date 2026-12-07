@@ -119,11 +119,14 @@ function buildUserObject(user) {
     id: user.id,
     email: user.email,
     full_name: user.full_name,
+    phone: user.phone || null,
     role: user.role,
     tenant_id: user.tenant_id || null,
+    tenant_name: user.tenant_name || null,
     organization_id: user.organization_id || null,
     is_active: user.is_active !== false,
     invite_status: user.invite_status || 'accepted',
+    created_at: user.created_at || null,
   };
 }
 
@@ -206,7 +209,7 @@ router.post('/token', validate(loginSchema), async (req, res) => {
     //  1. محاولة users
     // ═══════════════════════════════════════════════════════
     const { rows: userRows } = await pool.query(
-      `SELECT id, email, full_name, role, tenant_id, organization_id,
+      `SELECT id, email, full_name, phone, role, tenant_id, organization_id,
               password_hash, is_active, invite_status
        FROM users WHERE email = $1`,
       [normalizedEmail]
@@ -519,8 +522,12 @@ router.get('/user', async (req, res) => {
   try {
     const payload = jwt.verify(token, JWT_SECRET);
     const { rows } = await pool.query(
-      `SELECT id, email, full_name, role, tenant_id, organization_id, is_active, invite_status
-       FROM users WHERE id = $1`,
+      `SELECT u.id, u.email, u.full_name, u.phone, u.role,
+              u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.created_at,
+              t.name AS tenant_name
+       FROM users u
+       LEFT JOIN tenants t ON t.id = u.tenant_id
+       WHERE u.id = $1`,
       [payload.sub]
     );
     if (!rows.length) return res.status(404).json({ error: 'user_not_found' });
@@ -546,7 +553,7 @@ router.post('/token/refresh', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at,
               u.id AS uid, u.email, u.full_name, u.role,
-              u.tenant_id, u.organization_id, u.is_active, u.invite_status
+              u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.phone
        FROM refresh_tokens rt
        JOIN users u ON u.id = rt.user_id
        WHERE rt.token = $1`,
@@ -575,6 +582,7 @@ router.post('/token/refresh', async (req, res) => {
       id: record.uid,
       email: record.email,
       full_name: record.full_name,
+      phone: record.phone || null,
       role: record.role,
       tenant_id: record.tenant_id,
       organization_id: record.organization_id,

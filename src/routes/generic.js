@@ -107,11 +107,15 @@ function isTableAllowed(table) {
 // ═══════════════════════════════════════════════
 const IDENT_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 
-// ⚠️ admin_settings أُزيل من الحظر، وحمايته الآن بالدور داخل prepareWrite
+// ⚠️ settings / admin_settings: الكتابة عبر /api/settings فقط (المرحلة 4)
+//    القراءة (GET) تبقى مسموحة للتوافق مع Navbar وغيره.
 const WRITE_BLOCKED_TABLES = new Set([
   'users',
   'tenants',
   'organizations',
+  // 'settings' — مسموح (RLS تحكم النطاق)
+  // 'admin_settings' — مسموح للمطوّر فقط (انظر prepareWrite)
+  'branches',
   'trial_signups',
 ]);
 
@@ -209,17 +213,51 @@ function prepareWrite(user, table, rawRow) {
 }
 
 // ─── Helper: تحليل الفلاتر ───
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const UUID_FILTERS = new Set([...DIRECT_FILTERS, 'id', 'user_id', 'account_id', 'period_id']);
+
+function invalidFilter(field) {
+  return {
+    error: {
+      status: 400,
+      body: {
+        ok: false,
+        error: 'invalid_filter',
+        message: `قيمة غير صالحة للفلتر: ${field}`,
+      },
+    },
+  };
+}
+
+function isBadUuidValue(field, value) {
+  if (!UUID_FILTERS.has(field)) return false;
+  if (value === undefined || value === null) return true;
+  const text = String(value).trim();
+  return text === '' || text === 'undefined' || text === 'null' || !UUID_RE.test(text);
+}
+
 function parseFilters(query) {
   const where = [];
   const params = [];
 
   // 1. الفلاتر المباشرة (tenant_id, organization_id, ...)
+  let error = null;
+
   DIRECT_FILTERS.forEach((f) => {
+    if (error) return;
     if (query[f]) {
+      if (isBadUuidValue(f, query[f])) {
+        error = invalidFilter(f);
+        return;
+      }
       params.push(query[f]);
       where.push(`${f} = $${params.length}`);
     }
   });
+
+  if (error) return error;
 
   // 2. صيغة filter[i][op/col/val] — Express يفكّها ككائنات متداخلة
   const filterObj = query.filter;
@@ -233,6 +271,16 @@ function parseFilters(query) {
 
       let parsed = val;
       try { parsed = JSON.parse(val); } catch { /* keep string */ }
+
+      // تحقق من قيم UUID قبل إرسالها إلى SQL
+      if (UUID_FILTERS.has(col) && op !== 'is' && op !== 'not.is') {
+        const values =
+          (op === 'in' || op === 'not.in') && Array.isArray(parsed) ? parsed : [parsed];
+        if (values.length === 0 || values.some((v) => isBadUuidValue(col, v))) {
+          error = invalidFilter(col);
+          return;
+        }
+      }
 
       switch (op) {
         case 'eq':
@@ -293,6 +341,8 @@ function parseFilters(query) {
     });
   }
 
+  if (error) return error;
+
   return { where, params };
 }
 
@@ -340,7 +390,14 @@ router.get('/:table', optionalAuth, async (req, res) => {
     const search = req.query.search ? String(req.query.search).trim() : null;
 
     // ─── Filters ───
-    const { where, params } = parseFilters(req.query);
+    // ─── Filters ───
+    const parsedFilters = parseFilters(req.query);
+    if (parsedFilters.error) {
+      return res
+        .status(parsedFilters.error.status)
+        .json(parsedFilters.error.body);
+    }
+    const { where, params } = parsedFilters;
 
     // ─── Search ───
     if (search) {
@@ -612,25 +669,39 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    // 🖼️ استثناء: شعار المتجر فقط، ولمستأجر المستخدم نفسه
+    // 🖼️ استثناء: شعار المتجر فقط (الصلاحية النهائية داخل set_tenant_logo)
     if (table === 'tenants') {
       const bodyKeys = Object.keys(req.body || {});
       const logoOnly = bodyKeys.length > 0 && bodyKeys.every((k) => k === 'logo');
-      const ownTenant =
-        user.role === 'developer' || String(id) === String(user.tenant_id);
 
-      if (!logoOnly || !ownTenant) {
+      if (!logoOnly) {
         return res.status(403).json({
           ok: false,
           error: 'forbidden_scope',
-          message: 'يمكن تعديل الشعار فقط لمحلك الحالي',
+          message: 'يمكن تعديل حقل الشعار فقط',
+        });
+      }
+
+      const logo = req.body.logo == null ? null : String(req.body.logo).slice(0, 2048);
+
+      const changed = await queryAsUser(
+        user,
+        `SELECT public.set_tenant_logo($1, $2) AS ok`,
+        [id, logo]
+      );
+
+      if (!changed.rows[0]?.ok) {
+        return res.status(403).json({
+          ok: false,
+          error: 'forbidden_scope',
+          message: 'يمكن تعديل الشعار فقط لمحلك أو محلات منظمتك',
         });
       }
 
       const result = await queryAsUser(
         user,
-        `UPDATE tenants SET logo = $1 WHERE id = $2 RETURNING *`,
-        [req.body.logo, id]
+        `SELECT * FROM tenants WHERE id = $1`,
+        [id]
       );
 
       if (result.rows.length === 0) {
@@ -638,10 +709,10 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
       }
 
       await req.audit({
-        action: 'update',
+        action: 'update-logo',
         tableName: 'tenants',
         recordId: id,
-        newData: result.rows[0],
+        newData: { logo },
       });
 
       return res.json({ ok: true, table, data: result.rows[0] });

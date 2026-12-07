@@ -17,6 +17,7 @@ const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
+const { requirePermission } = require('../middleware/permissions');
 const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
@@ -282,7 +283,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  POST — إنشاء (ذرّي)
 // ═══════════════════════════════════════════════
-router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
+router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMiddleware, async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -525,7 +526,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  PUT — paid / status / notes
 // ═══════════════════════════════════════════════
-router.put('/rls/:id', optionalAuth, async (req, res) => {
+router.put('/rls/:id', optionalAuth, requirePermission('purchases'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -689,7 +690,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 //  POST /api/purchase-invoices/rls/:id/payments
 //  دفعة لمورد على فاتورة قائمة — قيد + رصيد
 // ═══════════════════════════════════════════════
-router.post('/rls/:id/payments', optionalAuth, async (req, res) => {
+router.post('/rls/:id/payments', optionalAuth, requirePermission('purchases'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -801,7 +802,7 @@ router.post('/rls/:id/payments', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  DELETE — عكس ثم حذف
 // ═══════════════════════════════════════════════
-router.delete('/rls/:id', optionalAuth, async (req, res) => {
+router.delete('/rls/:id', optionalAuth, requirePermission('purchases'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;

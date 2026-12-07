@@ -1,21 +1,29 @@
 // ═══════════════════════════════════════════════
-//  src/utils/money.js  —  v2 (المرحلة 1)
+//  src/utils/money.js  —  v2
 //  حساب مالي موحّد — العملة ر.ع (3 خانات عشرية)
 //
 //  ✅ المصدر الوحيد للأرقام المالية
 //  ✅ يدعم النسب (discount_percent / tax_percent) والمبالغ
-//  ✅ يخصم خصم البند (item.discount للوحدة) ويُرجع lineTotal لكل بند
+//  ✅ يخصم خصم البند ويُرجع line_total لكل بند
 //  ✅ توافق رجعي: computeTotals(items, { discount, tax, paid })
 // ═══════════════════════════════════════════════
 
-const DECIMALS = Number(process.env.MONEY_DECIMALS || 3);
-const FACTOR = 10 ** DECIMALS;
+let DECIMALS = Number(process.env.MONEY_DECIMALS || 3);
+let FACTOR = 10 ** DECIMALS;
+
+// 💱 ضبط عدد الخانات العشرية حسب عملة المنصة (OMR=3 · EGP/USD=2)
+function setCurrencyDecimals(decimals) {
+  const next = Number(decimals);
+  if (!Number.isInteger(next) || next < 0 || next > 4) return DECIMALS;
+  DECIMALS = next;
+  FACTOR = 10 ** DECIMALS;
+  return DECIMALS;
+}
 
 // ───────────────────────────────────────────────
-//  🔢 تقريب HALF-UP آمن (بلا أخطاء التمثيل الثنائي)
+//  🔢 تقريب HALF-UP آمن
 // ───────────────────────────────────────────────
 function shift(value, decimals) {
-  // يحوّل "1.23e-5" → "1.23e-2" بدل ضرب مباشر قد يفقد دقة
   const [mantissa, exponent = '0'] = String(value).split('e');
   return Number(`${mantissa}e${Number(exponent) + decimals}`);
 }
@@ -25,7 +33,6 @@ function round(value, decimals = DECIMALS) {
   if (!Number.isFinite(n)) return 0;
   const sign = n < 0 ? -1 : 1;
   const abs = Math.abs(n);
-  // حماية من الفائض الأُسّي (أرقام ضخمة غير واقعية ماليًا)
   if (abs >= 1e15) return sign * abs;
   return sign * shift(Math.round(shift(abs, decimals)), -decimals);
 }
@@ -34,9 +41,6 @@ function money(value) {
   return round(value, DECIMALS);
 }
 
-// ───────────────────────────────────────────────
-//  🧾 أخطاء أعمال موحّدة (routes تُرجعها كما هي)
-// ───────────────────────────────────────────────
 function badRequest(code, message, details) {
   const err = new Error(message);
   err.statusCode = 400;
@@ -53,27 +57,17 @@ function assertPercent(value, code, label) {
   return n;
 }
 
-// ───────────────────────────────────────────────
-//  🧮 computeTotals — الإصدار الثاني
-//
-//  items: [{ quantity, price, discount? }]
-//         discount = خصم الوحدة (مبلغ) وليس نسبة
-//
-//  options:
-//    discountPercent / taxPercent   ← النسب (المسار الموصى به)
-//    discount / tax                 ← مبالغ (توافق رجعي مع المسارات الحالية)
-//    paid
-//    allowEmpty                     ← للاختبارات/المسودات
-// ───────────────────────────────────────────────
+/**
+ * computeTotals — الإصدار الثاني
+ *
+ * items: [{ quantity, price, discount? }]   // discount = خصم الوحدة (مبلغ)
+ * options: discountPercent | taxPercent  ← النسب (المسار الموصى به)
+ *          discount | tax              ← مبالغ (توافق رجعي)
+ *          paid · allowEmpty
+ */
 function computeTotals(items = [], options = {}) {
-  const {
-    discountPercent,
-    taxPercent,
-    paid = 0,
-    allowEmpty = false,
-  } = options;
+  const { discountPercent, taxPercent, paid = 0, allowEmpty = false } = options;
 
-  // توافق رجعي: discount/tax ككميات نقدية
   const discountAmountInput =
     options.discountAmount !== undefined ? options.discountAmount : options.discount;
   const taxAmountInput =
@@ -83,7 +77,7 @@ function computeTotals(items = [], options = {}) {
     if (!allowEmpty) throw badRequest('items_required', 'الفاتورة تحتاج بندًا واحدًا على الأقل');
   }
 
-  // ─── 1. البنود: تحقق + lineTotal ───
+  // 1) البنود: تحقق + line_total
   const normalizedItems = [];
   let subtotal = 0;
 
@@ -117,21 +111,18 @@ function computeTotals(items = [], options = {}) {
       ...item,
       price: round(price),
       discount: round(itemDiscount),
-      unit_net: unitNet,
+      unit_net: round(unitNet),
       line_total: lineTotal,
     });
   }
 
-  // ─── 2. الخصم والضريبة: نسبة أو مبلغ (لا الاثنان معًا) ───
+  // 2) الخصم والضريبة
   let discountAmount;
   let discountPercentUsed = null;
 
   if (discountPercent !== undefined && discountPercent !== null) {
     if (discountAmountInput !== undefined && discountAmountInput !== null) {
-      throw badRequest(
-        'ambiguous_discount',
-        'أرسل إما discount_percent أو discount_amount — لا الاثنين'
-      );
+      throw badRequest('ambiguous_discount', 'أرسل إما discount_percent أو discount_amount — لا الاثنين');
     }
     discountPercentUsed = assertPercent(discountPercent, 'invalid_discount_percent', 'نسبة الخصم');
     discountAmount = round((subtotal * discountPercentUsed) / 100);
@@ -153,10 +144,7 @@ function computeTotals(items = [], options = {}) {
 
   if (taxPercent !== undefined && taxPercent !== null) {
     if (taxAmountInput !== undefined && taxAmountInput !== null) {
-      throw badRequest(
-        'ambiguous_tax',
-        'أرسل إما tax_percent أو tax_amount — لا الاثنين'
-      );
+      throw badRequest('ambiguous_tax', 'أرسل إما tax_percent أو tax_amount — لا الاثنين');
     }
     taxPercentUsed = assertPercent(taxPercent, 'invalid_tax_percent', 'نسبة الضريبة');
     taxAmount = round((taxableAmount * taxPercentUsed) / 100);
@@ -167,7 +155,7 @@ function computeTotals(items = [], options = {}) {
     }
   }
 
-  // ─── 3. الإجمالي والمدفوع ───
+  // 3) الإجمالي والمدفوع
   const total = round(taxableAmount + taxAmount);
 
   const p = round(paid);
@@ -179,10 +167,7 @@ function computeTotals(items = [], options = {}) {
   }
 
   return {
-    // البنود بعد التطبيع (تحتوي line_total الجاهز للتخزين)
     items: normalizedItems,
-
-    // أسماء العقد الجديدة (المعتمدة)
     subtotal,
     discount_percent: discountPercentUsed,
     discount_amount: discountAmount,
@@ -192,16 +177,20 @@ function computeTotals(items = [], options = {}) {
     total,
     paid: p,
     remaining: round(total - p),
-
-    // أسماء توافق رجعي (routes الحالية تقرأ totals.discount / totals.tax)
+    // توافق رجعي
     discount: discountAmount,
     tax: taxAmount,
   };
 }
 
 module.exports = {
-  DECIMALS,
-  FACTOR,
+  get DECIMALS() {
+    return DECIMALS;
+  },
+  get FACTOR() {
+    return FACTOR;
+  },
+  setCurrencyDecimals,
   round,
   money,
   computeTotals,

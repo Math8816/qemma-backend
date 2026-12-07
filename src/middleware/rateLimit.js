@@ -1,50 +1,84 @@
 // ═══════════════════════════════════════════════
 //  src/middleware/rateLimit.js
-//  Rate Limiting
+//  Rate Limiting — نسخة إنتاجية
+//
+//  المشكلة السابقة: 100 طلب/دقيقة لكل IP ⇒ لوحات المطوّر
+//  (استعلامات متوازية كثيرة) تُصاب بـ429 خلال دقائق.
+//
+//  الحل:
+//  ✅ مفتاح لكل مستخدم (sub) بدل IP ⇒ المستخدمون خلف NAT لا يتنافسون
+//  ✅ حدود متدرجة حسب الدور (مطوّر > إدارة > مستخدم عادي)
+//  ✅ أسماء المتغيرات متوافقة مع express-rate-limit v7/v8
+//  ✅ IPv6 آمن عبر ipKeyGenerator إن توفّرت
 // ═══════════════════════════════════════════════
 
 const rateLimit = require('express-rate-limit');
 
-// ─── إعدادات مشتركة ───
-const commonOptions = {
-  standardHeaders: true,
-  legacyHeaders: false,
-  // ⚠️ مهم: تجاوز allowlist في التطوير
-  skip: () => false, // لا تتجاهل أي طلب
-  validate: { trustProxy: false }, // لتفادي التحذيرات
+// ipKeyGenerator متاحة في v8؛ نتحمّل غيابها
+let ipKeyGenerator = null;
+try {
+  ({ ipKeyGenerator } = require('express-rate-limit'));
+} catch {
+  /* إصدار أقدم */
+}
+
+const keyByUserOrIp = (req) => {
+  const sub = req.user?.sub;
+  if (sub) return `user:${sub}`;
+
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  return `ip:${ipKeyGenerator ? ipKeyGenerator(ip) : ip}`;
 };
 
-// ─── Auth: 10 محاولات / 15 دقيقة ───
-const authLimiter = rateLimit({
-  ...commonOptions,
-  windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'production' ? 100 : 1000,
-  message: {
-    error: 'too_many_requests',
-    error_description: 'Too many login attempts. Try again later.',
-  },
-});
-
-// ─── API عام: 100 طلب / دقيقة ───
+// ─── API عام: حدود متدرجة ───
 const apiLimiter = rateLimit({
-  ...commonOptions,
   windowMs: 60 * 1000,
-  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  keyGenerator: keyByUserOrIp,
+
+  limit: (req) => {
+    const role = req.user?.role;
+
+    if (role === 'developer') return 3000;          // لوحة المطوّر: استعلامات كثيفة
+    if (['owner', 'org_admin'].includes(role)) return 900;
+    if (['store_admin', 'store_manager'].includes(role)) return 600;
+    return 150;                                     // زائر/موظف
+  },
+
   message: {
     ok: false,
     error: 'too_many_requests',
-    error_description: 'Too many requests. Slow down.',
+    error_description: 'طلبات كثيرة. الرجاء المحاولة بعد قليل.',
   },
 });
 
-// ─── Signup: 5 حسابات / ساعة ───
-const signupLimiter = rateLimit({
-  ...commonOptions,
-  windowMs: 60 * 60 * 1000,
-  max: 5,
+// ─── Auth: 15 دقيقة ───
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 100 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  keyGenerator: keyByUserOrIp,
   message: {
     error: 'too_many_requests',
-    error_description: 'Too many signup attempts. Try again later.',
+    error_description: 'محاولات دخول كثيرة. حاول لاحقًا.',
+  },
+});
+
+// ─── Signup: 5/ساعة لكل IP (يبقى على IP لأنه قبل المصادقة) ───
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  keyGenerator: (req) => `ip:${ipKeyGenerator ? ipKeyGenerator(req.ip) : req.ip}`,
+  message: {
+    error: 'too_many_requests',
+    error_description: 'محاولات تسجيل كثيرة. حاول لاحقًا.',
   },
 });
 

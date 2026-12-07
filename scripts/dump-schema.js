@@ -120,13 +120,23 @@ $$;`);
       )
     ).rows;
 
+    // تصفية اختيارية: DUMP_TABLES=table1,table2
+    const onlyTables = (process.env.DUMP_TABLES || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const selectedTables = onlyTables.length
+      ? tables.filter((t) => onlyTables.includes(t.name))
+      : tables;
+
     const foreignKeys = [];
     const constraints = []; // [schema, table, name, def, type]
     const indexes = [];
     const rlsTables = [];
     const policies = [];
 
-    for (const table of tables) {
+    for (const table of selectedTables) {
       const columns = (
         await client.query(
           `SELECT a.attname AS name,
@@ -390,7 +400,7 @@ $$;`);
 
     console.log(`✅ تم توليد ${outputPath}`);
     console.log(
-      `الجداول: ${tables.length} | القيود: ${constraints.length + foreignKeys.length} | ` +
+      `الجداول: ${selectedTables.length} | القيود: ${constraints.length + foreignKeys.length} | ` +
         `الفهارس: ${indexes.length} | الدوال: ${functions.length} | ` +
         `المشغّلات: ${triggers.length} | السياسات: ${policyRows.length} | الصلاحيات: ${grants.length}`
     );

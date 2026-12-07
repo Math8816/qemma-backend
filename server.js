@@ -1,83 +1,54 @@
 // ═══════════════════════════════════════════════
-//  Imports
+//  Qemma Backend — server.js (نسخة منظّفة)
+//
+//  تحسينات هذه النسخة:
+//  ✅ إقلاع "fail‑fast" في الإنتاج للراوترات الحرجة (بدل 503 صامت)
+//  ✅ معالجة uncaughtException/unhandledRejection بإيقاف آمن + exit(1)
+//  ✅ حماية من اختلاف Express (app._router) + exit عند EADDRINUSE
+//  ✅ إزالة استيرادات/تكرارات غير مستخدمة
+//  ✅ CORS: دعم FRONTEND_ORIGINS (قائمة مفصولة بفاصلة)
+//  ✅ /health أغنى (uptime/version) و/ الجذر لا يكشف القائمة في الإنتاج
 // ═══════════════════════════════════════════════
-require('./src/config/env');   // ← التحقق من متغيرات البيئة أولاً
+
+// 1) التحقق من البيئة أولًا (env.js يحمّل dotenv داخليًا)
+require('./src/config/env');
+
 const requestId = require('./src/middleware/requestId');
 const errorEnvelope = require('./src/middleware/errorEnvelope');
 const rlsContext = require('./src/middleware/rlsContext');
 const logger = require('./src/utils/logger');
-const { initSentry, captureException, setUser } = require('./src/utils/sentry');
-const twoFactorRouter = require('./src/routes/twoFactor');
-const syncRouter = require('./src/routes/sync');
+const { initSentry, captureException } = require('./src/utils/sentry');
 
 const rateLimit = require('express-rate-limit');
-const cors = require('cors');                                    // ← أضف
+const cors = require('cors');
 const helmet = require('helmet');
-
-require('dotenv').config();
 const express = require('express');
-const pool = require('./src/db');
 
+const pool = require('./src/db');
 const { initSocket } = require('./src/realtime/socket');
 const { optionalAuth } = require('./src/middleware/auth');
 const { authLimiter, apiLimiter, signupLimiter } = require('./src/middleware/rateLimit');
 
-const tenantsRouter = require('./src/routes/tenants');
-const notificationsRouter = require('./src/routes/notifications');
+// ─── إعدادات الإقلاع ───
+const IS_PROD = process.env.NODE_ENV === 'production';
+const ALLOW_PARTIAL_BOOT = process.env.ALLOW_PARTIAL_BOOT === 'true';
 
-const dashboardRouter = require('./src/routes/dashboard');
-const organizationsRouter = require('./src/routes/organizations');
-const productsRouter = require('./src/routes/products');
-const categoriesRouter = require('./src/routes/categories');
-const companiesRouter = require('./src/routes/companies');
-const unitsRouter = require('./src/routes/units');
-const loyaltyRouter = require('./src/routes/loyalty');
-const customersRouter = require('./src/routes/customers');
-const suppliersRouter = require('./src/routes/suppliers');
-const salesRepsRouter = require('./src/routes/salesReps');
-const salesInvoicesRouter = require('./src/routes/salesInvoices');
-const purchaseInvoicesRouter = require('./src/routes/purchaseInvoices');
-const returnsRouter = require('./src/routes/returns');
-const periodsRouter = require('./src/routes/periods');
-const expensesRouter = require('./src/routes/expenses');
-const ledgerRouter = require('./src/routes/ledger');
-const inventoryValuationRouter = require('./src/routes/inventoryValuation');
-const ledgerReportsRouter = require('./src/routes/ledgerReports');
-const stockRouter = require('./src/routes/stock');
-const invitesRouter = require('./src/routes/invites');
-const trialsRouter = require('./src/routes/trials');
-const backupRouter = require('./src/routes/backup');
-const usersRouter = require('./src/routes/users');
-const authRouter = require('./src/routes/auth');
-const auditRouter = require('./src/routes/audit');
-const genericRouter = require('./src/routes/generic');
-const storageRouter = require('./src/routes/storage');
-const reportsRouter = require('./src/routes/reports');
+let APP_VERSION = '0.0.0';
+try {
+  APP_VERSION = require('./package.json').version || APP_VERSION;
+} catch {
+  /* package.json غير متاح */
+}
 
 const app = express();
 initSentry(app);
-const PORT = process.env.PORT || 4000;
 
-// ═══════════════════════════════════════════════
-//  Trust Proxy
-// ═══════════════════════════════════════════════
-app.set('trust proxy', 1);
+// مراجع تُستخدم في معالجات الانهيار (قبل تهيئتها قد تكون null)
+let serverInstance = null;
+let io = null;
 
-// ═══════════════════════════════════════════════
-//  Security Headers (Helmet)
-// ═══════════════════════════════════════════════
-app.use(
-  helmet({
-    contentSecurityPolicy: false,
-    crossOriginEmbedderPolicy: false,
-    crossOriginResourcePolicy: { policy: 'cross-origin' },
-  })
-);
-
-// ═══════════════════════════════════════════════
-//  CORS محدود
-// ═══════════════════════════════════════════════
-const ALLOWED_ORIGINS = [
+// ─── عناوين CORS ───
+const DEFAULT_ORIGINS = [
   'http://localhost:5173',
   'http://localhost:5174',
   'http://localhost:3000',
@@ -85,9 +56,122 @@ const ALLOWED_ORIGINS = [
   'https://app.qemma-platform.com',
   'https://qemma-platform.web.app',
   'https://qc-services.vercel.app',
-  'https://qc-services-h7vkcv7f8-math8816.vercel.app',
-  process.env.FRONTEND_URL,
-].filter(Boolean);
+];
+
+const ENV_ORIGINS = String(process.env.FRONTEND_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+const ALLOWED_ORIGINS = Array.from(
+  new Set([...DEFAULT_ORIGINS, ...ENV_ORIGINS, process.env.FRONTEND_URL].filter(Boolean))
+);
+
+// ═══════════════════════════════════════════════
+//  🛡️ تحميل الراوترات
+//  - required=true ⇒ في الإنتاج: فشل = إقلاع متوقف (fail‑fast)
+//  - required=false ⇒ بديل 503 مع تسجيل واضح
+// ═══════════════════════════════════════════════
+function placeholderRouter(label) {
+  const r = express.Router();
+  r.use((_req, res) =>
+    res.status(503).json({
+      ok: false,
+      error: 'module_load_failed',
+      module: label,
+      message: `الوحدة ${label} لم تُحمَّل — راجع سجل الخادم`,
+    })
+  );
+  return r;
+}
+
+function loadRouter(label, modulePath, { required = false } = {}) {
+  try {
+    const mod = require(modulePath);
+
+    if (typeof mod !== 'function') {
+      throw new Error('module.exports ليس Router');
+    }
+
+    return mod;
+  } catch (err) {
+    const fatal = required && IS_PROD && !ALLOW_PARTIAL_BOOT;
+
+    console.error(`❌ require failed: ${label} (${modulePath}) → ${err.message}`);
+
+    if (fatal) {
+      // إنتاج: لا نُشغّل خدمة ناقصة الصلاحيات/المسارات
+      console.error('🛑 إقلاع متوقف: راوتر حرج لم يُحمَّل في الإنتاج');
+      process.exit(1);
+    }
+
+    return placeholderRouter(label);
+  }
+}
+
+// ═══ الصيانة (اختياري) ═══
+let maintenance = (_req, _res, next) => next();
+try {
+  maintenance = require('./src/middleware/maintenance');
+} catch (err) {
+  console.error('⚠️ maintenance middleware disabled:', err.message);
+  if (IS_PROD && !ALLOW_PARTIAL_BOOT) {
+    console.error('🛑 maintenance إلزامي في الإنتاج');
+    process.exit(1);
+  }
+}
+
+// ═══ الراوترات ═══
+const settingsRouter = loadRouter('settings', './src/routes/settings', { required: true });
+const authRouter = loadRouter('auth', './src/routes/auth', { required: true });
+const twoFactorRouter = loadRouter('twoFactor', './src/routes/twoFactor');
+const syncRouter = loadRouter('sync', './src/routes/sync');
+
+const tenantsRouter = loadRouter('tenants', './src/routes/tenants', { required: true });
+const notificationsRouter = loadRouter('notifications', './src/routes/notifications');
+const dashboardRouter = loadRouter('dashboard', './src/routes/dashboard');
+const organizationsRouter = loadRouter('organizations', './src/routes/organizations', { required: true });
+const productsRouter = loadRouter('products', './src/routes/products');
+const categoriesRouter = loadRouter('categories', './src/routes/categories');
+const companiesRouter = loadRouter('companies', './src/routes/companies');
+const unitsRouter = loadRouter('units', './src/routes/units');
+const loyaltyRouter = loadRouter('loyalty', './src/routes/loyalty');
+const customersRouter = loadRouter('customers', './src/routes/customers');
+const suppliersRouter = loadRouter('suppliers', './src/routes/suppliers');
+const salesRepsRouter = loadRouter('salesReps', './src/routes/salesReps');
+const salesInvoicesRouter = loadRouter('salesInvoices', './src/routes/salesInvoices', { required: true });
+const purchaseInvoicesRouter = loadRouter('purchaseInvoices', './src/routes/purchaseInvoices', { required: true });
+const returnsRouter = loadRouter('returns', './src/routes/returns', { required: true });
+const periodsRouter = loadRouter('periods', './src/routes/periods');
+const expensesRouter = loadRouter('expenses', './src/routes/expenses');
+const ledgerRouter = loadRouter('ledger', './src/routes/ledger');
+const inventoryValuationRouter = loadRouter('inventoryValuation', './src/routes/inventoryValuation');
+const ledgerReportsRouter = loadRouter('ledgerReports', './src/routes/ledgerReports');
+const stockRouter = loadRouter('stock', './src/routes/stock');
+const invitesRouter = loadRouter('invites', './src/routes/invites');
+const trialsRouter = loadRouter('trials', './src/routes/trials');
+const backupRouter = loadRouter('backup', './src/routes/backup');
+const usersRouter = loadRouter('users', './src/routes/users');
+const auditRouter = loadRouter('audit', './src/routes/audit');
+const genericRouter = loadRouter('generic', './src/routes/generic', { required: true });
+const storageRouter = loadRouter('storage', './src/routes/storage');
+const reportsRouter = loadRouter('reports', './src/routes/reports');
+
+const PORT = Number(process.env.PORT) || 4000;
+
+// ═══════════════════════════════════════════════
+//  Security / Proxy
+// ═══════════════════════════════════════════════
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginEmbedderPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  })
+);
 
 app.use(
   cors({
@@ -98,13 +182,8 @@ app.use(
       return callback(new Error('Not allowed by CORS'));
     },
     credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'Idempotency-Key',      // ← جديد
-      'X-Requested-With',     // ← جديد
-    ],
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Requested-With'],
     exposedHeaders: ['Idempotency-Key'],
   })
 );
@@ -113,106 +192,49 @@ app.use(
 //  Body Parser
 // ═══════════════════════════════════════════════
 app.use(express.json({ limit: '1mb' }));
-
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // ═══════════════════════════════════════════════
-//  UUID Validation (params + body)
+//  UUID Validation
 // ═══════════════════════════════════════════════
 const { UUID_PARAMS, uuidParam, validateUuidBody } = require('./src/middleware/validateUuid');
 
-// app.param لكل اسم على حدة (أكثر توافقًا من تمرير مصفوفة)
 UUID_PARAMS.forEach((name) => app.param(name, uuidParam));
 app.use(validateUuidBody);
 
 // ═══════════════════════════════════════════════
-//  Optional Auth
+//  Auth + Maintenance + RLS + Errors
 // ═══════════════════════════════════════════════
 app.use(optionalAuth);
-
-// ═══════════════════════════════════════════════
-//  Request ID + RLS Context + Error Envelope
-// ═══════════════════════════════════════════════
+app.use(maintenance);
 app.use(requestId);
 app.use(rlsContext);
 app.use(errorEnvelope);
 
 // ═══════════════════════════════════════════════
-//  Logger
+//  Request Logger
 // ═══════════════════════════════════════════════
 app.use((req, res, next) => {
   const start = Date.now();
-  res.on('finish', () => {
-    logger.logRequest(req, res, Date.now() - start);
-  });
+  res.on('finish', () => logger.logRequest(req, res, Date.now() - start));
   next();
 });
 
 // ═══════════════════════════════════════════════
-//  Recovery Rate Limiter
+//  Limiters
 // ═══════════════════════════════════════════════
 const recoveryLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
-  max: process.env.NODE_ENV === 'production' ? 3 : 100,
+  max: IS_PROD ? 3 : 100,
   message: {
     error: 'too_many_requests',
     error_description: 'Too many recovery attempts. Try again later.',
   },
 });
 
-// ═══════════════════════════════════════════════
-//  Health & DB Check
-// ═══════════════════════════════════════════════
-app.get('/health', (_req, res) => {
-  res.json({ ok: true, service: 'qemma-backend', time: new Date().toISOString() });
-});
-
-app.get('/db-check', async (_req, res) => {
-  const isProd = process.env.NODE_ENV === 'production';
-
-  try {
-    const { rows } = await pool.query('SELECT NOW() AS now, current_database() AS db');
-
-    // ✅ في production: لا نكشف اسم قاعدة البيانات
-    res.json({
-      ok: true,
-      database: isProd ? 'connected' : rows[0].db,
-      time: rows[0].now,
-    });
-  } catch (err) {
-    // ─── سجّل الخطأ الكامل في Logs فقط ───
-    console.error(
-      '❌ db-check error:',
-      JSON.stringify(err, Object.getOwnPropertyNames(err))
-    );
-
-    // ─── في production: رسالة عامة فقط ───
-    if (isProd) {
-      return res.status(500).json({
-        ok: false,
-        error: 'database_unavailable',
-      });
-    }
-
-    // ─── في development: التفاصيل كاملة ───
-    res.status(500).json({
-      ok: false,
-      error: err.message || 'no_message',
-      code: err.code || 'no_code',
-      detail: err.detail || 'no_detail',
-      hint: err.hint || 'no_hint',
-      severity: err.severity || 'no_severity',
-      name: err.name || 'no_name',
-    });
-  }
-});
-
-// ═══════════════════════════════════════════════
-//  Sensitive Limiter (verify / 2fa)
-// ═══════════════════════════════════════════════
 const sensitiveLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: process.env.NODE_ENV === 'production' ? 10 : 1000,
+  max: IS_PROD ? 10 : 1000,
   standardHeaders: true,
   legacyHeaders: false,
   message: {
@@ -221,40 +243,77 @@ const sensitiveLimiter = rateLimit({
   },
 });
 
+const trialSignupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: IS_PROD ? 20 : 200,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'too_many_requests',
+    error_description: 'Too many trial signups from this address. Try again later.',
+  },
+});
+
 // ═══════════════════════════════════════════════
-//  Auth Routes (مع Rate Limiters)
+//  Health
+// ═══════════════════════════════════════════════
+app.get('/health', (_req, res) => {
+  res.json({
+    ok: true,
+    service: 'qemma-backend',
+    version: APP_VERSION,
+    uptime: Math.round(process.uptime()),
+    time: new Date().toISOString(),
+  });
+});
+
+app.get('/db-check', async (_req, res) => {
+  try {
+    const { rows } = await pool.query('SELECT NOW() AS now, current_database() AS db');
+
+    res.json({
+      ok: true,
+      database: IS_PROD ? 'connected' : rows[0].db,
+      time: rows[0].now,
+    });
+  } catch (err) {
+    console.error('❌ db-check error:', err.message);
+
+    if (IS_PROD) {
+      return res.status(500).json({ ok: false, error: 'database_unavailable' });
+    }
+
+    res.status(500).json({
+      ok: false,
+      error: err.message || 'no_message',
+      code: err.code || 'no_code',
+      detail: err.detail || 'no_detail',
+      hint: err.hint || 'no_hint',
+    });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  Auth Routes
 // ═══════════════════════════════════════════════
 app.use('/auth/v1/token', authLimiter);
 app.use('/auth/v1/signup', signupLimiter);
 app.use('/auth/v1/recover', recoveryLimiter);
 app.use('/auth/v1/verify', sensitiveLimiter);
 app.use('/auth/v1/2fa/verify-login', sensitiveLimiter);
-// حد مستقل للتسجيل التجريبي: يمنع إنشاء آلاف الحسابات دون تقييد العرض
-app.use(
-  '/auth/v1/trial-signup',
-  rateLimit({
-    windowMs: 60 * 60 * 1000,
-    max: process.env.NODE_ENV === 'production' ? 20 : 200,
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: {
-      error: 'too_many_requests',
-      error_description: 'Too many trial signups from this address. Try again later.',
-    },
-  })
-);
+app.use('/auth/v1/trial-signup', trialSignupLimiter);
 app.use('/auth/v1', authRouter);
 app.use('/auth/v1/2fa', twoFactorRouter);
 app.use('/api/sync', syncRouter);
 
 // ═══════════════════════════════════════════════
-//  API Routes (مع API Limiter أولاً)
+//  API Routes
 // ═══════════════════════════════════════════════
-app.use('/api', apiLimiter);            // ← قبل كل /api/*
+app.use('/api', apiLimiter);
+
+app.use('/api/settings', settingsRouter);
 app.use('/api/tenants', tenantsRouter);
 app.use('/api/notifications', notificationsRouter);
-app.use('/storage/v1', apiLimiter);
-app.use('/storage/v1', storageRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/reports', reportsRouter);
 app.use('/api/organizations', organizationsRouter);
@@ -282,61 +341,59 @@ app.use('/api/users', usersRouter);
 app.use('/api/audit', auditRouter);
 app.use('/api/generic', genericRouter);
 
+// Storage له limiter مستقل (خارج /api)
+app.use('/storage/v1', apiLimiter);
+app.use('/storage/v1', storageRouter);
+
 // ═══════════════════════════════════════════════
-//  UUID Validation on mounted routers
-//  app.param لا يُطبَّق على الراوترات المركّبة — نسجّله على كل راوتر
+//  UUID Validation on mounted routers (Express 4)
 // ═══════════════════════════════════════════════
-function applyUuidParams(router) {
-  if (!router || typeof router.param !== 'function' || !Array.isArray(router.stack)) {
-    return;
-  }
+function applyUuidParams(router, depth = 0) {
+  if (depth > 5) return;
+  if (!router || typeof router.param !== 'function' || !Array.isArray(router.stack)) return;
+
   UUID_PARAMS.forEach((name) => router.param(name, uuidParam));
+
   router.stack.forEach((layer) => {
     const handle = layer && layer.handle;
-    if (handle && Array.isArray(handle.stack)) applyUuidParams(handle);
+    if (handle && Array.isArray(handle.stack)) applyUuidParams(handle, depth + 1);
   });
 }
 
-app._router.stack.forEach((layer) => applyUuidParams(layer && layer.handle));
-
+if (app._router?.stack) {
+  app._router.stack.forEach((layer) => applyUuidParams(layer && layer.handle));
+}
 
 // ═══════════════════════════════════════════════
 //  Root
 // ═══════════════════════════════════════════════
 app.get('/', (_req, res) => {
+  const base = { message: 'Qemma Backend', version: APP_VERSION };
+
+  if (IS_PROD) return res.json(base);
+
   res.json({
-    message: 'مرحباً بك في Qemma Backend',
-    version: '5.0.0',
+    ...base,
     endpoints: [
       'GET    /health',
       'GET    /db-check',
       'POST   /auth/v1/token',
-      'POST   /auth/v1/signup',
-      'POST   /auth/v1/recover',
-      'POST   /auth/v1/verify',
-      'POST   /auth/v1/token/refresh',
-      'PUT    /auth/v1/user',
-      'GET    /api/products',
-      'GET    /api/products/rls/list',
-      'GET    /api/users',
-      'GET    /api/audit',
-      'GET    /api/generic',
-      'GET    /api/generic/:table',
+      'GET    /api/settings',
+      'PATCH  /api/settings',
+      'GET    /api/settings/public',
     ],
   });
 });
 
 // ═══════════════════════════════════════════════
-//  Error Handler — Business + Internal
+//  Error Handler
 // ═══════════════════════════════════════════════
 app.use((err, req, res, _next) => {
-  // ─── CORS ───
   if (err.message === 'Not allowed by CORS') {
     logger.warn(`CORS blocked: ${req.headers.origin}`);
     return res.status(403).json({ ok: false, error: 'CORS blocked' });
   }
 
-  // ─── Business Errors (4xx) ───
   if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
     return res.status(err.statusCode).json({
       ok: false,
@@ -346,45 +403,50 @@ app.use((err, req, res, _next) => {
     });
   }
 
-  // ─── Internal Server Errors (5xx) ───
   captureException(err, { url: req.url, method: req.method, request_id: req.id });
   logger.logError(err, { url: req.url, method: req.method, request_id: req.id });
 
-  // التفاصيل تُحذف تلقائيًا من الرد عبر errorEnvelope إلا إذا فُعّل
-  // ALLOW_ERROR_DETAILS=true صراحةً في بيئة تطوير
-  const isDev = process.env.NODE_ENV === 'development';
   res.status(err.statusCode || 500).json({
     ok: false,
     error: 'internal_server_error',
     message: 'حدث خطأ داخلي في الخادم',
-    ...(isDev && {
-      details: err.message,
-      stack: err.stack,
-    }),
+    ...(IS_PROD ? {} : { details: err.message, stack: err.stack }),
   });
 });
 
 // ═══════════════════════════════════════════════
 //  Start Server
 // ═══════════════════════════════════════════════
-const server = app.listen(PORT, () => {
-  console.log(`🚀 Server → http://localhost:${PORT}`);
-  console.log(`✅ DB Connected: ${new Date().toISOString()}`);
+serverInstance = app.listen(PORT, () => {
+  console.log(`🚀 Server → http://localhost:${PORT} (v${APP_VERSION})`);
+  console.log('🧩 settings router: mounted');
+  console.log(`🛡️  env: ${process.env.NODE_ENV || 'development'}`);
 });
 
-// ─── Socket.io ───
-const io = initSocket(server);
+serverInstance.on('error', (err) => {
+  console.error('💥 server.listen error:', err.code || '', err.message);
+
+  if (err.code === 'EADDRINUSE') {
+    console.error(`⚠️ المنفذ ${PORT} مستخدم — أوقف العملية القديمة أو غيّر PORT`);
+    process.exit(1);
+  }
+});
+
+try {
+  io = initSocket(serverInstance);
+} catch (err) {
+  console.error('⚠️ socket.io disabled:', err.message);
+}
 
 // ═══════════════════════════════════════════════
 //  Graceful Shutdown
-//  Render يرسل SIGTERM عند كل نشر — نغلق بلطف
 // ═══════════════════════════════════════════════
 const { rlsPool } = require('./src/db-rls');
 const servicePool = require('./src/db-service');
 
 let shuttingDown = false;
 
-async function shutdown(signal) {
+async function shutdown(signal, exitCode = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
 
@@ -397,26 +459,47 @@ async function shutdown(signal) {
   forceTimer.unref();
 
   try {
-    if (io) {
-      io.close();
-    }
+    if (io) io.close();
 
-    await new Promise((resolve) => server.close(resolve));
+    if (serverInstance) {
+      await new Promise((resolve) => serverInstance.close(resolve));
+    }
     console.log('✅ توقّف استقبال الطلبات');
 
-    await Promise.allSettled([
-      pool.end(),
-      servicePool.end(),
-      rlsPool.end(),
-    ]);
+    await Promise.allSettled([pool.end(), servicePool.end(), rlsPool.end()]);
     console.log('✅ أُغلقت اتصالات قواعد البيانات');
   } catch (err) {
     console.error('❌ خطأ أثناء الإيقاف:', err.message);
   } finally {
     clearTimeout(forceTimer);
-    process.exit(0);
+    process.exit(exitCode);
   }
 }
 
-process.on('SIGTERM', () => shutdown('SIGTERM'));
-process.on('SIGINT', () => shutdown('SIGINT'));
+// ═══════════════════════════════════════════════
+//  Crash Handlers — إيقاف آمن بدل البقاء في حالة غير معروفة
+// ═══════════════════════════════════════════════
+process.on('uncaughtException', async (err) => {
+  console.error('💥 uncaughtException:', err && (err.stack || err));
+  try {
+    captureException(err, { scope: 'uncaughtException' });
+  } catch {
+    /* Sentry غير مهيأ */
+  }
+  await shutdown('uncaughtException', 1);
+});
+
+process.on('unhandledRejection', async (reason) => {
+  console.error('💥 unhandledRejection:', reason && (reason.stack || reason));
+  try {
+    captureException(reason instanceof Error ? reason : new Error(String(reason)), {
+      scope: 'unhandledRejection',
+    });
+  } catch {
+    /* Sentry غير مهيأ */
+  }
+  await shutdown('unhandledRejection', 1);
+});
+
+process.on('SIGTERM', () => shutdown('SIGTERM', 0));
+process.on('SIGINT', () => shutdown('SIGINT', 0));

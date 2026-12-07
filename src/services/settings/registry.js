@@ -1,0 +1,286 @@
+// ═══════════════════════════════════════════════════════════════
+//  src/services/settings/registry.js
+//  عقد مفاتيح الإعدادات: النوع · الافتراضي · التحقق · المستهلك
+//  ⚠️ أي مفتاح جديد يُضاف هنا فقط.
+// ═══════════════════════════════════════════════════════════════
+
+const isNonEmptyString = (v, max = 255) =>
+  typeof v === 'string' && v.trim().length > 0 && v.length <= max;
+
+// 💱 عملة المنصة الواحدة (يغيّرها المطوّر)
+const CURRENCIES = {
+  OMR: { code: 'OMR', ar: 'ر.ع', en: 'OMR', decimals: 3 },
+  EGP: { code: 'EGP', ar: 'ج.م', en: 'EGP', decimals: 2 },
+  USD: { code: 'USD', ar: '$', en: 'USD', decimals: 2 },
+};
+
+const CURRENCY_CODES = Object.keys(CURRENCIES);
+
+// 💰 أسعار الباقات لكل عملة — يحرّرها المطوّر من لوحة الإدارة
+const DEFAULT_PLAN_PRICES = {
+  OMR: {
+    trial: { monthly: 0, annual: 0 },
+    standard: { monthly: 5, annual: 60 },
+    standard_plus: { monthly: 8.33, annual: 100 },
+    premium: { monthly: 12.5, annual: 150 },
+    enterprise: { monthly: 16.67, annual: 200 },
+  },
+  EGP: {
+    trial: { monthly: 0, annual: 0 },
+    standard: { monthly: 650, annual: 7800 },
+    standard_plus: { monthly: 1100, annual: 13000 },
+    premium: { monthly: 1600, annual: 19500 },
+    enterprise: { monthly: 2200, annual: 26000 },
+  },
+  USD: {
+    trial: { monthly: 0, annual: 0 },
+    standard: { monthly: 13, annual: 156 },
+    standard_plus: { monthly: 22, annual: 260 },
+    premium: { monthly: 33, annual: 390 },
+    enterprise: { monthly: 43, annual: 520 },
+  },
+};
+
+const PLATFORM = {
+  teamRolePermissions: {
+    type: 'object',
+    default: {},
+    check: (v) => v && typeof v === 'object' && !Array.isArray(v),
+    error: 'invalid_team_role_permissions',
+    consumers: ['platform team sidebar'],
+  },
+  planConfig: {
+    type: 'object',
+    default: {},
+    check: (v) => v && typeof v === 'object' && !Array.isArray(v),
+    error: 'invalid_plan_config',
+    consumers: ['plan limits', 'feature gating', 'protected routes'],
+  },
+  planPrices: {
+    type: 'object',
+    default: DEFAULT_PLAN_PRICES,
+    check: (v) =>
+      v &&
+      typeof v === 'object' &&
+      !Array.isArray(v) &&
+      Object.keys(v).every((code) =>
+        CURRENCY_CODES.includes(code) &&
+        v[code] &&
+        typeof v[code] === 'object' &&
+        !Array.isArray(v[code])
+      ),
+    error: 'invalid_plan_prices',
+    consumers: ['pricing page', 'subscription renewal', 'org billing'],
+  },
+  currency: {
+    type: 'string',
+    default: 'OMR',
+    check: (v) => CURRENCY_CODES.includes(v),
+    error: 'invalid_currency',
+    consumers: ['money', 'i18n common.currency', 'print', 'plans'],
+  },
+  siteName: {
+    type: 'string',
+    default: 'منصة القمة',
+    check: (v) => isNonEmptyString(v, 120),
+    error: 'invalid_site_name',
+    consumers: ['public settings', 'landing'],
+  },
+  siteEmail: {
+    type: 'string',
+    default: '',
+    check: (v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
+    error: 'invalid_site_email',
+    consumers: ['public settings'],
+  },
+  maintenanceMode: {
+    type: 'boolean',
+    default: false,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_maintenance_mode',
+    consumers: ['middleware/maintenance'],
+  },
+  allowRegistration: {
+    type: 'boolean',
+    default: true,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_allow_registration',
+    consumers: ['routes/auth'],
+  },
+  maxStores: {
+    type: 'number',
+    default: 100,
+    check: (v) => Number.isInteger(v) && v >= 1 && v <= 100000,
+    error: 'invalid_max_stores',
+    consumers: ['routes/auth'],
+  },
+  defaultPlan: {
+    type: 'string',
+    default: 'trial',
+    check: (v) => ['trial', 'basic', 'pro', 'enterprise'].includes(v),
+    error: 'invalid_default_plan',
+    consumers: [],
+  },
+};
+
+// حقول tenants (أعمدة)
+const TENANT_IDENTITY = {
+  name: {
+    type: 'string',
+    default: '',
+    check: (v) => isNonEmptyString(v, 120),
+    error: 'invalid_store_name',
+    consumers: ['navbar', 'invoices', 'print'],
+  },
+  phone: {
+    type: 'string',
+    default: '',
+    check: (v) => v === '' || (typeof v === 'string' && v.length <= 30),
+    error: 'invalid_phone',
+    consumers: ['print', 'invoices'],
+  },
+  address: {
+    type: 'string',
+    default: '',
+    check: (v) => v === '' || (typeof v === 'string' && v.length <= 500),
+    error: 'invalid_address',
+    consumers: ['print'],
+  },
+  email: {
+    type: 'string',
+    default: '',
+    check: (v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
+    error: 'invalid_email',
+    consumers: [],
+  },
+  logo: {
+    type: 'string',
+    default: '',
+    check: (v) => v === '' || (typeof v === 'string' && v.length <= 2048),
+    error: 'invalid_logo',
+    consumers: ['print', 'navbar'],
+  },
+};
+
+// تفضيلات settings (key/value)
+const TENANT_PREFS = {
+  role_permissions: {
+    type: 'object',
+    default: {},
+    check: (v) => v && typeof v === 'object' && !Array.isArray(v),
+    error: 'invalid_role_permissions',
+    consumers: ['hasPermission', 'sidebar', 'route guards'],
+  },
+  role_menus: {
+    type: 'object',
+    default: {},
+    check: (v) => v && typeof v === 'object' && !Array.isArray(v),
+    error: 'invalid_role_menus',
+    consumers: ['sidebar visibility per role'],
+  },
+  tax_rate: {
+    type: 'number',
+    default: 15,
+    check: (v) => typeof v === 'number' && v >= 0 && v <= 100,
+    error: 'invalid_tax_rate',
+    consumers: ['sales'],
+  },
+  currency: {
+    type: 'string',
+    default: 'OMR',
+    check: (v) => typeof v === 'string' && v.length >= 2 && v.length <= 8,
+    error: 'invalid_currency',
+    consumers: ['print', 'pos'],
+  },
+  currency_symbol: {
+    type: 'string',
+    default: 'ر.ع',
+    check: (v) => typeof v === 'string' && v.length <= 10,
+    error: 'invalid_currency_symbol',
+    consumers: ['print'],
+  },
+  invoice_header: {
+    type: 'string',
+    default: '',
+    check: (v) => typeof v === 'string' && v.length <= 1000,
+    error: 'invalid_invoice_header',
+    consumers: ['print'],
+  },
+  invoice_footer: {
+    type: 'string',
+    default: '',
+    check: (v) => typeof v === 'string' && v.length <= 1000,
+    error: 'invalid_invoice_footer',
+    consumers: ['print'],
+  },
+  low_stock_alert: {
+    type: 'boolean',
+    default: true,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_low_stock_alert',
+    consumers: [],
+  },
+  notify_sales: {
+    type: 'boolean',
+    default: true,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_notify_sales',
+    consumers: [],
+  },
+  notify_customers: {
+    type: 'boolean',
+    default: false,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_notify_customers',
+    consumers: [],
+  },
+  notify_email: {
+    type: 'boolean',
+    default: true,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_notify_email',
+    consumers: [],
+  },
+  auto_backup: {
+    type: 'boolean',
+    default: true,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_auto_backup',
+    consumers: ['backup'],
+  },
+};
+
+const ORGANIZATION = {
+  name: {
+    type: 'string',
+    default: '',
+    check: (v) => isNonEmptyString(v, 120),
+    error: 'invalid_org_name',
+    consumers: ['owner header', 'branches'],
+  },
+};
+
+// إعدادات السلسلة غير الاسمية (تُخزَّن في settings.organization_id)
+const ORG_PREFS = {
+  teamRolePermissions: {
+    type: 'object',
+    default: {},
+    check: (v) => v && typeof v === 'object' && !Array.isArray(v),
+    error: 'invalid_org_team_permissions',
+    consumers: ['owner team sidebar'],
+  },
+};
+
+const ALL_TENANT = { ...TENANT_IDENTITY, ...TENANT_PREFS };
+
+module.exports = {
+  PLATFORM,
+  CURRENCIES,
+  CURRENCY_CODES,
+  DEFAULT_PLAN_PRICES,
+  TENANT_IDENTITY,
+  TENANT_PREFS,
+  TENANT_ALL: ALL_TENANT,
+  ORGANIZATION,
+  ORG_PREFS,
+};

@@ -17,6 +17,10 @@ const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
+const {
+  requireReturnPermission,
+  requireAnyPermission,
+} = require('../middleware/permissions');
 const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
@@ -380,7 +384,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  POST /api/returns/rls — إنشاء (ذرّي)
 // ═══════════════════════════════════════════════
-router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
+router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddleware, async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -565,7 +569,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  PUT /api/returns/rls/:id — تعديل المسودات فقط
 // ═══════════════════════════════════════════════
-router.put('/rls/:id', optionalAuth, async (req, res) => {
+router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purchase_return']), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -747,7 +751,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  PUT /api/returns/rls/:id/status — ذرّي + idempotent
 // ═══════════════════════════════════════════════
-router.put('/rls/:id/status', optionalAuth, async (req, res) => {
+router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return', 'purchase_return']), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -963,7 +967,7 @@ router.put('/rls/:id/status', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  DELETE /api/returns/rls/:id — المسودات فقط
 // ═══════════════════════════════════════════════
-router.delete('/rls/:id', optionalAuth, async (req, res) => {
+router.delete('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purchase_return']), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;

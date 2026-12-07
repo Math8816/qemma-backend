@@ -9,6 +9,7 @@ const pool = require('../db');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const { requirePermission } = require('../middleware/permissions');
 const {
   assertCanCreateUser,
   assertCanMutateUser,
@@ -22,7 +23,7 @@ router.use(auditMiddleware);
 // ═══════════════════════════════════════════════
 //  GET /api/users — فلترة حسب الدور + RLS
 // ═══════════════════════════════════════════════
-router.get('/', optionalAuth, async (req, res) => {
+router.get('/', optionalAuth, requirePermission('employees'), async (req, res) => {
   try {
     const user = req.user;
     if (!user?.sub) {
@@ -106,7 +107,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT id, email, full_name, role, tenant_id, organization_id, is_active, created_at
+      `SELECT id, email, full_name, phone, role, tenant_id, organization_id, is_active, created_at
        FROM users WHERE id = $1`,
       [req.params.id]
     );
@@ -124,7 +125,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  POST /api/users — إنشاء مستخدم (مع كلمة مرور)
 // ═══════════════════════════════════════════════
-router.post('/', optionalAuth, async (req, res) => {
+router.post('/', optionalAuth, requirePermission('employees'), async (req, res) => {
   try {
     const currentUser = req.user;
     if (!currentUser || !currentUser.sub) {
@@ -200,6 +201,95 @@ router.post('/', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  PUT /api/users/:id — تحديث بيانات المستخدم
 // ═══════════════════════════════════════════════
+// ═══════════════════════════════════════════════
+//  PUT /api/users/me/password — تغيير كلمة المرور (ذاتي)
+//  body: { current_password, new_password }
+// ═══════════════════════════════════════════════
+router.put('/me/password', optionalAuth, async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user?.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+
+    const { current_password, new_password } = req.body || {};
+
+    if (!current_password || !new_password) {
+      return res.status(400).json({
+        ok: false,
+        error: 'password_fields_required',
+        message: 'الكلمة الحالية والجديدة مطلوبتان',
+      });
+    }
+
+    if (String(new_password).length < 8) {
+      return res.status(400).json({
+        ok: false,
+        error: 'weak_password',
+        message: 'كلمة المرور الجديدة 8 أحرف على الأقل',
+      });
+    }
+
+    if (String(new_password) === String(current_password)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'same_password',
+        message: 'الكلمة الجديدة يجب أن تختلف عن الحالية',
+      });
+    }
+
+    const { rows } = await queryAsUser(
+      user,
+      `SELECT id, password_hash FROM users WHERE id = $1`,
+      [user.sub]
+    );
+
+    if (rows.length === 0 || !rows[0].password_hash) {
+      return res.status(400).json({
+        ok: false,
+        error: 'password_not_set',
+        message: 'لا يمكن تغيير كلمة المرور لهذا الحساب',
+      });
+    }
+
+    const matches = await bcrypt.compare(
+      String(current_password),
+      rows[0].password_hash
+    );
+
+    if (!matches) {
+      return res.status(403).json({
+        ok: false,
+        error: 'invalid_current_password',
+        message: 'كلمة المرور الحالية غير صحيحة',
+      });
+    }
+
+    const hash = await bcrypt.hash(String(new_password), 10);
+
+    await queryAsUser(
+      user,
+      `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+      [hash, user.sub]
+    );
+
+    try {
+      await req.audit({
+        action: 'password_change',
+        tableName: 'users',
+        recordId: user.sub,
+      });
+    } catch (auditErr) {
+      console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
+    }
+
+    res.json({ ok: true, message: 'تم تغيير كلمة المرور' });
+  } catch (err) {
+    console.error('PUT /users/me/password error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
 router.put('/:id', optionalAuth, async (req, res) => {
   try {
     const currentUser = req.user;
@@ -207,12 +297,12 @@ router.put('/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const { email, full_name, role, is_active, password } = req.body;
+    const { email, full_name, role, is_active, password, phone } = req.body;
 
     // جلب البيانات القديمة
     const oldResult = await queryAsUser(
       currentUser,
-      `SELECT id, email, full_name, role, tenant_id, organization_id, is_active FROM users WHERE id = $1`,
+      `SELECT id, email, full_name, phone, role, tenant_id, organization_id, is_active FROM users WHERE id = $1`,
       [req.params.id]
     );
 
@@ -221,12 +311,30 @@ router.put('/:id', optionalAuth, async (req, res) => {
     }
 
     // ═══ فحص الصلاحية ═══
-    const authzError = assertCanMutateUser(currentUser, oldResult.rows[0], {
-      role,
-      is_active,
-    });
-    if (authzError) {
-      return res.status(authzError.status).json(authzError.body);
+    // 🔓 الخدمة الذاتية: المستخدم يعدّل اسمه/هاتفه فقط
+    const isSelf = String(currentUser.sub) === String(req.params.id);
+
+    if (isSelf) {
+      const forbidden = ['role', 'is_active', 'email', 'password'].filter(
+        (k) => req.body[k] !== undefined
+      );
+
+      if (forbidden.length > 0) {
+        return res.status(403).json({
+          ok: false,
+          error: 'forbidden_field',
+          details: forbidden,
+          message: 'يمكنك تعديل الاسم والهاتف فقط',
+        });
+      }
+    } else {
+      const authzError = assertCanMutateUser(currentUser, oldResult.rows[0], {
+        role,
+        is_active,
+      });
+      if (authzError) {
+        return res.status(authzError.status).json(authzError.body);
+      }
     }
 
     // بناء UPDATE ديناميكي
@@ -249,10 +357,19 @@ router.put('/:id', optionalAuth, async (req, res) => {
       values.push(is_active);
       updates.push(`is_active = $${values.length}`);
     }
-    if (password && password.trim().length > 0) {
-      const hash = await bcrypt.hash(password, 10);
-      values.push(hash);
-      updates.push(`password_hash = $${values.length}`);
+    if (password !== undefined) {
+      // كلمة المرور لا تُغيَّر من مسار الإدارة — استخدم /me/password
+      return res.status(400).json({
+        ok: false,
+        error: 'use_password_endpoint',
+        message: 'استخدم /api/users/me/password لتغيير كلمة المرور',
+      });
+    }
+
+    if (phone !== undefined) {
+      const cleanPhone = phone === null ? null : String(phone).trim().slice(0, 30);
+      values.push(cleanPhone || null);
+      updates.push(`phone = $${values.length}`);
     }
 
     if (updates.length === 0) {
@@ -266,7 +383,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
       `UPDATE users
        SET ${updates.join(', ')}, updated_at = NOW()
        WHERE id = $${values.length}
-       RETURNING id, email, full_name, role, tenant_id, organization_id, is_active, updated_at`,
+       RETURNING id, email, full_name, phone, role, tenant_id, organization_id, is_active, updated_at`,
       values
     );
 
@@ -288,7 +405,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  PUT /api/users/:id/role — تغيير الدور فقط
 // ═══════════════════════════════════════════════
-router.put('/:id/role', optionalAuth, async (req, res) => {
+router.put('/:id/role', optionalAuth, requirePermission('employees'), async (req, res) => {
   try {
     const currentUser = req.user;
     if (!currentUser || !currentUser.sub) {
@@ -341,7 +458,7 @@ router.put('/:id/role', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  PUT /api/users/:id/active — تفعيل/تعطيل
 // ═══════════════════════════════════════════════
-router.put('/:id/active', optionalAuth, async (req, res) => {
+router.put('/:id/active', optionalAuth, requirePermission('employees'), async (req, res) => {
   try {
     const currentUser = req.user;
     if (!currentUser || !currentUser.sub) {
@@ -402,7 +519,7 @@ router.put('/:id/active', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  DELETE /api/users/:id — حذف مستخدم
 // ═══════════════════════════════════════════════
-router.delete('/:id', optionalAuth, async (req, res) => {
+router.delete('/:id', optionalAuth, requirePermission('employees'), async (req, res) => {
   try {
     const currentUser = req.user;
     if (!currentUser || !currentUser.sub) {
