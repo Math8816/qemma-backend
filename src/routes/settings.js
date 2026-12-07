@@ -170,6 +170,8 @@ router.get('/public', async (_req, res) => {
       data: {
         siteName: settings.siteName,
         siteEmail: settings.siteEmail,
+        contactPhone: settings.contactPhone,
+        contactAddress: settings.contactAddress,
         currency: meta.code,
         currencySymbol: meta.ar,
         currencySymbolEn: meta.en,
@@ -185,6 +187,8 @@ router.get('/public', async (_req, res) => {
       data: {
         siteName: 'منصة القمة',
         siteEmail: '',
+        contactPhone: '+968 7660 9296',
+        contactAddress: 'مسقط، عمان',
         currency: 'OMR',
         currencySymbol: CURRENCIES.OMR.ar,
         currencySymbolEn: CURRENCIES.OMR.en,

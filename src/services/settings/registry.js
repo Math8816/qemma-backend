@@ -91,7 +91,21 @@ const PLATFORM = {
     default: '',
     check: (v) => v === '' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v),
     error: 'invalid_site_email',
-    consumers: ['public settings'],
+    consumers: ['public settings', 'landing contact', 'contact page'],
+  },
+  contactPhone: {
+    type: 'string',
+    default: '+968 7660 9296',
+    check: (v) => typeof v === 'string' && v.length <= 30,
+    error: 'invalid_contact_phone',
+    consumers: ['public settings', 'landing contact', 'contact page'],
+  },
+  contactAddress: {
+    type: 'string',
+    default: 'مسقط، عمان',
+    check: (v) => typeof v === 'string' && v.length <= 200,
+    error: 'invalid_contact_address',
+    consumers: ['public settings', 'landing contact', 'contact page'],
   },
   maintenanceMode: {
     type: 'boolean',
