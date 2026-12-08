@@ -100,11 +100,25 @@ const PLATFORM = {
     error: 'invalid_contact_phone',
     consumers: ['public settings', 'landing contact', 'contact page'],
   },
+  contactWhatsapp: {
+    type: 'string',
+    default: '+968 7660 9296',
+    check: (v) => typeof v === 'string' && v.length <= 30,
+    error: 'invalid_contact_whatsapp',
+    consumers: ['public settings', 'landing contact', 'contact page'],
+  },
   contactAddress: {
     type: 'string',
     default: 'مسقط، عمان',
     check: (v) => typeof v === 'string' && v.length <= 200,
     error: 'invalid_contact_address',
+    consumers: ['public settings', 'landing contact', 'contact page'],
+  },
+  contactAddressEn: {
+    type: 'string',
+    default: 'Muscat, Oman',
+    check: (v) => typeof v === 'string' && v.length <= 200,
+    error: 'invalid_contact_address_en',
     consumers: ['public settings', 'landing contact', 'contact page'],
   },
   maintenanceMode: {
