@@ -75,22 +75,6 @@ const findOtherBase = async (user, tenantId, excludeId = null) => {
 // ═══════════════════════════════════════════════
 //  GET /api/units — كل الوحدات (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/', async (_req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT id, name, symbol, type, conversion_factor, is_base,
-              is_active, tenant_id, organization_id, created_at
-       FROM units
-       ORDER BY is_base DESC, name
-       LIMIT 200`
-    );
-    res.json({ ok: true, count: rows.length, data: rows });
-  } catch (err) {
-    console.error('GET /units error:', err.message);
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  GET /api/units/rls/list — كل الوحدات (مع RLS)
 // ═══════════════════════════════════════════════
@@ -181,23 +165,6 @@ router.get('/rls/base', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/units/:id — وحدة واحدة
 // ═══════════════════════════════════════════════
-router.get('/:id', async (req, res) => {
-  try {
-    const { rows } = await pool.query('SELECT * FROM units WHERE id = $1', [
-      req.params.id,
-    ]);
-
-    if (rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Unit not found' });
-    }
-
-    res.json({ ok: true, data: rows[0] });
-  } catch (err) {
-    console.error('GET /units/:id error:', err.message);
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  POST /api/units/rls — إنشاء (مع RLS)
 // ═══════════════════════════════════════════════

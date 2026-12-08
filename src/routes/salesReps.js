@@ -15,21 +15,6 @@ router.use(auditMiddleware);
 // ═══════════════════════════════════════════════
 //  GET /api/sales-reps — كل المندوبين (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/', async (_req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT id, full_name, phone, email, is_active,
-              tenant_id, organization_id, created_at
-       FROM sales_reps
-       ORDER BY full_name
-       LIMIT 500`
-    );
-    res.json({ ok: true, count: rows.length, data: rows });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  GET /api/sales-reps/rls/list — كل المندوبين (مع RLS)
 // ═══════════════════════════════════════════════
@@ -128,23 +113,6 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/sales-reps/:id — مندوب واحد (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/:id', async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      'SELECT * FROM sales_reps WHERE id = $1',
-      [req.params.id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Sales rep not found' });
-    }
-
-    res.json({ ok: true, data: rows[0] });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  POST /api/sales-reps/rls — إنشاء (مع RLS)
 // ═══════════════════════════════════════════════

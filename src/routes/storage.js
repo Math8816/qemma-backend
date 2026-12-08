@@ -18,6 +18,36 @@ const { optionalAuth, requireAuth } = require('../middleware/auth');
 const { requireRole } = require('../middleware/authz');
 
 const router = express.Router();
+
+// ─── رفع ملف مع أخطاء واضحة (بدل 500) ───
+function uploadFile(req, res, next) {
+  upload.single('file')(req, res, (err) => {
+    if (!err) return next();
+
+    if (err.code === 'INVALID_FILE_CONTENT') {
+      return res.status(400).json({
+        ok: false,
+        error: 'invalid_file_content',
+        reason: err.reason,
+      });
+    }
+    if (err.code === 'LIMIT_FILE_SIZE') {
+      return res.status(413).json({ ok: false, error: 'file_too_large' });
+    }
+    if (String(err.message).startsWith('File type not allowed')) {
+      return res.status(400).json({
+        ok: false,
+        error: 'invalid_file_type',
+        message: err.message,
+      });
+    }
+    return res.status(400).json({
+      ok: false,
+      error: 'upload_error',
+      message: err.message,
+    });
+  });
+}
 const execAsync = promisify(exec);
 
 const BUCKET_RE = /^[a-z0-9][a-z0-9_-]{0,40}$/;
@@ -60,7 +90,7 @@ router.get('/buckets', requireAuth, async (_req, res) => {
 router.post(
   '/object/:bucket',
   requireAuth,
-  upload.single('file'),
+  uploadFile,
   async (req, res) => {
     try {
       const { bucket } = req.params;

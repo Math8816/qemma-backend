@@ -10,10 +10,19 @@ const { optionalAuth } = require('../middleware/auth');
 
 const router = express.Router();
 
+function requireDeveloper(req, res) {
+  if (!req.user?.sub || req.user.role !== 'developer') {
+    res.status(403).json({ ok: false, error: 'developer_only' });
+    return false;
+  }
+  return true;
+}
+
 // ═══════════════════════════════════════════════
 //  GET /api/audit — كل السجل (Developer فقط)
 // ═══════════════════════════════════════════════
 router.get('/', optionalAuth, async (req, res) => {
+  if (!requireDeveloper(req, res)) return;
   try {
     const { table, action, limit = 100, offset = 0 } = req.query;
 
@@ -52,7 +61,8 @@ router.get('/', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/audit/stats — إحصائيات عامة
 // ═══════════════════════════════════════════════
-router.get('/stats', async (_req, res) => {
+router.get('/stats', async (req, res) => {
+  if (!requireDeveloper(req, res)) return;
   try {
     const { rows: byAction } = await pool.query(
       'SELECT action, COUNT(*)::int AS count FROM audit_log GROUP BY action'

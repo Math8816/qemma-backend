@@ -15,21 +15,6 @@ router.use(auditMiddleware);
 // ═══════════════════════════════════════════════
 //  GET /api/companies — كل الشركات (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/', async (_req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT id, name, phone, email, website, address,
-              tax_id, is_active, tenant_id, organization_id, created_at
-       FROM companies
-       ORDER BY name
-       LIMIT 200`
-    );
-    res.json({ ok: true, count: rows.length, data: rows });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  GET /api/companies/rls/list — كل الشركات (مع RLS)
 // ═══════════════════════════════════════════════
@@ -90,23 +75,6 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/companies/:id — شركة واحدة
 // ═══════════════════════════════════════════════
-router.get('/:id', async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      'SELECT * FROM companies WHERE id = $1',
-      [req.params.id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Company not found' });
-    }
-
-    res.json({ ok: true, data: rows[0] });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  POST /api/companies/rls — إنشاء (مع RLS)
 // ═══════════════════════════════════════════════

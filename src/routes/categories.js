@@ -15,21 +15,6 @@ router.use(auditMiddleware);
 // ═══════════════════════════════════════════════
 //  GET /api/categories — كل التصنيفات (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/', async (_req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT id, name, description, color, is_active,
-              tenant_id, organization_id, created_at
-       FROM categories
-       ORDER BY name
-       LIMIT 200`
-    );
-    res.json({ ok: true, count: rows.length, data: rows });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  GET /api/categories/rls/list — كل التصنيفات (مع RLS)
 // ═══════════════════════════════════════════════
@@ -89,23 +74,6 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/categories/:id — تصنيف واحد
 // ═══════════════════════════════════════════════
-router.get('/:id', async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      'SELECT * FROM categories WHERE id = $1',
-      [req.params.id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Category not found' });
-    }
-
-    res.json({ ok: true, data: rows[0] });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  POST /api/categories/rls — إنشاء (مع RLS)
 // ═══════════════════════════════════════════════

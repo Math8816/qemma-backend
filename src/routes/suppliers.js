@@ -15,22 +15,6 @@ router.use(auditMiddleware);
 // ═══════════════════════════════════════════════
 //  GET /api/suppliers — كل الموردين (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/', async (_req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT id, name, phone, email, address, category_id,
-              balance, opening_balance, total_paid,
-              tenant_id, organization_id, created_at
-       FROM suppliers
-       ORDER BY name
-       LIMIT 500`
-    );
-    res.json({ ok: true, count: rows.length, data: rows });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  GET /api/suppliers/rls/list — كل الموردين (مع RLS)
 // ═══════════════════════════════════════════════
@@ -95,23 +79,6 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/suppliers/:id — مورد واحد (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/:id', async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      'SELECT * FROM suppliers WHERE id = $1',
-      [req.params.id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Supplier not found' });
-    }
-
-    res.json({ ok: true, data: rows[0] });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  POST /api/suppliers/rls — إنشاء (مع RLS)
 // ═══════════════════════════════════════════════

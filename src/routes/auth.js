@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const pool = require('../db-service');
 const { sendEmail } = require('../utils/mailer');
+const { getPlatformSettings } = require('../services/platformSettings');
 
 const {
   validate,
@@ -25,6 +26,15 @@ const router = express.Router();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'qemma-local-dev-secret';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
+
+// ═══════════════════════════════════════════════════════════
+//  🧩 Helper — كلمة مرور تجريبية (Trial + 3 أرقام)
+// ═══════════════════════════════════════════════════════════
+function generateTrialPassword() {
+  const digits = crypto.randomBytes(3);
+  const num = ((digits[0] << 16) | (digits[1] << 8) | digits[2]) % 1000;
+  return `Trial${String(num).padStart(3, '0')}`;
+}
 
 // ═══════════════════════════════════════════════════════════
 //  🧩 Helper — بناء context كامل للمستخدم
@@ -942,7 +952,7 @@ router.post('/signup', validate(signupSchema), async (req, res) => {
 
 // ═══════════════════════════════════════════════════════════
 //  POST /auth/v1/trial-signup — تسجيل تجريبي 7 أيام
-//  ✅ بدون كلمة مرور من المستخدم (Trial123! ثابتة)
+//  ✅ كلمة مرور عشوائية Trial### — تُعرض مرة واحدة
 //  ✅ لا JWT — المستخدم يذهب لـ /login
 // ═══════════════════════════════════════════════════════════
 router.post('/trial-signup', async (req, res) => {
@@ -964,11 +974,34 @@ router.post('/trial-signup', async (req, res) => {
       });
     }
 
+    // ═══ 🔒 فرض إعدادات المنصة (allowRegistration + maxStores) ═══
+    const platform = await getPlatformSettings();
+
+    if (!platform.allowRegistration) {
+      return res.status(403).json({
+        error: 'registration_disabled',
+        error_description: 'التسجيل مغلق حاليًا. تواصل مع الدعم.',
+      });
+    }
+
+    const maxStores = Number(platform.maxStores) || 100000;
+    const { rows: countRows } = await client.query(
+      'SELECT COUNT(*)::int AS total FROM tenants'
+    );
+
+    if (countRows[0].total >= maxStores) {
+      return res.status(403).json({
+        error: 'store_limit_reached',
+        error_description:
+          'تم الوصول إلى الحد الأقصى لعدد المحلات. تواصل مع الدعم.',
+      });
+    }
+    // ═══ نهاية الفرض ═══
+
     const normalizedEmail = email.toLowerCase().trim();
 
-    // ⭐ كلمة المرور الثابتة (بدون المستخدم)
-    const DEFAULT_PASSWORD = 'Trial123!';
-    const passwordHash = await bcrypt.hash(DEFAULT_PASSWORD, 10);
+    const trialPassword = generateTrialPassword();
+    const passwordHash = await bcrypt.hash(trialPassword, 10);
 
     await client.query('BEGIN');
 
@@ -1061,6 +1094,7 @@ router.post('/trial-signup', async (req, res) => {
         ends_at: trialEndsAt,
         days_total: 7,
       },
+      temporary_password: trialPassword,
     });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

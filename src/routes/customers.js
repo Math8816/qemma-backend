@@ -15,22 +15,6 @@ router.use(auditMiddleware);
 // ═══════════════════════════════════════════════
 //  GET /api/customers — كل العملاء (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/', async (_req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT id, full_name, phone, email, address, balance,
-              opening_balance, total_purchases, total_paid,
-              sales_rep_id, tenant_id, organization_id, created_at
-       FROM customers
-       ORDER BY full_name
-       LIMIT 500`
-    );
-    res.json({ ok: true, count: rows.length, data: rows });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  GET /api/customers/rls/list — كل العملاء (مع RLS)
 // ═══════════════════════════════════════════════
@@ -99,23 +83,6 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/customers/:id — عميل واحد (بدون RLS)
 // ═══════════════════════════════════════════════
-router.get('/:id', async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      'SELECT * FROM customers WHERE id = $1',
-      [req.params.id]
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({ ok: false, error: 'Customer not found' });
-    }
-
-    res.json({ ok: true, data: rows[0] });
-  } catch (err) {
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
-});
-
 // ═══════════════════════════════════════════════
 //  POST /api/customers/rls — إنشاء (مع RLS)
 // ═══════════════════════════════════════════════

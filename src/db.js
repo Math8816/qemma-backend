@@ -44,6 +44,13 @@ console.log(
   `🔐 DB pool role: ${useAppRole ? 'qemma_app (limited)' : 'owner (privileged)'}`
 );
 
+if (!useAppRole && process.env.NODE_ENV === 'production') {
+  console.warn(
+    '⚠️ DB_APP_USER غير مضبوط — الاتصال بصلاحية owner: RLS لا يُطبَّق على استعلامات pool. ' +
+    'اضبط DB_APP_USER وDB_APP_PASSWORD في بيئة الإنتاج.'
+  );
+}
+
 // ─── سياق الطلب (AsyncLocalStorage) ───
 const als = new AsyncLocalStorage();
 
