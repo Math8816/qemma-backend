@@ -1,0 +1,981 @@
+
+
+##### TABLE tenants 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  name text NOT NULL
+  email text
+  subdomain text
+  phone text
+  address text
+  logo text
+  subscription_plan text DEFAULT 'trial'::text
+  subscription_status text DEFAULT 'active'::text
+  max_users integer
+  max_products integer
+  is_active boolean DEFAULT true
+  subscription_started_at timestamp with time zone
+  subscription_expires_at timestamp with time zone
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  f tenants_org_fk: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL
+  n tenants_id_not_null: NOT NULL id
+  n tenants_name_not_null: NOT NULL name
+  p tenants_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY tenants_delete cmd=d USING=is_developer()
+  POLICY tenants_insert cmd=a USING=
+  POLICY tenants_select cmd=r USING=(is_developer() OR (is_owner() AND (organization_id = user_organization_id())) OR (id = user_tenant_id()))
+  POLICY tenants_update cmd=w USING=(is_developer() OR (is_owner() AND (organization_id = user_organization_id())))
+  POLICY tenants_update_own cmd=w USING=(id = ( SELECT u.tenant_id
+   FROM users u
+  WHERE (u.id = auth.uid())))
+  TRIGGER CREATE TRIGGER trg_tenant_name_lock BEFORE UPDATE OF name ON public.tenants FOR EACH ROW EXECUTE FUNCTION enforce_tenant_name_lock()
+  UNIQUE CREATE UNIQUE INDEX tenants_pkey ON public.tenants USING btree (id)
+
+
+##### TABLE users 
+-- columns
+  id uuid NOT NULL
+  email text NOT NULL
+  full_name text
+  username text
+  phone text
+  role text NOT NULL DEFAULT 'employee'::text
+  plan text DEFAULT 'basic'::text
+  tenant_id uuid
+  organization_id uuid
+  is_active boolean DEFAULT true
+  invite_status text DEFAULT 'pending'::text
+  invite_sent_at timestamp with time zone
+  invite_expires_at timestamp with time zone
+  last_login timestamp with time zone
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  password_hash text
+-- constraints
+  f users_org_fk: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE SET NULL
+  f users_tenant_fk: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE SET NULL
+  n users_email_not_null: NOT NULL email
+  n users_id_not_null: NOT NULL id
+  n users_role_not_null: NOT NULL role
+  p users_pkey: PRIMARY KEY (id)
+  u users_email_key: UNIQUE (email)
+-- rls: enabled=true force=false
+  POLICY users_delete cmd=d USING=(is_developer() OR ((organization_id IS NOT NULL) AND (organization_id = user_organization_id())) OR ((tenant_id IS NOT NULL) AND (tenant_id = user_te
+  POLICY users_insert cmd=a USING=
+  POLICY users_select cmd=r USING=(is_developer() OR (id = auth.uid()) OR ((organization_id IS NOT NULL) AND (organization_id = user_organization_id())) OR ((tenant_id IS NOT NULL) AND
+  POLICY users_update cmd=w USING=(is_developer() OR (id = auth.uid()) OR ((organization_id IS NOT NULL) AND (organization_id = user_organization_id())) OR ((tenant_id IS NOT NULL) AND
+  TRIGGER CREATE TRIGGER users_guard_write BEFORE INSERT OR DELETE OR UPDATE ON public.users FOR EACH ROW EXECUTE FUNCTION guard_users_write()
+  UNIQUE CREATE UNIQUE INDEX users_email_key ON public.users USING btree (email)
+  UNIQUE CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)
+
+
+##### TABLE settings 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  key text NOT NULL
+  value text
+  description text
+  category text
+  tenant_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  organization_id uuid
+-- constraints
+  f settings_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n settings_id_not_null: NOT NULL id
+  n settings_key_not_null: NOT NULL key
+  p settings_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY settings_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (is_owner() AND (tenant_id IN ( SELECT t.id
+   FROM tenants t
+  WHERE (t.organization_id = user_o
+  POLICY settings_org_insert cmd=a USING=
+  POLICY settings_org_select cmd=r USING=((organization_id IS NOT NULL) AND (organization_id = user_organization_id()) AND (is_owner() OR is_developer()))
+  POLICY settings_org_update cmd=w USING=((organization_id IS NOT NULL) AND (organization_id = user_organization_id()) AND (is_owner() OR is_developer()))
+  UNIQUE CREATE UNIQUE INDEX settings_pkey ON public.settings USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX settings_tenant_key_key ON public.settings USING btree (tenant_id, key)
+
+
+##### TABLE units 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  name text NOT NULL
+  symbol text
+  type text DEFAULT 'count'::text
+  conversion_factor numeric DEFAULT 1
+  is_base boolean DEFAULT false
+  is_active boolean DEFAULT true
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+-- constraints
+  f units_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f units_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n units_id_not_null: NOT NULL id
+  n units_name_not_null: NOT NULL name
+  p units_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY units_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX units_one_base_per_tenant ON public.units USING btree (tenant_id) WHERE is_base
+  UNIQUE CREATE UNIQUE INDEX units_pkey ON public.units USING btree (id)
+
+
+##### TABLE categories 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  name text NOT NULL
+  description text
+  color text DEFAULT '#3498db'::text
+  is_active boolean DEFAULT true
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  f categories_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f categories_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n categories_id_not_null: NOT NULL id
+  n categories_name_not_null: NOT NULL name
+  p categories_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY categories_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX categories_pkey ON public.categories USING btree (id)
+
+
+##### TABLE companies 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  name text NOT NULL
+  phone text
+  email text
+  website text
+  address text
+  tax_id text
+  is_active boolean DEFAULT true
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  f companies_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f companies_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n companies_id_not_null: NOT NULL id
+  n companies_name_not_null: NOT NULL name
+  p companies_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY companies_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX companies_pkey ON public.companies USING btree (id)
+
+
+##### TABLE products 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  name text NOT NULL
+  category_id uuid
+  company_id uuid
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  f products_category_id_fkey: FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
+  f products_company_id_fkey: FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE SET NULL
+  f products_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f products_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n products_id_not_null: NOT NULL id
+  n products_name_not_null: NOT NULL name
+  p products_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY products_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX products_pkey ON public.products USING btree (id)
+
+
+##### TABLE product_units 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  product_id uuid NOT NULL
+  unit_id uuid NOT NULL
+  quantity numeric DEFAULT 0
+  min_quantity numeric DEFAULT 0
+  barcode text
+  cost numeric DEFAULT 0
+  wholesale_price numeric DEFAULT 0
+  retail_price numeric DEFAULT 0
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  conversion_factor numeric NOT NULL DEFAULT 1
+-- constraints
+  c product_units_conversion_factor_positive: CHECK ((conversion_factor > (0)::numeric))
+  f product_units_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f product_units_product_id_fkey: FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  f product_units_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f product_units_unit_id_fkey: FOREIGN KEY (unit_id) REFERENCES units(id) ON DELETE CASCADE
+  n product_units_conversion_factor_not_null: NOT NULL conversion_factor
+  n product_units_id_not_null: NOT NULL id
+  n product_units_product_id_not_null: NOT NULL product_id
+  n product_units_unit_id_not_null: NOT NULL unit_id
+  p product_units_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY product_units_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX product_units_pkey ON public.product_units USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX product_units_tenant_barcode_key ON public.product_units USING btree (tenant_id, barcode) WHERE (barcode IS NOT NULL)
+  UNIQUE CREATE UNIQUE INDEX product_units_tenant_product_unit_key ON public.product_units USING btree (tenant_id, product_id, unit_id)
+
+
+##### TABLE stock 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  organization_id uuid
+  tenant_id uuid NOT NULL
+  product_id uuid NOT NULL
+  unit_id uuid NOT NULL
+  quantity numeric DEFAULT 0
+  min_quantity numeric DEFAULT 0
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  c chk_stock_quantity_positive: CHECK ((quantity >= (0)::numeric))
+  f stock_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f stock_product_id_fkey: FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  f stock_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f stock_unit_id_fkey: FOREIGN KEY (unit_id) REFERENCES units(id) ON DELETE RESTRICT
+  n stock_id_not_null: NOT NULL id
+  n stock_product_id_not_null: NOT NULL product_id
+  n stock_tenant_id_not_null: NOT NULL tenant_id
+  n stock_unit_id_not_null: NOT NULL unit_id
+  p stock_pkey: PRIMARY KEY (id)
+  u stock_tenant_product_unit_unique: UNIQUE (tenant_id, product_id, unit_id)
+-- rls: enabled=true force=false
+  POLICY stock_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX stock_pkey ON public.stock USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX stock_tenant_product_unit_unique ON public.stock USING btree (tenant_id, product_id, unit_id)
+
+
+##### TABLE inventory_log 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  product_id uuid NOT NULL
+  product_name text
+  unit_id uuid
+  change_amount numeric NOT NULL
+  previous_qty numeric DEFAULT 0
+  new_qty numeric DEFAULT 0
+  entry_type text NOT NULL
+  reason text
+  reference_id uuid
+  reference_number text
+  unit_cost numeric DEFAULT 0
+  total_value numeric DEFAULT 0
+  created_by uuid
+  created_by_name text
+  date date DEFAULT CURRENT_DATE
+  created_at timestamp with time zone DEFAULT now()
+  unit_name text
+  base_quantity numeric
+  conversion_factor numeric
+-- constraints
+  f inventory_log_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  f inventory_log_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f inventory_log_product_id_fkey: FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+  f inventory_log_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f inventory_log_unit_id_fkey: FOREIGN KEY (unit_id) REFERENCES units(id) ON DELETE SET NULL
+  n inventory_log_change_amount_not_null: NOT NULL change_amount
+  n inventory_log_entry_type_not_null: NOT NULL entry_type
+  n inventory_log_id_not_null: NOT NULL id
+  n inventory_log_product_id_not_null: NOT NULL product_id
+  n inventory_log_tenant_id_not_null: NOT NULL tenant_id
+  p inventory_log_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY inventory_log_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX inventory_log_pkey ON public.inventory_log USING btree (id)
+
+
+##### TABLE sales_reps 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  tenant_id uuid NOT NULL
+  full_name text NOT NULL
+  phone text
+  email text
+  is_active boolean DEFAULT true
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  organization_id uuid
+-- constraints
+  f sales_reps_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f sales_reps_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n sales_reps_full_name_not_null: NOT NULL full_name
+  n sales_reps_id_not_null: NOT NULL id
+  n sales_reps_tenant_id_not_null: NOT NULL tenant_id
+  p sales_reps_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY sales_reps_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()))
+  UNIQUE CREATE UNIQUE INDEX sales_reps_pkey ON public.sales_reps USING btree (id)
+
+
+##### TABLE customers 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  full_name text NOT NULL
+  phone text
+  email text
+  address text
+  balance numeric DEFAULT 0
+  opening_balance numeric DEFAULT 0
+  previous_balance numeric DEFAULT 0
+  total_purchases numeric DEFAULT 0
+  total_paid numeric DEFAULT 0
+  sales_rep_id uuid
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  is_active boolean DEFAULT true
+  deleted_at timestamp with time zone
+-- constraints
+  f customers_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f customers_sales_rep_id_fkey: FOREIGN KEY (sales_rep_id) REFERENCES sales_reps(id) ON DELETE SET NULL
+  f customers_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n customers_full_name_not_null: NOT NULL full_name
+  n customers_id_not_null: NOT NULL id
+  n customers_tenant_id_not_null: NOT NULL tenant_id
+  p customers_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY customers_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX customers_pkey ON public.customers USING btree (id)
+
+
+##### TABLE suppliers 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  name text NOT NULL
+  phone text
+  email text
+  address text
+  category_id uuid
+  balance numeric DEFAULT 0
+  opening_balance numeric DEFAULT 0
+  total_paid numeric DEFAULT 0
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  is_active boolean DEFAULT true
+  deleted_at timestamp with time zone
+-- constraints
+  f suppliers_category_id_fkey: FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
+  f suppliers_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f suppliers_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n suppliers_id_not_null: NOT NULL id
+  n suppliers_name_not_null: NOT NULL name
+  n suppliers_tenant_id_not_null: NOT NULL tenant_id
+  p suppliers_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY suppliers_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX suppliers_pkey ON public.suppliers USING btree (id)
+
+
+##### TABLE sales_invoices 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  invoice_number text NOT NULL
+  customer_id uuid
+  customer_name text
+  customer_phone text
+  sales_rep_id uuid
+  employee_id uuid
+  employee_name text
+  price_type text DEFAULT 'retail'::text
+  previous_balance numeric DEFAULT 0
+  subtotal numeric DEFAULT 0
+  discount numeric DEFAULT 0
+  tax numeric DEFAULT 0
+  total numeric DEFAULT 0
+  paid numeric DEFAULT 0
+  remaining numeric DEFAULT 0
+  status text DEFAULT 'pending'::text
+  date date DEFAULT CURRENT_DATE
+  notes text
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  f sales_invoices_customer_id_fkey: FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
+  f sales_invoices_employee_id_fkey: FOREIGN KEY (employee_id) REFERENCES users(id) ON DELETE SET NULL
+  f sales_invoices_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f sales_invoices_sales_rep_id_fkey: FOREIGN KEY (sales_rep_id) REFERENCES sales_reps(id) ON DELETE SET NULL
+  f sales_invoices_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n sales_invoices_id_not_null: NOT NULL id
+  n sales_invoices_invoice_number_not_null: NOT NULL invoice_number
+  n sales_invoices_tenant_id_not_null: NOT NULL tenant_id
+  p sales_invoices_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY sales_invoices_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX sales_invoices_pkey ON public.sales_invoices USING btree (id)
+
+
+##### TABLE sales_invoice_items 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  invoice_id uuid NOT NULL
+  product_id uuid
+  product_name text
+  quantity numeric NOT NULL DEFAULT 0
+  price numeric DEFAULT 0
+  discount numeric DEFAULT 0
+  total numeric DEFAULT 0
+  unit_id uuid
+  unit_name text
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+-- constraints
+  f sales_invoice_items_invoice_id_fkey: FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE CASCADE
+  f sales_invoice_items_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f sales_invoice_items_product_id_fkey: FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+  f sales_invoice_items_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f sales_invoice_items_unit_id_fkey: FOREIGN KEY (unit_id) REFERENCES units(id) ON DELETE SET NULL
+  n sales_invoice_items_id_not_null: NOT NULL id
+  n sales_invoice_items_invoice_id_not_null: NOT NULL invoice_id
+  n sales_invoice_items_quantity_not_null: NOT NULL quantity
+  p sales_invoice_items_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY sales_invoice_items_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX sales_invoice_items_pkey ON public.sales_invoice_items USING btree (id)
+
+
+##### TABLE purchase_invoices 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  invoice_number text NOT NULL
+  supplier_id uuid
+  supplier_name text
+  supplier_phone text
+  subtotal numeric DEFAULT 0
+  discount numeric DEFAULT 0
+  tax numeric DEFAULT 0
+  total numeric DEFAULT 0
+  paid numeric DEFAULT 0
+  remaining numeric DEFAULT 0
+  status text DEFAULT 'pending'::text
+  date date DEFAULT CURRENT_DATE
+  notes text
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  previous_balance numeric DEFAULT 0
+-- constraints
+  f purchase_invoices_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f purchase_invoices_supplier_id_fkey: FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
+  f purchase_invoices_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n purchase_invoices_id_not_null: NOT NULL id
+  n purchase_invoices_invoice_number_not_null: NOT NULL invoice_number
+  n purchase_invoices_tenant_id_not_null: NOT NULL tenant_id
+  p purchase_invoices_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY purchase_invoices_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX purchase_invoices_pkey ON public.purchase_invoices USING btree (id)
+
+
+##### TABLE purchase_invoice_items 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  invoice_id uuid NOT NULL
+  product_id uuid
+  product_name text
+  quantity numeric NOT NULL DEFAULT 0
+  cost numeric DEFAULT 0
+  discount numeric DEFAULT 0
+  total numeric DEFAULT 0
+  unit_id uuid
+  unit_name text
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+-- constraints
+  f purchase_invoice_items_invoice_id_fkey: FOREIGN KEY (invoice_id) REFERENCES purchase_invoices(id) ON DELETE CASCADE
+  f purchase_invoice_items_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f purchase_invoice_items_product_id_fkey: FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+  f purchase_invoice_items_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f purchase_invoice_items_unit_id_fkey: FOREIGN KEY (unit_id) REFERENCES units(id) ON DELETE SET NULL
+  n purchase_invoice_items_id_not_null: NOT NULL id
+  n purchase_invoice_items_invoice_id_not_null: NOT NULL invoice_id
+  n purchase_invoice_items_quantity_not_null: NOT NULL quantity
+  p purchase_invoice_items_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY purchase_invoice_items_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX purchase_invoice_items_pkey ON public.purchase_invoice_items USING btree (id)
+
+
+##### TABLE returns 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  return_number text NOT NULL
+  type text NOT NULL DEFAULT 'sales_return'::text
+  invoice_id uuid
+  purchase_invoice_id uuid
+  customer_id uuid
+  supplier_id uuid
+  customer_name text
+  supplier_name text
+  subtotal numeric DEFAULT 0
+  discount numeric DEFAULT 0
+  tax numeric DEFAULT 0
+  total numeric DEFAULT 0
+  reason text
+  status text DEFAULT 'pending'::text
+  date date DEFAULT CURRENT_DATE
+  notes text
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  f returns_customer_id_fkey: FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE SET NULL
+  f returns_invoice_id_fkey: FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE SET NULL
+  f returns_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f returns_purchase_invoice_id_fkey: FOREIGN KEY (purchase_invoice_id) REFERENCES purchase_invoices(id) ON DELETE SET NULL
+  f returns_supplier_id_fkey: FOREIGN KEY (supplier_id) REFERENCES suppliers(id) ON DELETE SET NULL
+  f returns_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n returns_id_not_null: NOT NULL id
+  n returns_return_number_not_null: NOT NULL return_number
+  n returns_tenant_id_not_null: NOT NULL tenant_id
+  n returns_type_not_null: NOT NULL type
+  p returns_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY returns_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX returns_pkey ON public.returns USING btree (id)
+
+
+##### TABLE return_items 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  return_id uuid NOT NULL
+  product_id uuid
+  product_name text
+  quantity numeric NOT NULL DEFAULT 0
+  price numeric DEFAULT 0
+  total numeric DEFAULT 0
+  reason text
+  unit_id uuid
+  tenant_id uuid
+  organization_id uuid
+  created_at timestamp with time zone DEFAULT now()
+-- constraints
+  f return_items_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f return_items_product_id_fkey: FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE SET NULL
+  f return_items_return_id_fkey: FOREIGN KEY (return_id) REFERENCES returns(id) ON DELETE CASCADE
+  f return_items_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f return_items_unit_id_fkey: FOREIGN KEY (unit_id) REFERENCES units(id) ON DELETE SET NULL
+  n return_items_id_not_null: NOT NULL id
+  n return_items_quantity_not_null: NOT NULL quantity
+  n return_items_return_id_not_null: NOT NULL return_id
+  p return_items_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY return_items_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX return_items_pkey ON public.return_items USING btree (id)
+
+
+##### TABLE ledger_entries 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  account_id uuid
+  account_type text NOT NULL
+  account_category text
+  entry_type text NOT NULL
+  reference_id uuid
+  reference_number text
+  debit numeric DEFAULT 0
+  credit numeric DEFAULT 0
+  description text
+  entry_date date DEFAULT CURRENT_DATE
+  metadata jsonb DEFAULT '{}'::jsonb
+  tax_amount numeric DEFAULT 0
+  tax_rate numeric DEFAULT 0
+  subtotal numeric DEFAULT 0
+  is_locked boolean DEFAULT false
+  locked_at timestamp with time zone
+  period_id uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+-- constraints
+  f ledger_entries_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f ledger_entries_period_id_fkey: FOREIGN KEY (period_id) REFERENCES accounting_periods(id) ON DELETE SET NULL
+  f ledger_entries_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n ledger_entries_account_type_not_null: NOT NULL account_type
+  n ledger_entries_entry_type_not_null: NOT NULL entry_type
+  n ledger_entries_id_not_null: NOT NULL id
+  n ledger_entries_tenant_id_not_null: NOT NULL tenant_id
+  p ledger_entries_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY ledger_entries_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX ledger_entries_pkey ON public.ledger_entries USING btree (id)
+
+
+##### TABLE operating_expenses 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  tenant_id uuid NOT NULL
+  name text NOT NULL
+  description text
+  color text DEFAULT '#e74c3c'::text
+  is_active boolean DEFAULT true
+  created_by uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  organization_id uuid
+-- constraints
+  f operating_expenses_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  f operating_expenses_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f operating_expenses_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n operating_expenses_id_not_null: NOT NULL id
+  n operating_expenses_name_not_null: NOT NULL name
+  n operating_expenses_tenant_id_not_null: NOT NULL tenant_id
+  p operating_expenses_pkey: PRIMARY KEY (id)
+  u uq_expense_name_tenant: UNIQUE (tenant_id, name)
+-- rls: enabled=true force=false
+  POLICY operating_expenses_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()))
+  UNIQUE CREATE UNIQUE INDEX operating_expenses_pkey ON public.operating_expenses USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX uq_expense_name_tenant ON public.operating_expenses USING btree (tenant_id, name)
+
+
+##### TABLE operating_expense_entries 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  tenant_id uuid NOT NULL
+  organization_id uuid
+  expense_id uuid
+  employee_id uuid
+  worker_role text
+  entry_type text NOT NULL DEFAULT 'other'::text
+  description text NOT NULL
+  vendor_name text
+  notes text
+  amount numeric(15,2) NOT NULL DEFAULT 0
+  paid_amount numeric(15,2) NOT NULL DEFAULT 0
+  remaining numeric(15,2) DEFAULT (amount - paid_amount) GENERATED
+  payment_status text DEFAULT 
+CASE
+    WHEN (paid_amount <= (0)::numeric) THEN 'pending'::text
+    WHEN (paid_amount >= amount) THEN 'paid'::text
+    ELSE 'partial'::text
+END GENERATED
+  expense_date date NOT NULL DEFAULT CURRENT_DATE
+  due_date date
+  payment_method text DEFAULT 'cash'::text
+  ledger_entry_id uuid
+  created_by uuid
+  created_at timestamp with time zone DEFAULT now()
+  updated_at timestamp with time zone DEFAULT now()
+  deleted_at timestamp with time zone
+  deleted_by uuid
+-- constraints
+  c chk_expense_amounts: CHECK (((amount >= (0)::numeric) AND (paid_amount >= (0)::numeric)))
+  c chk_expense_entry_type: CHECK ((entry_type = ANY (ARRAY['salary'::text, 'rent'::text, 'utility'::text, 'maintenance'::text, 'other'::text])))
+  f operating_expense_entries_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+  f operating_expense_entries_deleted_by_fkey: FOREIGN KEY (deleted_by) REFERENCES users(id) ON DELETE SET NULL
+  f operating_expense_entries_employee_id_fkey: FOREIGN KEY (employee_id) REFERENCES users(id) ON DELETE SET NULL
+  f operating_expense_entries_expense_id_fkey: FOREIGN KEY (expense_id) REFERENCES operating_expenses(id) ON DELETE SET NULL
+  f operating_expense_entries_ledger_entry_id_fkey: FOREIGN KEY (ledger_entry_id) REFERENCES ledger_entries(id) ON DELETE SET NULL
+  f operating_expense_entries_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f operating_expense_entries_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n operating_expense_entries_amount_not_null: NOT NULL amount
+  n operating_expense_entries_description_not_null: NOT NULL description
+  n operating_expense_entries_entry_type_not_null: NOT NULL entry_type
+  n operating_expense_entries_expense_date_not_null: NOT NULL expense_date
+  n operating_expense_entries_id_not_null: NOT NULL id
+  n operating_expense_entries_paid_amount_not_null: NOT NULL paid_amount
+  n operating_expense_entries_tenant_id_not_null: NOT NULL tenant_id
+  p operating_expense_entries_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY operating_expense_entries_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()) OR (organization_id = user_organization_id()))
+  UNIQUE CREATE UNIQUE INDEX operating_expense_entries_pkey ON public.operating_expense_entries USING btree (id)
+
+
+##### TABLE treasury_accounts 
+-- columns
+  id uuid NOT NULL DEFAULT gen_random_uuid()
+  tenant_id uuid NOT NULL
+  name text NOT NULL
+  type text NOT NULL DEFAULT 'cash'::text
+  opening_balance numeric(14,3) NOT NULL DEFAULT 0
+  current_balance numeric(14,3) NOT NULL DEFAULT 0
+  min_balance numeric(14,3) NOT NULL DEFAULT 0
+  is_active boolean NOT NULL DEFAULT true
+  notes text
+  created_by uuid
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+  updated_at timestamp with time zone NOT NULL DEFAULT now()
+-- constraints
+  c treasury_accounts_type_check: CHECK ((type = ANY (ARRAY['cash'::text, 'bank'::text, 'wallet'::text])))
+  f treasury_accounts_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id)
+  f treasury_accounts_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n treasury_accounts_created_at_not_null: NOT NULL created_at
+  n treasury_accounts_current_balance_not_null: NOT NULL current_balance
+  n treasury_accounts_id_not_null: NOT NULL id
+  n treasury_accounts_is_active_not_null: NOT NULL is_active
+  n treasury_accounts_min_balance_not_null: NOT NULL min_balance
+  n treasury_accounts_name_not_null: NOT NULL name
+  n treasury_accounts_opening_balance_not_null: NOT NULL opening_balance
+  n treasury_accounts_tenant_id_not_null: NOT NULL tenant_id
+  n treasury_accounts_type_not_null: NOT NULL type
+  n treasury_accounts_updated_at_not_null: NOT NULL updated_at
+  p treasury_accounts_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY treasury_accounts_tenant_all cmd=* USING=(tenant_id = user_tenant_id())
+  TRIGGER CREATE TRIGGER trg_treasury_accounts_touch BEFORE UPDATE ON public.treasury_accounts FOR EACH ROW EXECUTE FUNCTION treasury_touch_updated_at()
+  UNIQUE CREATE UNIQUE INDEX treasury_accounts_pkey ON public.treasury_accounts USING btree (id)
+
+
+##### TABLE treasury_transactions 
+-- columns
+  id uuid NOT NULL DEFAULT gen_random_uuid()
+  tenant_id uuid NOT NULL
+  account_id uuid NOT NULL
+  voucher_no text NOT NULL
+  type text NOT NULL
+  amount numeric(14,3) NOT NULL
+  method text NOT NULL DEFAULT 'cash'::text
+  party_type text
+  party_id uuid
+  party_name text
+  reference text
+  description text
+  txn_date date NOT NULL DEFAULT CURRENT_DATE
+  status text NOT NULL DEFAULT 'posted'::text
+  void_reason text
+  created_by uuid
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+  source_type text
+  source_id uuid
+  source_key text
+-- constraints
+  c treasury_transactions_amount_check: CHECK ((amount > (0)::numeric))
+  c treasury_transactions_method_check: CHECK ((method = ANY (ARRAY['cash'::text, 'card'::text, 'transfer'::text, 'cheque'::text])))
+  c treasury_transactions_party_type_check: CHECK ((party_type = ANY (ARRAY['customer'::text, 'supplier'::text, 'employee'::text, 'other'::text])))
+  c treasury_transactions_status_check: CHECK ((status = ANY (ARRAY['posted'::text, 'void'::text])))
+  c treasury_transactions_type_check: CHECK ((type = ANY (ARRAY['receipt'::text, 'payment'::text])))
+  f treasury_transactions_account_id_fkey: FOREIGN KEY (account_id) REFERENCES treasury_accounts(id) ON DELETE RESTRICT
+  f treasury_transactions_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id)
+  f treasury_transactions_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n treasury_transactions_account_id_not_null: NOT NULL account_id
+  n treasury_transactions_amount_not_null: NOT NULL amount
+  n treasury_transactions_created_at_not_null: NOT NULL created_at
+  n treasury_transactions_id_not_null: NOT NULL id
+  n treasury_transactions_method_not_null: NOT NULL method
+  n treasury_transactions_status_not_null: NOT NULL status
+  n treasury_transactions_tenant_id_not_null: NOT NULL tenant_id
+  n treasury_transactions_txn_date_not_null: NOT NULL txn_date
+  n treasury_transactions_type_not_null: NOT NULL type
+  n treasury_transactions_voucher_no_not_null: NOT NULL voucher_no
+  p treasury_transactions_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY treasury_transactions_tenant_all cmd=* USING=(tenant_id = user_tenant_id())
+  UNIQUE CREATE UNIQUE INDEX treasury_transactions_pkey ON public.treasury_transactions USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX uq_treasury_source ON public.treasury_transactions USING btree (tenant_id, source_type, source_id, source_key) WHERE (source_type IS NOT NULL)
+  UNIQUE CREATE UNIQUE INDEX uq_treasury_voucher ON public.treasury_transactions USING btree (tenant_id, type, voucher_no)
+
+
+##### TABLE cash_shifts 
+-- columns
+  id uuid NOT NULL DEFAULT gen_random_uuid()
+  tenant_id uuid NOT NULL
+  account_id uuid NOT NULL
+  user_id uuid
+  opening_balance numeric(14,3) NOT NULL DEFAULT 0
+  expected_balance numeric(14,3)
+  actual_balance numeric(14,3)
+  difference numeric(14,3)
+  reason text
+  status text NOT NULL DEFAULT 'open'::text
+  opened_at timestamp with time zone NOT NULL DEFAULT now()
+  closed_at timestamp with time zone
+-- constraints
+  c cash_shifts_status_check: CHECK ((status = ANY (ARRAY['open'::text, 'closed'::text])))
+  f cash_shifts_account_id_fkey: FOREIGN KEY (account_id) REFERENCES treasury_accounts(id) ON DELETE RESTRICT
+  f cash_shifts_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f cash_shifts_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id)
+  n cash_shifts_account_id_not_null: NOT NULL account_id
+  n cash_shifts_id_not_null: NOT NULL id
+  n cash_shifts_opened_at_not_null: NOT NULL opened_at
+  n cash_shifts_opening_balance_not_null: NOT NULL opening_balance
+  n cash_shifts_status_not_null: NOT NULL status
+  n cash_shifts_tenant_id_not_null: NOT NULL tenant_id
+  p cash_shifts_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY cash_shifts_tenant_all cmd=* USING=(tenant_id = user_tenant_id())
+  UNIQUE CREATE UNIQUE INDEX cash_shifts_pkey ON public.cash_shifts USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX uq_cash_shift_open_account ON public.cash_shifts USING btree (tenant_id, account_id) WHERE (status = 'open'::text)
+
+
+##### TABLE cash_counts 
+-- columns
+  id uuid NOT NULL DEFAULT gen_random_uuid()
+  tenant_id uuid NOT NULL
+  account_id uuid NOT NULL
+  book_balance numeric(14,3) NOT NULL
+  actual_balance numeric(14,3) NOT NULL
+  difference numeric(14,3) NOT NULL
+  reason text
+  counted_by uuid
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+-- constraints
+  f cash_counts_account_id_fkey: FOREIGN KEY (account_id) REFERENCES treasury_accounts(id) ON DELETE RESTRICT
+  f cash_counts_counted_by_fkey: FOREIGN KEY (counted_by) REFERENCES users(id)
+  f cash_counts_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n cash_counts_account_id_not_null: NOT NULL account_id
+  n cash_counts_actual_balance_not_null: NOT NULL actual_balance
+  n cash_counts_book_balance_not_null: NOT NULL book_balance
+  n cash_counts_created_at_not_null: NOT NULL created_at
+  n cash_counts_difference_not_null: NOT NULL difference
+  n cash_counts_id_not_null: NOT NULL id
+  n cash_counts_tenant_id_not_null: NOT NULL tenant_id
+  p cash_counts_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY cash_counts_tenant_all cmd=* USING=(tenant_id = user_tenant_id())
+  UNIQUE CREATE UNIQUE INDEX cash_counts_pkey ON public.cash_counts USING btree (id)
+
+
+##### TABLE treasury_transfers 
+-- columns
+  id uuid NOT NULL DEFAULT gen_random_uuid()
+  tenant_id uuid NOT NULL
+  from_account_id uuid NOT NULL
+  to_account_id uuid NOT NULL
+  amount numeric(14,3) NOT NULL
+  note text
+  created_by uuid
+  created_at timestamp with time zone NOT NULL DEFAULT now()
+-- constraints
+  c treasury_transfers_amount_check: CHECK ((amount > (0)::numeric))
+  c treasury_transfers_check: CHECK ((from_account_id <> to_account_id))
+  f treasury_transfers_created_by_fkey: FOREIGN KEY (created_by) REFERENCES users(id)
+  f treasury_transfers_from_account_id_fkey: FOREIGN KEY (from_account_id) REFERENCES treasury_accounts(id) ON DELETE RESTRICT
+  f treasury_transfers_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f treasury_transfers_to_account_id_fkey: FOREIGN KEY (to_account_id) REFERENCES treasury_accounts(id) ON DELETE RESTRICT
+  n treasury_transfers_amount_not_null: NOT NULL amount
+  n treasury_transfers_created_at_not_null: NOT NULL created_at
+  n treasury_transfers_from_account_id_not_null: NOT NULL from_account_id
+  n treasury_transfers_id_not_null: NOT NULL id
+  n treasury_transfers_tenant_id_not_null: NOT NULL tenant_id
+  n treasury_transfers_to_account_id_not_null: NOT NULL to_account_id
+  p treasury_transfers_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY treasury_transfers_tenant_all cmd=* USING=(tenant_id = user_tenant_id())
+  UNIQUE CREATE UNIQUE INDEX treasury_transfers_pkey ON public.treasury_transfers USING btree (id)
+
+
+##### TABLE loyalty_points 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  customer_id uuid NOT NULL
+  tenant_id uuid NOT NULL
+  points integer DEFAULT 0
+  total_points_earned integer DEFAULT 0
+  total_points_redeemed integer DEFAULT 0
+  tier text DEFAULT 'bronze'::text
+  last_updated timestamp with time zone DEFAULT now()
+  created_at timestamp with time zone DEFAULT now()
+-- constraints
+  c loyalty_points_earned_non_negative: CHECK ((total_points_earned >= 0))
+  c loyalty_points_points_non_negative: CHECK ((points >= 0))
+  c loyalty_points_tier_check: CHECK ((tier = ANY (ARRAY['bronze'::text, 'silver'::text, 'gold'::text, 'platinum'::text])))
+  f loyalty_points_customer_id_fkey: FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+  f loyalty_points_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n loyalty_points_customer_id_not_null: NOT NULL customer_id
+  n loyalty_points_id_not_null: NOT NULL id
+  n loyalty_points_tenant_id_not_null: NOT NULL tenant_id
+  p loyalty_points_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY loyalty_points_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()))
+  UNIQUE CREATE UNIQUE INDEX loyalty_points_pkey ON public.loyalty_points USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX loyalty_points_tenant_customer_key ON public.loyalty_points USING btree (tenant_id, customer_id)
+
+
+##### TABLE loyalty_transactions 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  customer_id uuid NOT NULL
+  tenant_id uuid NOT NULL
+  type text NOT NULL
+  points integer NOT NULL
+  source text
+  invoice_id uuid
+  description text
+  created_at timestamp with time zone DEFAULT now()
+  invoice_number text
+-- constraints
+  f loyalty_transactions_customer_id_fkey: FOREIGN KEY (customer_id) REFERENCES customers(id) ON DELETE CASCADE
+  f loyalty_transactions_invoice_id_fkey: FOREIGN KEY (invoice_id) REFERENCES sales_invoices(id) ON DELETE SET NULL
+  f loyalty_transactions_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  n loyalty_transactions_customer_id_not_null: NOT NULL customer_id
+  n loyalty_transactions_id_not_null: NOT NULL id
+  n loyalty_transactions_points_not_null: NOT NULL points
+  n loyalty_transactions_tenant_id_not_null: NOT NULL tenant_id
+  n loyalty_transactions_type_not_null: NOT NULL type
+  p loyalty_transactions_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY loyalty_transactions_all cmd=* USING=(is_developer() OR (tenant_id = user_tenant_id()))
+  UNIQUE CREATE UNIQUE INDEX loyalty_transactions_pkey ON public.loyalty_transactions USING btree (id)
+  UNIQUE CREATE UNIQUE INDEX loyalty_tx_invoice_earn_key ON public.loyalty_transactions USING btree (tenant_id, invoice_id) WHERE ((type = 'earn'::text) AND (invoice_id IS NOT NULL))
+
+
+##### TABLE notifications 
+-- columns
+  id uuid NOT NULL DEFAULT uuid_generate_v4()
+  user_id uuid
+  tenant_id uuid
+  title text NOT NULL
+  message text
+  type text DEFAULT 'info'::text
+  link text
+  is_read boolean DEFAULT false
+  created_at timestamp with time zone DEFAULT now()
+  organization_id uuid
+-- constraints
+  f notifications_organization_id_fkey: FOREIGN KEY (organization_id) REFERENCES organizations(id) ON DELETE CASCADE
+  f notifications_tenant_id_fkey: FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE
+  f notifications_user_id_fkey: FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  n notifications_id_not_null: NOT NULL id
+  n notifications_title_not_null: NOT NULL title
+  p notifications_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY notifications_all cmd=* USING=(is_developer() OR (user_id = auth.uid()) OR (tenant_id = user_tenant_id()))
+  UNIQUE CREATE UNIQUE INDEX notifications_pkey ON public.notifications USING btree (id)
+
+
+##### TABLE audit_log 
+-- columns
+  id uuid NOT NULL DEFAULT gen_random_uuid()
+  user_id uuid
+  user_email text
+  action text NOT NULL
+  table_name text NOT NULL
+  record_id uuid
+  old_data jsonb
+  new_data jsonb
+  ip_address text
+  user_agent text
+  created_at timestamp with time zone DEFAULT now()
+  tenant_id uuid
+-- constraints
+  n audit_log_action_not_null: NOT NULL action
+  n audit_log_id_not_null: NOT NULL id
+  n audit_log_table_name_not_null: NOT NULL table_name
+  p audit_log_pkey: PRIMARY KEY (id)
+-- rls: enabled=true force=false
+  POLICY audit_log_insert cmd=a USING=
+  POLICY audit_log_select cmd=r USING=(is_developer() OR ((tenant_id IS NOT NULL) AND (tenant_id = user_tenant_id())) OR ((user_id IS NOT NULL) AND (user_id = auth.uid())))
+  UNIQUE CREATE UNIQUE INDEX audit_log_pkey ON public.audit_log USING btree (id)

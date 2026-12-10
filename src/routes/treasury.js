@@ -1,4 +1,4 @@
-// ═══════════════════════════════════════════════════════════════════
+﻿// ═══════════════════════════════════════════════════════════════════
 //  src/routes/treasury.js
 //  🏦 الخزينة — صناديق + سندات قبض/صرف (MVP)
 //  ✅ Transaction ذرّي لكل سند + فحص الرصيد
@@ -587,7 +587,17 @@ router.get('/shifts', requirePermission('treasury_view'), async (req, res) => {
   if (!requireTenant(req, res)) return;
   try {
     const { rows } = await pool.query(
-      `SELECT s.*, a.name AS account_name
+      `SELECT s.*, a.name AS account_name,
+              CASE WHEN s.status = 'open' THEN
+                s.opening_balance + COALESCE((
+                  SELECT SUM(CASE WHEN t.type = 'receipt' THEN t.amount ELSE -t.amount END)
+                  FROM public.treasury_transactions t
+                  WHERE t.account_id = s.account_id
+                    AND t.tenant_id = s.tenant_id
+                    AND t.status = 'posted'
+                    AND t.created_at >= s.opened_at
+                ), 0)
+              ELSE s.expected_balance END AS expected_balance
        FROM public.cash_shifts s
        JOIN public.treasury_accounts a ON a.id = s.account_id
        WHERE s.tenant_id = $1
@@ -604,7 +614,7 @@ router.get('/shifts', requirePermission('treasury_view'), async (req, res) => {
 // ═══════════════════════════════════════════════════════════════════
 //  POST /api/treasury/shifts/open
 // ═══════════════════════════════════════════════════════════════════
-router.post('/shifts/open', requirePermission('treasury_manage'), async (req, res) => {
+router.post('/shifts/open', requirePermission('treasury_shift'), async (req, res) => {
   if (!requireTenant(req, res)) return;
   const { account_id, opening_balance } = req.body || {};
   if (!account_id) return fail(res, 400, 'ACCOUNT_REQUIRED');
@@ -639,7 +649,7 @@ router.post('/shifts/open', requirePermission('treasury_manage'), async (req, re
 // ═══════════════════════════════════════════════════════════════════
 //  POST /api/treasury/shifts/:id/close
 // ═══════════════════════════════════════════════════════════════════
-router.post('/shifts/:id/close', requirePermission('treasury_manage'), async (req, res) => {
+router.post('/shifts/:id/close', requirePermission('treasury_shift'), async (req, res) => {
   if (!requireTenant(req, res)) return;
   const { actual_balance, reason } = req.body || {};
 
@@ -741,7 +751,7 @@ router.post('/shifts/:id/close', requirePermission('treasury_manage'), async (re
 // ═══════════════════════════════════════════════════════════════════
 //  GET /api/treasury/report?from=&to=&account_id=
 // ═══════════════════════════════════════════════════════════════════
-router.get('/report', requirePermission('treasury_view'), async (req, res) => {
+router.get('/report', requirePermission('treasury_report'), async (req, res) => {
   if (!requireTenant(req, res)) return;
   const { from, to, account_id } = req.query;
 

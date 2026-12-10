@@ -58,34 +58,6 @@ async function postTreasuryEntry(client, {
   if (!(value > 0)) return null;
   if (!METHODS.has(method)) return null;
 
-  // 👤 جلب اسم العميل/المورد تلقائيًا إذا لم يُمرَّر
-  if (!partyName && partyId && (partyType === 'customer' || partyType === 'supplier')) {
-    try {
-      if (partyType === 'customer') {
-        const { rows } = await client.query(
-          `SELECT full_name AS name
-             FROM public.customers
-            WHERE id = $1 AND tenant_id = $2
-            LIMIT 1`,
-          [partyId, tenantId]
-        );
-        partyName = rows[0]?.name || null;
-      } else {
-        const { rows } = await client.query(
-          `SELECT name
-             FROM public.suppliers
-            WHERE id = $1 AND tenant_id = $2
-            LIMIT 1`,
-          [partyId, tenantId]
-        );
-        partyName = rows[0]?.name || null;
-      }
-    } catch (err) {
-      // غير قاتل — نكمل بدون اسم
-      partyName = null;
-    }
-  }
-
   // 1) تحديد الصندوق: الممرّر أو الافتراضي من البيئة أو أول صندوق نقدي نشط
   let account = accountId || process.env.TREASURY_DEFAULT_ACCOUNT_ID || null;
   if (!account) {
@@ -102,6 +74,22 @@ async function postTreasuryEntry(client, {
       `⚠️ treasury: لا يوجد صندوق نقدي نشط للمنشأة ${tenantId} — تم تجاهل الترحيل`
     );
     return null;
+  }
+
+  // 🏷️ جلب اسم الجهة تلقائيًا إن لم يُمرَّر
+  if (!partyName && partyId && ['customer', 'supplier'].includes(partyType)) {
+    try {
+      const table = partyType === 'customer' ? 'customers' : 'suppliers';
+      const { rows: partyRows } = await client.query(
+        `SELECT COALESCE(full_name, name) AS name
+         FROM public.${table}
+         WHERE id = $1 AND tenant_id = $2`,
+        [partyId, tenantId]
+      );
+      partyName = partyRows[0]?.name || null;
+    } catch {
+      partyName = null;
+    }
   }
 
   // 2) قفل الصندوق وفحص الرصيد
@@ -146,12 +134,25 @@ async function postTreasuryEntry(client, {
   // 🔁 سبق ترحيل نفس المصدر — لا نُحدّث الرصيد مرة أخرى
   if (rows.length === 0) return null;
 
+  console.log(
+    `✅ treasury: ${type} ${value} → ${accRows[0].name} (source=${sourceType || '-'})`
+  );
+
   // 4) تحديث الرصيد
   await client.query(
     `UPDATE public.treasury_accounts
      SET current_balance = current_balance + $3
      WHERE id = $1 AND tenant_id = $2`,
     [account, tenantId, type === 'receipt' ? value : -value]
+  );
+
+  const { rows: balRows } = await client.query(
+    `SELECT current_balance FROM public.treasury_accounts
+     WHERE id = $1 AND tenant_id = $2`,
+    [account, tenantId]
+  );
+  console.log(
+    `💰 treasury balance: ${accRows[0].name} = ${balRows[0]?.current_balance}`
   );
 
   return rows[0];
@@ -239,6 +240,7 @@ async function syncTreasuryToAmount(client, {
   targetAmount = 0,
   partyType = 'other',
   partyId = null,
+  partyName = null,
   reference = null,
   description = null,
   txnDate = null,
@@ -268,6 +270,7 @@ async function syncTreasuryToAmount(client, {
     method: 'cash',
     partyType,
     partyId,
+    partyName,
     reference,
     description:
       description || `تسوية ${sourceType} — فرق ${Math.abs(diff).toFixed(2)}`,
