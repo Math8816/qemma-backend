@@ -20,6 +20,7 @@ const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { requirePermission } = require('../middleware/permissions');
 const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
+const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
 const { computeTotals, money, badRequest } = require('../utils/money');
 
 const router = express.Router();
@@ -459,6 +460,27 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
       supplierBalanceAfter = await refreshSupplierBalance(client, tenantId, supplier_id);
     }
 
+    // 🏦 الخزينة: صرف الجزء المدفوع فقط
+    if (Number(totals.paid) > 0) {
+      await postTreasuryEntry(client, {
+        tenantId,
+        userId: user.sub,
+        type: 'payment',
+        amount: totals.paid,
+        method: ['cash', 'card', 'transfer', 'cheque'].includes(req.body.payment_method)
+          ? req.body.payment_method
+          : 'cash',
+        partyType: 'supplier',
+        partyId: supplier_id || null,
+        reference: invoice_number,
+        description: `دفعة فاتورة شراء ${invoice_number}`,
+        txnDate: pickDate(date),
+        sourceType: 'purchase_invoice',
+        sourceId: invoice.id,
+        sourceKey: 'payment',
+      });
+    }
+
     await client.query('COMMIT');
 
     await req.audit({
@@ -606,6 +628,20 @@ router.put('/rls/:id', optionalAuth, requirePermission('purchases'), async (req,
         );
         balanceAfter = await refreshSupplierBalance(client, tenantId, current.supplier_id);
       }
+
+      // 🏦 تسوية الخزينة مع المبلغ المدفوع الجديد
+      await syncTreasuryToAmount(client, {
+        tenantId,
+        userId: user.sub,
+        sourceType: 'purchase_invoice',
+        sourceId: current.id,
+        baseType: 'payment',
+        targetAmount: newPaid,
+        partyType: 'supplier',
+        partyId: current.supplier_id || null,
+        reference: current.invoice_number,
+        description: `تسوية دفعة الشراء ${current.invoice_number}`,
+      });
     }
 
     if (updates.status !== undefined) {
@@ -619,6 +655,13 @@ router.put('/rls/:id', optionalAuth, requirePermission('purchases'), async (req,
           client, user, current, itemsRes.rows,
           `إلغاء الفاتورة ${current.invoice_number}`
         );
+        await reverseTreasuryForSource(client, {
+          tenantId,
+          userId: user.sub,
+          sourceType: 'purchase_invoice',
+          sourceId: current.id,
+          reason: `عكس خزينة إلغاء الفاتورة ${current.invoice_number}`,
+        });
         balanceAfter = current.supplier_id
           ? await refreshSupplierBalance(client, tenantId, current.supplier_id)
           : balanceAfter;
@@ -843,6 +886,14 @@ router.delete('/rls/:id', optionalAuth, requirePermission('purchases'), async (r
       );
       await refreshSupplierBalance(client, tenantId, current.supplier_id);
     }
+
+    await reverseTreasuryForSource(client, {
+      tenantId,
+      userId: user.sub,
+      sourceType: 'purchase_invoice',
+      sourceId: current.id,
+      reason: `عكس خزينة حذف الفاتورة ${current.invoice_number}`,
+    });
 
     await client.query(`DELETE FROM purchase_invoice_items WHERE invoice_id = $1`, [current.id]);
     await client.query(`DELETE FROM purchase_invoices WHERE id = $1 AND tenant_id = $2`, [current.id, tenantId]);

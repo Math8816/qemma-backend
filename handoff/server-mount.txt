@@ -1,0 +1,3 @@
+﻿// أضف في src/server.js بجوار باقي المسارات:
+const treasuryRouter = loadRouter('treasury', './src/routes/treasury');
+app.use('/api/treasury', treasuryRouter);

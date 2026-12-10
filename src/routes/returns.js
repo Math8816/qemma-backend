@@ -24,6 +24,7 @@ const {
 const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
+const { postTreasuryEntry } = require('../services/treasuryPosting');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -913,6 +914,42 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
        WHERE id = $2 AND tenant_id = $3 RETURNING *`,
       [status, req.params.id, tenantId]
     );
+
+    // 🏦 الخزينة: أثر اعتماد/إلغاء اعتماد المرتجع
+    if (Number(returnData.total) > 0) {
+      const isSales = returnData.type === 'sales_return';
+      if (status === 'approved' && previousStatus !== 'approved') {
+        await postTreasuryEntry(client, {
+          tenantId,
+          userId: user.sub,
+          type: isSales ? 'payment' : 'receipt',
+          amount: Number(returnData.total),
+          method: 'cash',
+          partyType: isSales ? 'customer' : 'supplier',
+          partyId: returnData.customer_id || returnData.supplier_id || null,
+          reference: returnData.return_number,
+          description: `${isSales ? 'استرداد' : 'استلام'} مرتجع ${returnData.return_number}`,
+          sourceType: 'return',
+          sourceId: returnData.id,
+          sourceKey: 'refund',
+        });
+      } else if (previousStatus === 'approved' && status !== 'approved') {
+        await postTreasuryEntry(client, {
+          tenantId,
+          userId: user.sub,
+          type: isSales ? 'receipt' : 'payment',
+          amount: Number(returnData.total),
+          method: 'cash',
+          partyType: isSales ? 'customer' : 'supplier',
+          partyId: returnData.customer_id || returnData.supplier_id || null,
+          reference: `${returnData.return_number}-REVERSE`,
+          description: `عكس أثر مرتجع ${returnData.return_number}`,
+          sourceType: 'return',
+          sourceId: returnData.id,
+          sourceKey: 'refund_reverse',
+        });
+      }
+    }
 
     await client.query('COMMIT');
 

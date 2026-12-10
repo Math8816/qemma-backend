@@ -15,7 +15,7 @@ const TENANT_TABLES = [
   'inventory_log', 'customers', 'suppliers', 'ledger_entries',
   'accounting_periods', 'period_closing_log', 'sales_invoices',
   'sales_invoice_items', 'purchase_invoices', 'purchase_invoice_items',
-  'returns', 'return_items', 'transactions', 'operating_expenses',
+  'returns', 'return_items', 'treasury_accounts', 'treasury_transactions', 'transactions', 'operating_expenses',
   'operating_expense_entries', 'loyalty_points', 'loyalty_transactions',
   'employee_achievements', 'employee_activity', 'settings', 'notifications',
   'audit_log', 'idempotency_keys', 'trial_signups', 'password_resets', 'email_verifications',
@@ -177,6 +177,11 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
     const reverseTables = [...TENANT_TABLES].reverse();
     for (const table of reverseTables) {
       if (table === 'users') continue;
+
+      // 🛡️ لا تحذف جدولًا غير موجود في النسخة المستعادة
+     if (!Object.prototype.hasOwnProperty.call(backupData.tables || {}, table)) {
+       continue;
+     }
 
       let sql, params;
       if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {

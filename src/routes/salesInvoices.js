@@ -20,8 +20,10 @@ const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { recordMovement } = require('../services/inventorySync');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
+const { requirePermission } = require('../middleware/permissions');
 const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
+const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -324,7 +326,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  POST /api/sales-invoices/rls — إنشاء (ذرّي)
 // ═══════════════════════════════════════════════
-router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
+router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddleware, async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -534,6 +536,27 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
       customerBalanceAfter = await refreshCustomerBalance(client, tenantId, customer_id);
     }
 
+    // 🏦 الخزينة: قبض الجزء المدفوع فقط
+    if (Number(totals.paid) > 0) {
+      await postTreasuryEntry(client, {
+        tenantId,
+        userId: user.sub,
+        type: 'receipt',
+        amount: totals.paid,
+        method: ['cash', 'card', 'transfer', 'cheque'].includes(req.body.payment_method)
+          ? req.body.payment_method
+          : 'cash',
+        partyType: 'customer',
+        partyId: customer_id || null,
+        reference: invoice_number,
+        description: `تحصيل فاتورة بيع ${invoice_number}`,
+        txnDate: pickDate(date),
+        sourceType: 'sales_invoice',
+        sourceId: invoice.id,
+        sourceKey: 'payment',
+      });
+    }
+
     await client.query('COMMIT');
 
     await req.audit({
@@ -605,7 +628,7 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
 //  PUT /api/sales-invoices/rls/:id
 //  paid ⇒ قيد دفعة/تسوية · status=cancelled ⇒ عكس
 // ═══════════════════════════════════════════════
-router.put('/rls/:id', optionalAuth, async (req, res) => {
+router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -686,6 +709,20 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
         );
         balanceAfter = await refreshCustomerBalance(client, tenantId, current.customer_id);
       }
+
+      // 🏦 تسوية الخزينة مع المبلغ المدفوع الجديد
+      await syncTreasuryToAmount(client, {
+        tenantId,
+        userId: user.sub,
+        sourceType: 'sales_invoice',
+        sourceId: current.id,
+        baseType: 'receipt',
+        targetAmount: newPaid,
+        partyType: 'customer',
+        partyId: current.customer_id || null,
+        reference: current.invoice_number,
+        description: `تسوية دفعة الفاتورة ${current.invoice_number}`,
+      });
     }
 
     // ─── status ───
@@ -700,6 +737,13 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
           client, user, current, itemsRes.rows,
           `إلغاء الفاتورة ${current.invoice_number}`
         );
+        await reverseTreasuryForSource(client, {
+          tenantId,
+          userId: user.sub,
+          sourceType: 'sales_invoice',
+          sourceId: current.id,
+          reason: `عكس خزينة إلغاء الفاتورة ${current.invoice_number}`,
+        });
         balanceAfter = current.customer_id
           ? await refreshCustomerBalance(client, tenantId, current.customer_id)
           : balanceAfter;
@@ -771,7 +815,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 //  POST /api/sales-invoices/rls/:id/payments
 //  دفعة على فاتورة قائمة — قيد + رصيد (ذرّي)
 // ═══════════════════════════════════════════════
-router.post('/rls/:id/payments', optionalAuth, async (req, res) => {
+router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -884,7 +928,7 @@ router.post('/rls/:id/payments', optionalAuth, async (req, res) => {
 //  DELETE /api/sales-invoices/rls/:id
 //  عكس كامل (مخزون + ledger) ثم حذف — ذرّي
 // ═══════════════════════════════════════════════
-router.delete('/rls/:id', optionalAuth, async (req, res) => {
+router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -927,6 +971,15 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       );
       await refreshCustomerBalance(client, tenantId, current.customer_id);
     }
+
+    // 🏦 عكس أي أثر خزينة (حماية مزدوجة)
+    await reverseTreasuryForSource(client, {
+      tenantId,
+      userId: user.sub,
+      sourceType: 'sales_invoice',
+      sourceId: current.id,
+      reason: `عكس خزينة حذف الفاتورة ${current.invoice_number}`,
+    });
 
     await client.query(`DELETE FROM sales_invoice_items WHERE invoice_id = $1`, [current.id]);
     await client.query(`DELETE FROM sales_invoices WHERE id = $1 AND tenant_id = $2`, [current.id, tenantId]);

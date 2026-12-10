@@ -14,6 +14,7 @@ const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { requirePermission } = require('../middleware/permissions');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
+const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -471,6 +472,25 @@ router.post(
         }
       }
 
+      // 🏦 الخزينة: سند صرف للجزء المدفوع
+      if (Number(paid_amount) > 0) {
+        await postTreasuryEntry(client, {
+          tenantId,
+          userId: user.sub,
+          type: 'payment',
+          amount: Number(paid_amount),
+          method: payment_method || 'cash',
+          partyType: 'other',
+          partyName: vendor_name || null,
+          reference: entry.id,
+          description: description.trim(),
+          txnDate: finalDate,
+          sourceType: 'expense',
+          sourceId: entry.id,
+          sourceKey: 'payment',
+        });
+      }
+
       await client.query('COMMIT');
 
       await req.audit({
@@ -655,6 +675,21 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       }
     }
 
+    // 🏦 تسوية الخزينة مع المبلغ المدفوع الجديد
+    await syncTreasuryToAmount(client, {
+      tenantId,
+      userId: user.sub,
+      sourceType: 'expense',
+      sourceId: updated.id,
+      baseType: 'payment',
+      targetAmount: Number(updated.paid_amount) || 0,
+      partyType: 'other',
+      partyName: updated.vendor_name || null,
+      reference: updated.id,
+      description: `تسوية مصروف: ${updated.description || ''}`,
+      txnDate: updated.expense_date,
+    });
+
     await client.query('COMMIT');
 
     await req.audit({
@@ -752,6 +787,15 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
        RETURNING *`,
       [user.sub, req.params.id, tenantId]
     );
+
+    // 🏦 عكس أثر الخزينة
+    await reverseTreasuryForSource(client, {
+      tenantId,
+      userId: user.sub,
+      sourceType: 'expense',
+      sourceId: old.id,
+      reason: `عكس خزينة حذف المصروف: ${old.description}`,
+    });
 
     await client.query('COMMIT');
 
