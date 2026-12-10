@@ -12,6 +12,7 @@ const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { recordMovement } = require('../services/inventorySync');
 const { computeBalance, findLockingPeriod } = require('../services/accounting/ledgerMath');
+const { postTreasuryEntry } = require('../services/treasuryPosting');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -741,6 +742,26 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
       [accountId, tenantId]
     );
     const newBalance = balanceRes.rows[0]?.balance || 0;
+
+    // 🏦 الخزينة: ترحيل دفعة التسوية (عميل ⇒ قبض · مورد ⇒ صرف)
+    await postTreasuryEntry(client, {
+      tenantId,
+      userId: user.sub,
+      type: isCustomer ? 'receipt' : 'payment',
+      amount: numAmount,
+      method: ['cash', 'card', 'transfer', 'cheque'].includes(paymentType)
+        ? paymentType
+        : 'cash',
+      partyType: isCustomer ? 'customer' : 'supplier',
+      partyId: accountId,
+      reference: invoiceNumber || `LEDGER-${String(entry.id).slice(0, 8)}`,
+      description:
+        notes || (isCustomer ? 'تسوية حساب عميل' : 'تسوية حساب مورد'),
+      txnDate: finalDate,
+      sourceType: 'ledger_payment',
+      sourceId: entry.id,
+      sourceKey: 'payment',
+    });
 
     await client.query('COMMIT');
 

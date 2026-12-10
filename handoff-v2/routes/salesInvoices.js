@@ -1,0 +1,1025 @@
+// ═══════════════════════════════════════════════════════════════
+//  src/routes/salesInvoices.js  —  v2 (الجولة 3)
+//  فواتير المبيعات + الأصناف + Ledger + Stock
+//
+//  ✅ الإجماليات من البنود فقط (نسب discount_percent/tax_percent)
+//  ✅ previous_balance من قاعدة البيانات (لا من العميل)
+//  ✅ line_total من محرّك الحساب لا qty×price
+//  ✅ تحقق مخزون اختياري (ALLOW_NEGATIVE_STOCK)
+//  ✅ profit / cost_total محسوبان على الخادم
+//  ✅ PUT paid ⇒ قيد دفعة + إعادة رصيد
+//  ✅ PUT cancelled ⇒ عكس مخزون + قيد عكسي
+//  ✅ DELETE ⇒ عكس كامل ثم حذف (متوافق مع الواجهة الحالية)
+//  ✅ استجابة غنية: items + balance_after + profit
+// ═══════════════════════════════════════════════════════════════
+
+const express = require('express');
+const pool = require('../db');
+const { queryAsUser } = require('../db-rls');
+const { optionalAuth } = require('../middleware/auth');
+const { auditMiddleware } = require('../middleware/audit');
+const { recordMovement } = require('../services/inventorySync');
+const { idempotencyMiddleware } = require('../middleware/idempotency');
+const { requirePermission } = require('../middleware/permissions');
+const { notifyAdmins } = require('../services/notificationService');
+const { computeTotals, money, badRequest } = require('../utils/money');
+const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
+
+const router = express.Router();
+router.use(auditMiddleware);
+
+const ALLOW_NEGATIVE_STOCK = String(process.env.ALLOW_NEGATIVE_STOCK ?? 'true') === 'true';
+
+// 🔁 أثناء الترحيل: الواجهة الحالية ترسل النسب داخل discount/tax
+//    (وليس discount_percent/tax_percent). بعد تحديث الواجهة اضبطها false.
+const LEGACY_FIELDS_ARE_PERCENT =
+  String(process.env.LEGACY_DISCOUNT_IS_PERCENT ?? 'true') === 'true';
+
+function computeFromBody(items, body, paid) {
+  const hasDiscountPercent = body.discount_percent !== undefined && body.discount_percent !== null;
+  const hasTaxPercent = body.tax_percent !== undefined && body.tax_percent !== null;
+
+  const discountPercent = hasDiscountPercent
+    ? body.discount_percent
+    : LEGACY_FIELDS_ARE_PERCENT
+    ? body.discount
+    : undefined;
+
+  const taxPercent = hasTaxPercent
+    ? body.tax_percent
+    : LEGACY_FIELDS_ARE_PERCENT
+    ? body.tax
+    : undefined;
+
+  return computeTotals(items, {
+    discountPercent,
+    taxPercent,
+    ...(discountPercent === undefined ? { discount: body.discount } : {}),
+    ...(taxPercent === undefined ? { tax: body.tax } : {}),
+    paid,
+  });
+}
+
+// ───────────────────────────────────────────────
+//  🕒 تاريخ محلي
+// ───────────────────────────────────────────────
+function todayLocal() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function pickDate(value) {
+  return value || todayLocal();
+}
+
+// ───────────────────────────────────────────────
+//  🔎 بيانات الوحدات (سعر/تكلفة/مخزون/اسم)
+// ───────────────────────────────────────────────
+async function loadUnitMeta(client, tenantId, items) {
+  const map = new Map();
+
+  for (const item of items) {
+    if (!item.product_id || !item.unit_id) continue;
+    const key = `${item.product_id}::${item.unit_id}`;
+    if (map.has(key)) continue;
+
+    const res = await client.query(
+      `SELECT pu.unit_id, pu.retail_price, pu.wholesale_price, pu.cost,
+              pu.quantity, pu.conversion_factor, u.name AS unit_name
+       FROM product_units pu
+       LEFT JOIN units u ON u.id = pu.unit_id
+       WHERE pu.product_id = $1 AND pu.unit_id = $2 AND pu.tenant_id = $3`,
+      [item.product_id, item.unit_id, tenantId]
+    );
+
+    const row = res.rows[0];
+    map.set(key, {
+      exists: Boolean(row),
+      unit_name: row?.unit_name || null,
+      retail_price: row ? Number(row.retail_price) || 0 : 0,
+      wholesale_price: row ? Number(row.wholesale_price) || 0 : 0,
+      cost: row ? Number(row.cost) || 0 : 0,
+      base_quantity: row ? Number(row.quantity) || 0 : 0,
+      factor: row ? Math.max(1, Number(row.conversion_factor) || 1) : 1,
+    });
+  }
+
+  return map;
+}
+
+// ───────────────────────────────────────────────
+//  📦 تجهيز البنود: سعر/تكلفة + تحقق مخزون
+// ───────────────────────────────────────────────
+function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    throw badRequest('items_required', 'الفاتورة تحتاج بندًا واحدًا على الأقل');
+  }
+
+  const violations = [];
+
+  const items = rawItems.map((item) => {
+    const quantity = Number(item.quantity);
+    if (!Number.isFinite(quantity) || quantity <= 0) {
+      throw badRequest('invalid_item', 'كمية البند يجب أن تكون أكبر من صفر');
+    }
+
+    const key = `${item.product_id}::${item.unit_id}`;
+    const meta = unitMeta.get(key) || {};
+
+    const dbPrice =
+      priceType === 'wholesale' && meta.wholesale_price > 0
+        ? meta.wholesale_price
+        : meta.retail_price || 0;
+
+    const price =
+      item.price !== undefined && item.price !== null && item.price !== ''
+        ? Number(item.price)
+        : dbPrice;
+
+    if (!Number.isFinite(price) || price < 0) {
+      throw badRequest('invalid_item', 'سعر البند غير صالح');
+    }
+
+    // تحقق المخزون (اختياري أثناء الترحيل)
+    if (!ALLOW_NEGATIVE_STOCK && meta.exists) {
+      const availableUnits = Math.floor(meta.base_quantity / meta.factor);
+      if (quantity > availableUnits) {
+        violations.push({
+          product_id: item.product_id,
+          unit_id: item.unit_id,
+          available: availableUnits,
+          requested: quantity,
+        });
+      }
+    }
+
+    return {
+      product_id: item.product_id || null,
+      product_name: item.product_name || null,
+      unit_id: item.unit_id || null,
+      unit_name: item.unit_name || meta.unit_name || null,
+      quantity,
+      price,
+      discount: Number(item.discount ?? 0) || 0,
+      cost: meta.cost || 0,
+    };
+  });
+
+  if (violations.length > 0) {
+    throw badRequest('insufficient_stock', 'المخزون غير كافٍ لبعض البنود', violations);
+  }
+
+  return items;
+}
+
+// ───────────────────────────────────────────────
+//  💰 إعادة بناء رصيد العميل من الـ ledger
+// ───────────────────────────────────────────────
+async function refreshCustomerBalance(client, tenantId, customerId) {
+  await client.query(
+    `UPDATE customers c
+     SET balance = COALESCE(
+       (SELECT COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0)
+        FROM ledger_entries
+        WHERE tenant_id = $1 AND account_id = $2 AND account_type = 'customer'),
+       0
+     ), updated_at = NOW()
+     WHERE id = $2 AND tenant_id = $1`,
+    [tenantId, customerId]
+  );
+
+  const res = await client.query(
+    `SELECT balance FROM customers WHERE id = $1 AND tenant_id = $2`,
+    [customerId, tenantId]
+  );
+  return Number(res.rows[0]?.balance || 0);
+}
+
+// ───────────────────────────────────────────────
+//  ↩️ عكس أثر الفاتورة (مخزون + ledger)
+// ───────────────────────────────────────────────
+async function reverseInvoiceEffects(client, user, invoice, items, reason) {
+  const tenantId = user.tenant_id;
+
+  for (const item of items) {
+    if (!item.product_id || !item.unit_id) continue;
+    await recordMovement(client, {
+      tenantId,
+      organizationId: user.organization_id || null,
+      productId: item.product_id,
+      productName: item.product_name,
+      unitId: item.unit_id,
+      changeAmount: Math.abs(Number(item.quantity || 0)),
+      entryType: 'adjustment',
+      reason,
+      referenceId: invoice.id,
+      referenceNumber: `${invoice.invoice_number}-REVERSE`,
+      unitCost: Number(item.cost || 0),
+      createdBy: user.sub,
+      createdByName: user.email,
+      date: todayLocal(),
+      allowNegative: true,
+    });
+  }
+
+  if (invoice.customer_id) {
+    await client.query(
+      `DELETE FROM ledger_entries
+       WHERE tenant_id = $1 AND reference_id = $2 AND account_id = $3
+         AND account_type = 'customer' AND entry_type IN ('invoice', 'payment')`,
+      [tenantId, invoice.id, invoice.customer_id]
+    );
+    await refreshCustomerBalance(client, tenantId, invoice.customer_id);
+  }
+}
+
+// ───────────────────────────────────────────────
+//  🔔 إشعارات
+// ───────────────────────────────────────────────
+async function safeNotify(payload) {
+  try {
+    await notifyAdmins(payload);
+  } catch (notifErr) {
+    console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+  }
+}
+
+// ═══════════════════════════════════════════════
+//  GET /api/sales-invoices/rls/list
+// ═══════════════════════════════════════════════
+router.get('/rls/list', optionalAuth, async (req, res) => {
+  try {
+    const user = req.user || { sub: null };
+    const { customer_id, status, start_date, end_date, include, limit = 200 } = req.query;
+
+    let where = 'WHERE 1=1';
+    const params = [];
+
+    if (customer_id) {
+      params.push(customer_id);
+      where += ` AND si.customer_id = $${params.length}`;
+    }
+    if (status) {
+      params.push(status);
+      where += ` AND si.status = $${params.length}`;
+    }
+    if (start_date) {
+      params.push(start_date);
+      where += ` AND si.date >= $${params.length}`;
+    }
+    if (end_date) {
+      params.push(end_date);
+      where += ` AND si.date <= $${params.length}`;
+    }
+
+    params.push(Math.min(parseInt(limit) || 200, 500));
+
+    // البنود تُعاد دائمًا (توافق مع شاشة المرتجعات التي تقرأ items من القائمة)
+    const itemsSelect = `, COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
+                       FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items`;
+
+    const result = await queryAsUser(
+      user,
+      `SELECT si.*${itemsSelect}
+       FROM sales_invoices si
+       ${where}
+       ORDER BY si.created_at DESC
+       LIMIT $${params.length}`,
+      params
+    );
+
+    res.json({ ok: true, count: result.rows.length, data: result.rows });
+  } catch (err) {
+    console.error('GET /sales-invoices/rls/list error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/sales-invoices/rls/:id
+// ═══════════════════════════════════════════════
+router.get('/rls/:id', optionalAuth, async (req, res) => {
+  try {
+    const user = req.user || { sub: null };
+    const result = await queryAsUser(
+      user,
+      `SELECT si.*,
+         COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
+                   FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
+       FROM sales_invoices si
+       WHERE si.id = $1`,
+      [req.params.id]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+
+    res.json({ ok: true, data: result.rows[0] });
+  } catch (err) {
+    console.error('GET /sales-invoices/rls/:id error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  POST /api/sales-invoices/rls — إنشاء (ذرّي)
+// ═══════════════════════════════════════════════
+router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddleware, async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const user = req.user;
+    if (!user || !user.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+    const tenantId = user.tenant_id;
+    if (!tenantId) {
+      return res.status(400).json({ ok: false, error: 'tenant_id required' });
+    }
+
+    const {
+      invoice_number,
+      customer_id, customer_name, customer_phone, sales_rep_id,
+      price_type = 'retail',
+      paid = 0,
+      cash_received = null,
+      date, notes,
+      items: rawItems = [],
+    } = req.body;
+
+    if (!invoice_number) {
+      return res.status(400).json({ ok: false, error: 'invoice_number_required' });
+    }
+
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    // 0) اسم الموظف (داخل الجلسة)
+    let employeeName = user.email || null;
+    if (user.sub) {
+      const empRes = await client.query(`SELECT full_name FROM users WHERE id = $1`, [user.sub]);
+      employeeName = empRes.rows[0]?.full_name || employeeName;
+    }
+
+    // 1) بيانات الوحدات + البنود
+    const unitMeta = await loadUnitMeta(client, tenantId, rawItems);
+    const items = prepareItems(rawItems, unitMeta, { priceType: price_type });
+
+    // 2) الإجماليات (نسب أو مبالغ — لا إجمالي من العميل)
+    let totals;
+    try {
+      totals = computeFromBody(items, req.body, 0);
+
+      // 💵 نقود مستلمة (POS): paid = min(cash, total) · change = cash − total
+      const cash = cash_received !== null && cash_received !== undefined
+        ? money(cash_received)
+        : null;
+      if (cash !== null && cash < 0) {
+        throw badRequest('invalid_amounts', 'المبلغ المستلم غير صالح');
+      }
+
+      let effectivePaid = money(paid);
+      if (cash !== null) effectivePaid = Math.min(cash, totals.total);
+      if (effectivePaid > totals.total) {
+        throw badRequest('paid_exceeds_total', 'المبلغ المدفوع أكبر من إجمالي الفاتورة');
+      }
+
+      totals.paid = effectivePaid;
+      totals.remaining = money(totals.total - effectivePaid);
+      totals.change = cash !== null ? money(Math.max(0, cash - totals.total)) : 0;
+    } catch (calcErr) {
+      await client.query('ROLLBACK');
+      return res.status(calcErr.statusCode || 400).json({
+        ok: false,
+        error: calcErr.code || 'invalid_invoice',
+        message: calcErr.message,
+        ...(calcErr.details && { details: calcErr.details }),
+      });
+    }
+
+    // 3) previous_balance من DB (قفل الصف)
+    let previousBalance = 0;
+    if (customer_id) {
+      const balRes = await client.query(
+        `SELECT balance FROM customers WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+        [customer_id, tenantId]
+      );
+      previousBalance = Number(balRes.rows[0]?.balance || 0);
+    }
+
+    // 4) profit / cost_total
+    const costTotal = money(
+      items.reduce((sum, item) => sum + item.cost * item.quantity, 0)
+    );
+    const profit = money(totals.total - totals.tax_amount - costTotal);
+
+    // 5) الرأس
+    const invResult = await client.query(
+      `INSERT INTO sales_invoices
+        (invoice_number, customer_id, customer_name, customer_phone,
+         sales_rep_id, employee_id, employee_name, price_type, previous_balance,
+         subtotal, discount, tax, total, paid, remaining,
+         date, notes, tenant_id, organization_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+       RETURNING *`,
+      [
+        invoice_number,
+        customer_id || null,
+        customer_name || null,
+        customer_phone || null,
+        sales_rep_id || null,
+        user.sub,
+        employeeName,
+        price_type || 'retail',
+        money(previousBalance),
+        totals.subtotal,
+        totals.discount_amount,
+        totals.tax_amount,
+        totals.total,
+        totals.paid,
+        totals.remaining,
+        pickDate(date),
+        notes || null,
+        tenantId,
+        user.organization_id || null,
+      ]
+    );
+    const invoice = invResult.rows[0];
+
+    // 6) البنود (bulk insert)
+    const values = [];
+    const placeholders = totals.items.map((item, i) => {
+      const base = i * 10;
+      values.push(
+        invoice.id,
+        item.product_id,
+        item.product_name,
+        item.quantity,
+        money(item.price),
+        money(item.line_total),
+        item.unit_id,
+        item.unit_name,
+        tenantId,
+        user.organization_id || null
+      );
+      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10})`;
+    });
+
+    await client.query(
+      `INSERT INTO sales_invoice_items
+        (invoice_id, product_id, product_name, quantity, price, total,
+         unit_id, unit_name, tenant_id, organization_id)
+       VALUES ${placeholders.join(',')}`,
+      values
+    );
+
+    // 7) المخزون
+    for (const item of totals.items) {
+      if (!item.product_id || !item.unit_id) continue;
+      await recordMovement(client, {
+        tenantId,
+        organizationId: user.organization_id || null,
+        productId: item.product_id,
+        productName: item.product_name,
+        unitId: item.unit_id,
+        changeAmount: -Number(item.quantity || 0),
+        entryType: 'sale',
+        reason: 'فاتورة مبيعات',
+        referenceId: invoice.id,
+        referenceNumber: invoice_number,
+        unitCost: item.cost,
+        createdBy: user.sub,
+        createdByName: user.email,
+        date: pickDate(date),
+        allowNegative: ALLOW_NEGATIVE_STOCK,
+      });
+    }
+
+    // 8) Ledger
+    if (customer_id && totals.total > 0) {
+      await client.query(
+        `INSERT INTO ledger_entries
+          (tenant_id, organization_id, account_id, account_type,
+           entry_type, reference_id, reference_number,
+           debit, credit, description, entry_date, metadata)
+         VALUES ($1,$2,$3,'customer','invoice',$4,$5,$6,0,$7,$8,$9)`,
+        [
+          tenantId, user.organization_id || null,
+          customer_id, invoice.id, invoice_number,
+          totals.total, `فاتورة مبيعات ${invoice_number}`,
+          pickDate(date), JSON.stringify({ invoice_number }),
+        ]
+      );
+    }
+
+    if (customer_id && totals.paid > 0) {
+      await client.query(
+        `INSERT INTO ledger_entries
+          (tenant_id, organization_id, account_id, account_type,
+           entry_type, reference_id, reference_number,
+           debit, credit, description, entry_date, metadata)
+         VALUES ($1,$2,$3,'customer','payment',$4,$5,0,$6,$7,$8,$9)`,
+        [
+          tenantId, user.organization_id || null,
+          customer_id, invoice.id, invoice_number,
+          totals.paid, `دفعة فاتورة ${invoice_number}`,
+          pickDate(date),
+          JSON.stringify({ payment_type: 'invoice_payment', invoice_number }),
+        ]
+      );
+    }
+
+    let customerBalanceAfter = null;
+    if (customer_id && (totals.total > 0 || totals.paid > 0)) {
+      customerBalanceAfter = await refreshCustomerBalance(client, tenantId, customer_id);
+    }
+
+    // 🏦 الخزينة: قبض الجزء المدفوع فقط
+    if (Number(totals.paid) > 0) {
+      await postTreasuryEntry(client, {
+        tenantId,
+        userId: user.sub,
+        type: 'receipt',
+        amount: totals.paid,
+        method: ['cash', 'card', 'transfer', 'cheque'].includes(req.body.payment_method)
+          ? req.body.payment_method
+          : 'cash',
+        partyType: 'customer',
+        partyId: customer_id || null,
+        reference: invoice_number,
+        description: `تحصيل فاتورة بيع ${invoice_number}`,
+        txnDate: pickDate(date),
+        sourceType: 'sales_invoice',
+        sourceId: invoice.id,
+        sourceKey: 'payment',
+      });
+    }
+
+    await client.query('COMMIT');
+
+    await req.audit({
+      action: 'create',
+      tableName: 'sales_invoices',
+      recordId: invoice.id,
+      newData: invoice,
+    });
+
+    await safeNotify({
+      tenantId,
+      organizationId: user.organization_id || null,
+      title: '✅ فاتورة مبيعات جديدة',
+      message: `${invoice_number} — ${Number(totals.total).toFixed(3)} ر.ع${customer_name ? ` — ${customer_name}` : ''}`,
+      type: 'success',
+      link: '/store/sales',
+    });
+
+    res.status(201).json({
+      ok: true,
+      data: {
+        ...invoice,
+        sales_invoice_items: totals.items.map((item) => ({
+          product_id: item.product_id,
+          product_name: item.product_name,
+          unit_id: item.unit_id,
+          unit_name: item.unit_name,
+          quantity: item.quantity,
+          price: money(item.price),
+          total: money(item.line_total),
+        })),
+        customer_balance_after: customerBalanceAfter,
+        cost_total: costTotal,
+        profit,
+        change: totals.change,
+        totals: {
+          subtotal: totals.subtotal,
+          discount_amount: totals.discount_amount,
+          taxable_amount: totals.taxable_amount,
+          tax_amount: totals.tax_amount,
+          total: totals.total,
+          paid: totals.paid,
+          remaining: totals.remaining,
+        },
+      },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('POST /sales-invoices/rls error:', err.message);
+
+    if (err.code === '23505') {
+      return res.status(409).json({ ok: false, error: 'invoice_number_exists' });
+    }
+    if (err.statusCode && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code,
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      });
+    }
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  PUT /api/sales-invoices/rls/:id
+//  paid ⇒ قيد دفعة/تسوية · status=cancelled ⇒ عكس
+// ═══════════════════════════════════════════════
+router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const user = req.user;
+    if (!user || !user.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+    const tenantId = user.tenant_id;
+
+    const allowed = ['status', 'paid', 'notes'];
+    const updates = {};
+    for (const k of allowed) {
+      if (req.body[k] !== undefined) updates[k] = req.body[k];
+    }
+    if (Object.keys(updates).length === 0) {
+      return res.status(400).json({ ok: false, error: 'no_valid_fields' });
+    }
+
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    const curRes = await client.query(
+      `SELECT * FROM sales_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+      [req.params.id, tenantId]
+    );
+    if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+    const current = curRes.rows[0];
+    let balanceAfter = null;
+
+    // ─── paid ───
+    if (updates.paid !== undefined) {
+      const newPaid = money(updates.paid);
+      if (!Number.isFinite(Number(updates.paid)) || newPaid < 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ ok: false, error: 'invalid_paid_amount' });
+      }
+      const total = money(current.total);
+      if (newPaid > total) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          ok: false,
+          error: 'paid_exceeds_total',
+          message: 'المبلغ المدفوع أكبر من إجمالي الفاتورة',
+        });
+      }
+
+      const delta = money(newPaid - money(current.paid));
+      updates.paid = newPaid;
+      updates.remaining = money(total - newPaid);
+
+      if (current.customer_id && delta !== 0) {
+        // delta>0: دفعة إضافية (credit) · delta<0: تخفيض الدفعة (debit)
+        const credit = delta > 0 ? Math.abs(delta) : 0;
+        const debit = delta < 0 ? Math.abs(delta) : 0;
+        await client.query(
+          `INSERT INTO ledger_entries
+            (tenant_id, organization_id, account_id, account_type,
+             entry_type, reference_id, reference_number,
+             debit, credit, description, entry_date, metadata)
+           VALUES ($1,$2,$3,'customer','payment',$4,$5,$6,$7,$8,$9,$10)`,
+          [
+            tenantId,
+            user.organization_id || null,
+            current.customer_id,
+            current.id,
+            current.invoice_number,
+            debit,
+            credit,
+            delta > 0
+              ? `دفعة إضافية ${current.invoice_number}`
+              : `تسوية دفعة ${current.invoice_number}`,
+            todayLocal(),
+            JSON.stringify({ payment_type: 'invoice_payment_adjustment', delta }),
+          ]
+        );
+        balanceAfter = await refreshCustomerBalance(client, tenantId, current.customer_id);
+      }
+
+      // 🏦 تسوية الخزينة مع المبلغ المدفوع الجديد
+      await syncTreasuryToAmount(client, {
+        tenantId,
+        userId: user.sub,
+        sourceType: 'sales_invoice',
+        sourceId: current.id,
+        baseType: 'receipt',
+        targetAmount: newPaid,
+        partyType: 'customer',
+        partyId: current.customer_id || null,
+        reference: current.invoice_number,
+        description: `تسوية دفعة الفاتورة ${current.invoice_number}`,
+      });
+    }
+
+    // ─── status ───
+    if (updates.status !== undefined) {
+      const next = updates.status;
+      if (next === 'cancelled' && current.status !== 'cancelled') {
+        const itemsRes = await client.query(
+          `SELECT * FROM sales_invoice_items WHERE invoice_id = $1`,
+          [current.id]
+        );
+        await reverseInvoiceEffects(
+          client, user, current, itemsRes.rows,
+          `إلغاء الفاتورة ${current.invoice_number}`
+        );
+        await reverseTreasuryForSource(client, {
+          tenantId,
+          userId: user.sub,
+          sourceType: 'sales_invoice',
+          sourceId: current.id,
+          reason: `عكس خزينة إلغاء الفاتورة ${current.invoice_number}`,
+        });
+        balanceAfter = current.customer_id
+          ? await refreshCustomerBalance(client, tenantId, current.customer_id)
+          : balanceAfter;
+      } else if (next !== 'cancelled' && current.status === 'cancelled') {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          ok: false,
+          error: 'invalid_status_transition',
+          message: 'لا يمكن إعادة تفعيل فاتورة ملغاة — أنشئ فاتورة جديدة',
+        });
+      }
+    }
+
+    const setClause = Object.keys(updates)
+      .map((k, i) => `${k} = $${i + 1}`)
+      .join(', ');
+    const values = Object.values(updates);
+    values.push(req.params.id);
+
+    const result = await client.query(
+      `UPDATE sales_invoices
+       SET ${setClause}, updated_at = NOW()
+       WHERE id = $${values.length}
+       RETURNING *`,
+      values
+    );
+
+    await client.query('COMMIT');
+
+    await req.audit({
+      action: 'update',
+      tableName: 'sales_invoices',
+      recordId: req.params.id,
+      oldData: current,
+      newData: result.rows[0],
+    });
+
+    await safeNotify({
+      tenantId,
+      organizationId: user.organization_id || null,
+      title: '📝 تحديث فاتورة مبيعات',
+      message: `${result.rows[0].invoice_number} — ${result.rows[0].status || 'updated'}`,
+      type: 'info',
+      link: '/store/sales',
+    });
+
+    res.json({
+      ok: true,
+      data: { ...result.rows[0], customer_balance_after: balanceAfter },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('PUT /sales-invoices/rls/:id error:', err.message);
+
+    if (err.statusCode && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code,
+        message: err.message,
+      });
+    }
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  POST /api/sales-invoices/rls/:id/payments
+//  دفعة على فاتورة قائمة — قيد + رصيد (ذرّي)
+// ═══════════════════════════════════════════════
+router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const user = req.user;
+    if (!user || !user.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+    const tenantId = user.tenant_id;
+
+    const amount = money(req.body.amount);
+    if (!Number.isFinite(Number(req.body.amount)) || amount <= 0) {
+      return res.status(400).json({ ok: false, error: 'invalid_amount' });
+    }
+
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    const curRes = await client.query(
+      `SELECT * FROM sales_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+      [req.params.id, tenantId]
+    );
+    if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+    const current = curRes.rows[0];
+
+    if (current.status === 'cancelled') {
+      await client.query('ROLLBACK');
+      return res.status(409).json({ ok: false, error: 'invoice_cancelled' });
+    }
+
+    const remainingNow = money(money(current.total) - money(current.paid));
+    if (amount > remainingNow) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        ok: false,
+        error: 'amount_exceeds_remaining',
+        message: 'الدفعة أكبر من المتبقي على الفاتورة',
+        details: { remaining: remainingNow },
+      });
+    }
+
+    if (current.customer_id) {
+      await client.query(
+        `INSERT INTO ledger_entries
+          (tenant_id, organization_id, account_id, account_type,
+           entry_type, reference_id, reference_number,
+           debit, credit, description, entry_date, metadata)
+         VALUES ($1,$2,$3,'customer','payment',$4,$5,0,$6,$7,$8,$9)`,
+        [
+          tenantId,
+          user.organization_id || null,
+          current.customer_id,
+          current.id,
+          current.invoice_number,
+          amount,
+          `دفعة على الفاتورة ${current.invoice_number}`,
+          pickDate(req.body.date),
+          JSON.stringify({
+            payment_type: 'invoice_payment',
+            method: req.body.method || 'cash',
+          }),
+        ]
+      );
+    }
+
+    const newPaid = money(money(current.paid) + amount);
+    const newRemaining = money(money(current.total) - newPaid);
+
+    const upd = await client.query(
+      `UPDATE sales_invoices
+       SET paid = $1, remaining = $2, updated_at = NOW()
+       WHERE id = $3 AND tenant_id = $4
+       RETURNING *`,
+      [newPaid, newRemaining, current.id, tenantId]
+    );
+
+    const balanceAfter = current.customer_id
+      ? await refreshCustomerBalance(client, tenantId, current.customer_id)
+      : null;
+
+    // 🏦 الخزينة: قبض الدفعة المسجّلة على الفاتورة
+    await postTreasuryEntry(client, {
+      tenantId,
+      userId: user.sub,
+      type: 'receipt',
+      amount,
+      method: ['cash', 'card', 'transfer', 'cheque'].includes(req.body.method)
+        ? req.body.method
+        : 'cash',
+      partyType: 'customer',
+      partyId: current.customer_id || null,
+      reference: current.invoice_number,
+      description: `دفعة على الفاتورة ${current.invoice_number}`,
+      txnDate: pickDate(req.body.date),
+      sourceType: 'sales_invoice',
+      sourceId: current.id,
+      sourceKey: `payment-${Date.now()}`,
+    });
+
+    await client.query('COMMIT');
+
+    await req.audit({
+      action: 'payment',
+      tableName: 'sales_invoices',
+      recordId: current.id,
+      newData: { amount, paid: newPaid, remaining: newRemaining },
+    });
+
+    res.json({
+      ok: true,
+      data: {
+        ...upd.rows[0],
+        amount,
+        customer_balance_after: balanceAfter,
+      },
+    });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('POST /sales-invoices/rls/:id/payments error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  DELETE /api/sales-invoices/rls/:id
+//  عكس كامل (مخزون + ledger) ثم حذف — ذرّي
+// ═══════════════════════════════════════════════
+router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const user = req.user;
+    if (!user || !user.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+    const tenantId = user.tenant_id;
+
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+    const curRes = await client.query(
+      `SELECT * FROM sales_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+      [req.params.id, tenantId]
+    );
+    if (curRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+    const current = curRes.rows[0];
+
+    const itemsRes = await client.query(
+      `SELECT * FROM sales_invoice_items WHERE invoice_id = $1`,
+      [current.id]
+    );
+
+    // عكس الأثر (إن لم تكن ملغاة أصلًا)
+    if (current.status !== 'cancelled') {
+      await reverseInvoiceEffects(
+        client, user, current, itemsRes.rows,
+        `حذف الفاتورة ${current.invoice_number}`
+      );
+    } else if (current.customer_id) {
+      // الملغاة عُكست مسبقًا؛ ننظّف أي قيود متبقية ونعيد الرصيد
+      await client.query(
+        `DELETE FROM ledger_entries
+         WHERE tenant_id = $1 AND reference_id = $2 AND account_type = 'customer'`,
+        [tenantId, current.id]
+      );
+      await refreshCustomerBalance(client, tenantId, current.customer_id);
+    }
+
+    // 🏦 عكس أي أثر خزينة (حماية مزدوجة)
+    await reverseTreasuryForSource(client, {
+      tenantId,
+      userId: user.sub,
+      sourceType: 'sales_invoice',
+      sourceId: current.id,
+      reason: `عكس خزينة حذف الفاتورة ${current.invoice_number}`,
+    });
+
+    await client.query(`DELETE FROM sales_invoice_items WHERE invoice_id = $1`, [current.id]);
+    await client.query(`DELETE FROM sales_invoices WHERE id = $1 AND tenant_id = $2`, [current.id, tenantId]);
+
+    await client.query('COMMIT');
+
+    await req.audit({
+      action: 'delete',
+      tableName: 'sales_invoices',
+      recordId: current.id,
+      oldData: current,
+    });
+
+    res.json({ ok: true, deleted: current });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('DELETE /sales-invoices/rls/:id error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
+module.exports = router;

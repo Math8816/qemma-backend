@@ -898,6 +898,25 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
       ? await refreshCustomerBalance(client, tenantId, current.customer_id)
       : null;
 
+    // 🏦 الخزينة: قبض الدفعة المسجّلة على الفاتورة
+    await postTreasuryEntry(client, {
+      tenantId,
+      userId: user.sub,
+      type: 'receipt',
+      amount,
+      method: ['cash', 'card', 'transfer', 'cheque'].includes(req.body.method)
+        ? req.body.method
+        : 'cash',
+      partyType: 'customer',
+      partyId: current.customer_id || null,
+      reference: current.invoice_number,
+      description: `دفعة على الفاتورة ${current.invoice_number}`,
+      txnDate: pickDate(req.body.date),
+      sourceType: 'sales_invoice',
+      sourceId: current.id,
+      sourceKey: `payment-${Date.now()}`,
+    });
+
     await client.query('COMMIT');
 
     await req.audit({

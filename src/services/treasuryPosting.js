@@ -58,6 +58,34 @@ async function postTreasuryEntry(client, {
   if (!(value > 0)) return null;
   if (!METHODS.has(method)) return null;
 
+  // 👤 جلب اسم العميل/المورد تلقائيًا إذا لم يُمرَّر
+  if (!partyName && partyId && (partyType === 'customer' || partyType === 'supplier')) {
+    try {
+      if (partyType === 'customer') {
+        const { rows } = await client.query(
+          `SELECT full_name AS name
+             FROM public.customers
+            WHERE id = $1 AND tenant_id = $2
+            LIMIT 1`,
+          [partyId, tenantId]
+        );
+        partyName = rows[0]?.name || null;
+      } else {
+        const { rows } = await client.query(
+          `SELECT name
+             FROM public.suppliers
+            WHERE id = $1 AND tenant_id = $2
+            LIMIT 1`,
+          [partyId, tenantId]
+        );
+        partyName = rows[0]?.name || null;
+      }
+    } catch (err) {
+      // غير قاتل — نكمل بدون اسم
+      partyName = null;
+    }
+  }
+
   // 1) تحديد الصندوق: الممرّر أو الافتراضي من البيئة أو أول صندوق نقدي نشط
   let account = accountId || process.env.TREASURY_DEFAULT_ACCOUNT_ID || null;
   if (!account) {
@@ -69,7 +97,12 @@ async function postTreasuryEntry(client, {
     );
     account = rows[0]?.id || null;
   }
-  if (!account) return null; // لا صندوق نقدي — تجاهل بهدوء
+  if (!account) {
+    console.warn(
+      `⚠️ treasury: لا يوجد صندوق نقدي نشط للمنشأة ${tenantId} — تم تجاهل الترحيل`
+    );
+    return null;
+  }
 
   // 2) قفل الصندوق وفحص الرصيد
   const { rows: accRows } = await client.query(
@@ -84,6 +117,9 @@ async function postTreasuryEntry(client, {
   const current = Number(accRows[0].current_balance) || 0;
   if (type === 'payment' && value > current) {
     // لا نُفشل حركة المصدر — نتجاهل الترحيل (أو ارمِ خطأً حسب سياستك)
+    console.warn(
+      `⚠️ treasury: رصيد غير كافٍ للصرف (${value} > ${current}) — تم تجاهل الترحيل`
+    );
     return null;
   }
 

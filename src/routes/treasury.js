@@ -1,4 +1,4 @@
-﻿// ═══════════════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════════════
 //  src/routes/treasury.js
 //  🏦 الخزينة — صناديق + سندات قبض/صرف (MVP)
 //  ✅ Transaction ذرّي لكل سند + فحص الرصيد
@@ -313,7 +313,7 @@ router.get('/summary', requirePermission('treasury_view'), async (req, res) => {
   if (!requireTenant(req, res)) return;
   try {
     const tenantId = req.user.tenant_id;
-    const [balances, today, recent] = await Promise.all([
+    const [balances, today, recent, shifts, lowBalance] = await Promise.all([
       pool.query(
         `SELECT COALESCE(SUM(current_balance), 0) AS total,
                 COUNT(*) FILTER (WHERE is_active) AS active_count
@@ -331,23 +331,48 @@ router.get('/summary', requirePermission('treasury_view'), async (req, res) => {
       ),
       pool.query(
         `SELECT t.id, t.voucher_no, t.type, t.amount, t.txn_date,
-                t.description, a.name AS account_name
+                t.description, t.source_type, t.party_name,
+                a.name AS account_name
          FROM public.treasury_transactions t
          JOIN public.treasury_accounts a ON a.id = t.account_id
          WHERE t.tenant_id = $1 AND t.status = 'posted'
          ORDER BY t.created_at DESC
-         LIMIT 10`,
+         LIMIT 15`,
+        [tenantId]
+      ),
+      pool.query(
+        `SELECT s.id, s.account_id, s.opening_balance, s.opened_at,
+                a.name AS account_name
+         FROM public.cash_shifts s
+         JOIN public.treasury_accounts a ON a.id = s.account_id
+         WHERE s.tenant_id = $1 AND s.status = 'open'
+         ORDER BY s.opened_at DESC`,
+        [tenantId]
+      ),
+      pool.query(
+        `SELECT id, name, current_balance, min_balance
+         FROM public.treasury_accounts
+         WHERE tenant_id = $1 AND is_active = true
+           AND current_balance <= min_balance
+         ORDER BY current_balance ASC
+         LIMIT 5`,
         [tenantId]
       ),
     ]);
+
+    const receipts = num(today.rows[0]?.receipts);
+    const payments = num(today.rows[0]?.payments);
 
     res.json({
       ok: true,
       data: {
         total_balance: num(balances.rows[0]?.total),
         active_accounts: Number(balances.rows[0]?.active_count || 0),
-        today_receipts: num(today.rows[0]?.receipts),
-        today_payments: num(today.rows[0]?.payments),
+        today_receipts: receipts,
+        today_payments: payments,
+        today_net: receipts - payments,
+        open_shifts: shifts.rows,
+        low_balance_accounts: lowBalance.rows,
         recent: recent.rows,
       },
     });
@@ -791,6 +816,74 @@ router.get('/report', requirePermission('treasury_view'), async (req, res) => {
   } catch (err) {
     console.error('❌ treasury/report GET:', err.message);
     res.status(500).json({ ok: false, error: 'REPORT_FAILED' });
+  }
+});
+
+// ═══════════════════════════════════════════════════════════════════
+//  GET /api/treasury/organization — لمالك السلسلة (قراءة فقط)
+// ═══════════════════════════════════════════════════════════════════
+router.get('/organization', optionalAuth, async (req, res) => {
+  const user = req.user;
+  if (!user?.sub) return fail(res, 401, 'AUTH_REQUIRED');
+  if (!['owner', 'org_admin', 'org_accountant', 'developer'].includes(user.role)) {
+    return fail(res, 403, 'FORBIDDEN');
+  }
+  const organizationId =
+    user.role === 'developer' ? req.query.organization_id : user.organization_id;
+  if (!organizationId) return fail(res, 400, 'ORGANIZATION_REQUIRED');
+
+  try {
+    const { rows } = await pool.query(
+      `SELECT t.id, t.name,
+              COALESCE(SUM(a.current_balance), 0) AS balance,
+              COUNT(a.id) FILTER (WHERE a.is_active) AS active_accounts,
+              COALESCE((
+                SELECT SUM(x.amount) FROM public.treasury_transactions x
+                WHERE x.tenant_id = t.id AND x.type = 'receipt'
+                  AND x.txn_date = CURRENT_DATE AND x.status = 'posted'
+              ), 0) AS receipts_today,
+              COALESCE((
+                SELECT SUM(x.amount) FROM public.treasury_transactions x
+                WHERE x.tenant_id = t.id AND x.type = 'payment'
+                  AND x.txn_date = CURRENT_DATE AND x.status = 'posted'
+              ), 0) AS payments_today,
+              COALESCE((
+                SELECT COUNT(*) FROM public.cash_shifts s
+                WHERE s.tenant_id = t.id AND s.status = 'open'
+              ), 0) AS open_shifts
+       FROM public.tenants t
+       LEFT JOIN public.treasury_accounts a ON a.tenant_id = t.id
+       WHERE t.organization_id = $1
+       GROUP BY t.id, t.name
+       ORDER BY t.name`,
+      [organizationId]
+    );
+
+    const branches = rows.map((r) => ({
+      tenant_id: r.id,
+      name: r.name,
+      balance: num(r.balance),
+      active_accounts: Number(r.active_accounts || 0),
+      receipts_today: num(r.receipts_today),
+      payments_today: num(r.payments_today),
+      open_shifts: Number(r.open_shifts || 0),
+    }));
+
+    res.json({
+      ok: true,
+      data: {
+        branches,
+        totals: {
+          balance: branches.reduce((s, b) => s + b.balance, 0),
+          receipts_today: branches.reduce((s, b) => s + b.receipts_today, 0),
+          payments_today: branches.reduce((s, b) => s + b.payments_today, 0),
+          branches: branches.length,
+        },
+      },
+    });
+  } catch (err) {
+    console.error('❌ treasury/organization GET:', err.message);
+    res.status(500).json({ ok: false, error: 'ORG_SUMMARY_FAILED' });
   }
 });
 
