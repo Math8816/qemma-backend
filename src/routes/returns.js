@@ -357,6 +357,75 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
+//  GET /api/returns/rls/returnable/:invoiceId
+//  B6: الكمية المتبقية القابلة للإرجاع لكل بند
+//  (المباع − المرتجعات غير المرفوضة)
+// ═══════════════════════════════════════════════
+router.get('/rls/returnable/:invoiceId', optionalAuth, async (req, res) => {
+  try {
+    const user = req.user || { sub: null };
+    const { invoiceId } = req.params;
+    const type = req.query.type === 'purchase_return' ? 'purchase_return' : 'sales_return';
+    const isSales = type === 'sales_return';
+
+    const itemsTable = isSales ? 'sales_invoice_items' : 'purchase_invoice_items';
+    const sourceColumn = isSales ? 'invoice_id' : 'purchase_invoice_id';
+    const priceColumn = isSales ? 'price' : 'cost';
+
+    const sold = await queryAsUser(
+      user,
+      `SELECT product_id,
+              MAX(product_name) AS product_name,
+              unit_id,
+              MAX(unit_name) AS unit_name,
+              SUM(quantity)::numeric AS sold_qty,
+              MAX(${priceColumn})::numeric AS price
+         FROM ${itemsTable}
+        WHERE invoice_id = $1
+        GROUP BY product_id, unit_id`,
+      [invoiceId]
+    );
+
+    const returned = await queryAsUser(
+      user,
+      `SELECT ri.product_id, ri.unit_id, SUM(ri.quantity)::numeric AS returned_qty
+         FROM return_items ri
+         JOIN returns r ON r.id = ri.return_id
+        WHERE r.${sourceColumn} = $1
+          AND r.type = $2
+          AND r.status <> 'rejected'
+        GROUP BY ri.product_id, ri.unit_id`,
+      [invoiceId, type]
+    );
+
+    const returnedMap = new Map(
+      returned.rows.map((r) => [`${r.product_id}::${r.unit_id || ''}`, Number(r.returned_qty) || 0])
+    );
+
+    const data = sold.rows.map((row) => {
+      const key = `${row.product_id}::${row.unit_id || ''}`;
+      const soldQty = Number(row.sold_qty) || 0;
+      const returnedQty = returnedMap.get(key) || 0;
+      return {
+        product_id: row.product_id,
+        product_name: row.product_name,
+        unit_id: row.unit_id,
+        unit_name: row.unit_name,
+        price: Number(row.price) || 0,
+        sold_quantity: soldQty,
+        returned_quantity: returnedQty,
+        returnable_quantity: Math.max(0, soldQty - returnedQty),
+      };
+    });
+
+    res.json({ ok: true, invoice_id: invoiceId, type, data });
+  } catch (err) {
+    console.error('GET /returns/rls/returnable error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
 //  GET /api/returns/rls/:id
 // ═══════════════════════════════════════════════
 router.get('/rls/:id', optionalAuth, async (req, res) => {
