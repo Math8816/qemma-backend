@@ -24,11 +24,10 @@ const { requirePermission } = require('../middleware/permissions');
 const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
 const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
+const { sendDbError } = require('../utils/dbErrorResponse');
 
 const router = express.Router();
 router.use(auditMiddleware);
-
-const ALLOW_NEGATIVE_STOCK = String(process.env.ALLOW_NEGATIVE_STOCK ?? 'true') === 'true';
 
 // 🔁 أثناء الترحيل: الواجهة الحالية ترسل النسب داخل discount/tax
 //    (وليس discount_percent/tax_percent). بعد تحديث الواجهة اضبطها false.
@@ -70,7 +69,29 @@ function todayLocal() {
 }
 
 function pickDate(value) {
-  return value || todayLocal();
+  if (!value) return todayLocal();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
+    const e = new Error('تاريخ غير صالح');
+    e.statusCode = 400;
+    e.code = 'invalid_date';
+    throw e;
+  }
+  return value;
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function requireUuid(value, field) {
+  if (!value) return null;
+  if (!UUID_RE.test(String(value))) {
+    const e = new Error(`معرّف غير صالح: ${field}`);
+    e.statusCode = 400;
+    e.code = 'invalid_identifier';
+    e.field = field;
+    throw e;
+  }
+  return value;
 }
 
 // ───────────────────────────────────────────────
@@ -81,6 +102,8 @@ async function loadUnitMeta(client, tenantId, items) {
 
   for (const item of items) {
     if (!item.product_id || !item.unit_id) continue;
+    requireUuid(item.product_id, 'product_id');
+    requireUuid(item.unit_id, 'unit_id');
     const key = `${item.product_id}::${item.unit_id}`;
     if (map.has(key)) continue;
 
@@ -124,8 +147,21 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
       throw badRequest('invalid_item', 'كمية البند يجب أن تكون أكبر من صفر');
     }
 
+    if (!item.product_id) {
+      throw badRequest('invalid_item', 'معرّف المنتج مطلوب في كل بند');
+    }
+    if (!item.unit_id) {
+      throw badRequest('invalid_item', 'وحدة البند مطلوبة');
+    }
+    requireUuid(item.product_id, 'product_id');
+    requireUuid(item.unit_id, 'unit_id');
+
     const key = `${item.product_id}::${item.unit_id}`;
     const meta = unitMeta.get(key) || {};
+
+    if (!meta.exists) {
+      throw badRequest('invalid_item', 'الوحدة غير مهيّأة لهذا المنتج');
+    }
 
     const dbPrice =
       priceType === 'wholesale' && meta.wholesale_price > 0
@@ -141,8 +177,8 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
       throw badRequest('invalid_item', 'سعر البند غير صالح');
     }
 
-    // تحقق المخزون (اختياري أثناء الترحيل)
-    if (!ALLOW_NEGATIVE_STOCK && meta.exists) {
+    // تحقق المخزون الإلزامي (سياسة: لا رصيد سالب)
+    {
       const availableUnits = Math.floor(meta.base_quantity / meta.factor);
       if (quantity > availableUnits) {
         violations.push({
@@ -167,7 +203,11 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
   });
 
   if (violations.length > 0) {
-    throw badRequest('insufficient_stock', 'المخزون غير كافٍ لبعض البنود', violations);
+    const err = new Error('الكمية غير كافية لبعض البنود');
+    err.statusCode = 409;
+    err.code = 'insufficient_stock';
+    err.details = violations;
+    throw err;
   }
 
   return items;
@@ -219,7 +259,7 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
       createdBy: user.sub,
       createdByName: user.email,
       date: todayLocal(),
-      allowNegative: true,
+      allowNegative: false,
     });
   }
 
@@ -347,6 +387,9 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       date, notes,
       items: rawItems = [],
     } = req.body;
+
+    requireUuid(customer_id, 'customer_id');
+    requireUuid(sales_rep_id, 'sales_rep_id');
 
     if (!invoice_number) {
       return res.status(400).json({ ok: false, error: 'invoice_number_required' });
@@ -493,7 +536,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         createdBy: user.sub,
         createdByName: user.email,
         date: pickDate(date),
-        allowNegative: ALLOW_NEGATIVE_STOCK,
+        allowNegative: false,
       });
     }
 
@@ -605,16 +648,25 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('POST /sales-invoices/rls error:', err.message);
+    console.error('POST /sales-invoices/rls error:', {
+      code: err.code,
+      constraint: err.constraint,
+      table: err.table,
+      column: err.column,
+      detail: err.detail,
+      message: err.message,
+    });
 
     if (err.code === '23505') {
       return res.status(409).json({ ok: false, error: 'invoice_number_exists' });
     }
+    if (sendDbError(res, err)) return;
     if (err.statusCode && err.statusCode < 500) {
       return res.status(err.statusCode).json({
         ok: false,
         error: err.code,
         message: err.message,
+        ...(err.field && { field: err.field }),
         ...(err.details && { details: err.details }),
       });
     }
@@ -798,6 +850,7 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
     await client.query('ROLLBACK').catch(() => {});
     console.error('PUT /sales-invoices/rls/:id error:', err.message);
 
+    if (sendDbError(res, err)) return;
     if (err.statusCode && err.statusCode < 500) {
       return res.status(err.statusCode).json({
         ok: false,
@@ -1015,7 +1068,19 @@ router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (
     res.json({ ok: true, deleted: current });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('DELETE /sales-invoices/rls/:id error:', err.message);
+    console.error('DELETE /sales-invoices/rls/:id error:', {
+      code: err.code, constraint: err.constraint, table: err.table,
+      column: err.column, detail: err.detail, message: err.message,
+    });
+    if (sendDbError(res, err)) return;
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code || 'business_error',
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      });
+    }
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();

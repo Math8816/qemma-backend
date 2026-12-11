@@ -24,6 +24,7 @@ const {
 const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
+const { sendDbError } = require('../utils/dbErrorResponse');
 const { postTreasuryEntry } = require('../services/treasuryPosting');
 
 const router = express.Router();
@@ -42,7 +43,29 @@ function todayLocal() {
 }
 
 function pickDate(value) {
-  return value || todayLocal();
+  if (!value) return todayLocal();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
+    const e = new Error('تاريخ غير صالح');
+    e.statusCode = 400;
+    e.code = 'invalid_date';
+    throw e;
+  }
+  return value;
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function requireUuid(value, field) {
+  if (!value) return null;
+  if (!UUID_RE.test(String(value))) {
+    const e = new Error(`معرّف غير صالح: ${field}`);
+    e.statusCode = 400;
+    e.code = 'invalid_identifier';
+    e.field = field;
+    throw e;
+  }
+  return value;
 }
 
 // 🔁 أثناء الترحيل: الواجهة ترسل النسب داخل discount/tax
@@ -166,6 +189,14 @@ function normalizeItems(rawItems) {
     if (!Number.isFinite(quantity) || quantity <= 0) {
       throw badRequest('invalid_item', 'كمية البند يجب أن تكون أكبر من صفر');
     }
+    if (!item.product_id) {
+      throw badRequest('invalid_item', 'معرّف المنتج مطلوب في كل بند');
+    }
+    if (!item.unit_id) {
+      throw badRequest('invalid_item', 'وحدة البند مطلوبة');
+    }
+    requireUuid(item.product_id, 'product_id');
+    requireUuid(item.unit_id, 'unit_id');
     if (!Number.isFinite(price) || price < 0) {
       throw badRequest('invalid_item', 'سعر البند غير صالح');
     }
@@ -482,6 +513,11 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
       items: rawItems,
     } = req.body;
 
+    requireUuid(invoice_id, 'invoice_id');
+    requireUuid(purchase_invoice_id, 'purchase_invoice_id');
+    requireUuid(customer_id, 'customer_id');
+    requireUuid(supplier_id, 'supplier_id');
+
     if (!return_number) {
       return res.status(400).json({ ok: false, error: 'return_number_required' });
     }
@@ -627,6 +663,7 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
         ok: false,
         error: err.code,
         message: err.message,
+        ...(err.field && { field: err.field }),
         ...(err.details && { details: err.details }),
       });
     }
@@ -804,11 +841,14 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
     await client.query('ROLLBACK').catch(() => {});
     console.error('PUT /returns/rls error:', err.message);
 
+    if (sendDbError(res, err)) return;
+
     if (err.statusCode && err.statusCode < 500) {
       return res.status(err.statusCode).json({
         ok: false,
         error: err.code,
         message: err.message,
+        ...(err.field && { field: err.field }),
         ...(err.details && { details: err.details }),
       });
     }
@@ -948,7 +988,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           createdBy: user.sub,
           createdByName: user.email,
           date: todayLocal(),
-          allowNegative: true,
+          allowNegative: false,
         });
       }
 

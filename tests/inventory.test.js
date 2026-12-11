@@ -73,14 +73,14 @@ test('بيع بكمية كافية يخفض الرصيد', () => {
   assert.strictEqual(m.newQty, 7);
 });
 
-test('بيع بكمية غير كافية يُرفض بكود INSUFFICIENT_STOCK', () => {
+test('بيع بكمية غير كافية يُرفض بكود insufficient_stock', () => {
   assert.throws(
     () => computeMovement({ previousQty: 2, changeAmount: -5, entryType: 'sale' }),
     (err) => {
       assert.strictEqual(err.statusCode, 409);
-      assert.strictEqual(err.code, 'INSUFFICIENT_STOCK');
-      assert.strictEqual(err.details.available, 2);
-      assert.strictEqual(err.details.requested, 5);
+      assert.strictEqual(err.code, 'insufficient_stock');
+      assert.strictEqual(err.details[0].available, 2);
+      assert.strictEqual(err.details[0].requested, 5);
       return true;
     }
   );
@@ -96,9 +96,19 @@ test('allowNegative يسمح بالبيع بالسالب', () => {
   assert.strictEqual(m.newQty, -4);
 });
 
-test('الشراء لا يُمنع من السالب', () => {
-  const m = computeMovement({ previousQty: 2, changeAmount: -5, entryType: 'purchase' });
-  assert.strictEqual(m.newQty, -3);
+test('أي حركة سالبة تُمنع عند تعطيل السالب (وليس البيع فقط)', () => {
+  for (const entryType of ['sale', 'purchase_return', 'adjustment', 'stock_return']) {
+    assert.throws(
+      () => computeMovement({ previousQty: 2, changeAmount: -5, entryType }),
+      (err) => err.code === 'insufficient_stock' && err.statusCode === 409,
+      `يجب رفض ${entryType}`
+    );
+  }
+});
+
+test('الشراء الموجب يمر', () => {
+  const m = computeMovement({ previousQty: 2, changeAmount: 5, entryType: 'purchase' });
+  assert.strictEqual(m.newQty, 7);
 });
 
 test('دقة كسور الكميات (3 خانات)', () => {
@@ -199,7 +209,7 @@ test('recordMovement يرفض البيع بلا رصيد ولا يكتب حرك�
       changeAmount: -5,
       entryType: 'sale',
     }),
-    (err) => err.code === 'INSUFFICIENT_STOCK'
+    (err) => err.code === 'insufficient_stock'
   );
 
   assert.strictEqual(client.calls.filter((c) => c.type === 'log').length, 0);

@@ -11,6 +11,7 @@ const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { recordMovement } = require('../services/inventorySync');
+const { sendDbError } = require('../utils/dbErrorResponse');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -332,12 +333,10 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
   try {
     const user = req.user;
     if (!user || !user.sub) {
-      client.release();
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
     const tenantId = user.tenant_id;
     if (!tenantId) {
-      client.release();
       return res.status(400).json({ ok: false, error: 'tenant_id required' });
     }
 
@@ -355,7 +354,6 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
     const finalEntryType = entry_type || type || 'adjustment';
 
     if (!product_id || !unit_id || change_amount === undefined) {
-      client.release();
       return res.status(400).json({
         ok: false,
         error: 'product_id, unit_id, change_amount are required',
@@ -386,7 +384,7 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
       createdBy: user.sub,
       createdByName: user.email,
       date: new Date().toISOString().split('T')[0],
-      allowNegative: true,  // ← التعديل اليدوي يسمح بالسالب
+      allowNegative: false,
     });
 
     await client.query('COMMIT');
@@ -402,6 +400,8 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /stock/rls/adjust error:', err.message);
+
+    if (sendDbError(res, err)) return;
 
     // ✅ Business errors
     if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
@@ -428,19 +428,16 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
   try {
     const user = req.user;
     if (!user || !user.sub) {
-      client.release();
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
     const tenantId = user.tenant_id;
     if (!tenantId) {
-      client.release();
       return res.status(400).json({ ok: false, error: 'tenant_id required' });
     }
 
     const { invoiceId, invoiceNumber, invoiceType, items = [], date } = req.body;
 
     if (!['sale', 'purchase'].includes(invoiceType)) {
-      client.release();
       return res.status(400).json({ ok: false, error: 'invalid invoiceType' });
     }
 
@@ -489,6 +486,15 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /stock/rls/apply-invoice error:', err.message);
+    if (sendDbError(res, err)) return;
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code || 'business_error',
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      });
+    }
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();
@@ -504,19 +510,16 @@ router.post('/rls/apply-return', optionalAuth, async (req, res) => {
   try {
     const user = req.user;
     if (!user || !user.sub) {
-      client.release();
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
     const tenantId = user.tenant_id;
     if (!tenantId) {
-      client.release();
       return res.status(400).json({ ok: false, error: 'tenant_id required' });
     }
 
     const { returnId, returnNumber, returnType, items = [], date } = req.body;
 
     if (!['sales_return', 'purchase_return'].includes(returnType)) {
-      client.release();
       return res.status(400).json({ ok: false, error: 'invalid returnType' });
     }
 
@@ -545,12 +548,23 @@ router.post('/rls/apply-return', optionalAuth, async (req, res) => {
           createdBy: user.sub,
           createdByName: user.email,
           date: date || new Date().toISOString().split('T')[0],
-          allowNegative: returnType === 'purchase_return',  // ⚠️ purchase_return قد يصبح سالباً
+          allowNegative: false,
         });
         results.push({ product_id: item.product_id, ...r });
       } catch (e) {
         errors.push({ product_id: item.product_id, error: e.message });
       }
+    }
+
+    if (errors.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        ok: false,
+        error: 'insufficient_stock',
+        message: 'فشلت العملية — لا يمكن أن يصبح المخزون سالبًا',
+        applied: 0,
+        errors,
+      });
     }
 
     await client.query('COMMIT');
@@ -562,10 +576,19 @@ router.post('/rls/apply-return', optionalAuth, async (req, res) => {
       newData: { results, errors },
     });
 
-    res.json({ ok: errors.length === 0, applied: results.length, errors, results });
+    res.json({ ok: true, applied: results.length, errors, results });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /stock/rls/apply-return error:', err.message);
+    if (sendDbError(res, err)) return;
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code || 'business_error',
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      });
+    }
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();

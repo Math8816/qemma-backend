@@ -22,6 +22,7 @@ const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
 const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
 const { computeTotals, money, badRequest } = require('../utils/money');
+const { sendDbError } = require('../utils/dbErrorResponse');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -62,7 +63,29 @@ function todayLocal() {
 }
 
 function pickDate(value) {
-  return value || todayLocal();
+  if (!value) return todayLocal();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value))) {
+    const e = new Error('تاريخ غير صالح');
+    e.statusCode = 400;
+    e.code = 'invalid_date';
+    throw e;
+  }
+  return value;
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function requireUuid(value, field) {
+  if (!value) return null;
+  if (!UUID_RE.test(String(value))) {
+    const e = new Error(`معرّف غير صالح: ${field}`);
+    e.statusCode = 400;
+    e.code = 'invalid_identifier';
+    e.field = field;
+    throw e;
+  }
+  return value;
 }
 
 // ───────────────────────────────────────────────
@@ -73,6 +96,8 @@ async function loadUnitMeta(client, tenantId, items) {
 
   for (const item of items) {
     if (!item.product_id || !item.unit_id) continue;
+    requireUuid(item.product_id, 'product_id');
+    requireUuid(item.unit_id, 'unit_id');
     const key = `${item.product_id}::${item.unit_id}`;
     if (map.has(key)) continue;
 
@@ -110,8 +135,21 @@ function prepareItems(rawItems, unitMeta) {
       throw badRequest('invalid_item', 'كمية البند يجب أن تكون أكبر من صفر');
     }
 
+    if (!item.product_id) {
+      throw badRequest('invalid_item', 'معرّف المنتج مطلوب في كل بند');
+    }
+    if (!item.unit_id) {
+      throw badRequest('invalid_item', 'وحدة البند مطلوبة');
+    }
+    requireUuid(item.product_id, 'product_id');
+    requireUuid(item.unit_id, 'unit_id');
+
     const key = `${item.product_id}::${item.unit_id}`;
     const meta = unitMeta.get(key) || {};
+
+    if (!meta.exists) {
+      throw badRequest('invalid_item', 'الوحدة غير مهيّأة لهذا المنتج');
+    }
 
     const rawPrice =
       item.cost !== undefined && item.cost !== null && item.cost !== ''
@@ -184,7 +222,7 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
       createdBy: user.sub,
       createdByName: user.email,
       date: todayLocal(),
-      allowNegative: true,
+      allowNegative: false,
     });
   }
 
@@ -528,6 +566,8 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /purchase-invoices/rls error:', err.message);
 
+    if (sendDbError(res, err)) return;
+
     if (err.code === '23505') {
       return res.status(409).json({ ok: false, error: 'invoice_number_exists' });
     }
@@ -715,6 +755,8 @@ router.put('/rls/:id', optionalAuth, requirePermission('purchases'), async (req,
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('PUT /purchase-invoices/rls/:id error:', err.message);
+
+    if (sendDbError(res, err)) return;
 
     if (err.statusCode && err.statusCode < 500) {
       return res.status(err.statusCode).json({
@@ -911,6 +953,15 @@ router.delete('/rls/:id', optionalAuth, requirePermission('purchases'), async (r
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('DELETE /purchase-invoices/rls/:id error:', err.message);
+    if (sendDbError(res, err)) return;
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code || 'business_error',
+        message: err.message,
+        ...(err.details && { details: err.details }),
+      });
+    }
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   } finally {
     client.release();

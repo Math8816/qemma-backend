@@ -68,17 +68,18 @@ async function recordMovement(client, params) {
       allowNegative,
     });
   } catch (err) {
-    if (err.code === 'INSUFFICIENT_STOCK') {
+    if (err.code === 'insufficient_stock') {
+      const first = Array.isArray(err.details) ? err.details[0] || {} : err.details || {};
       err.message =
-        `الكمية غير كافية للـ "${productName}" — المتوفر: ${err.details.available} ` +
-        `(بوحدة الأساس)، المطلوب: ${err.details.requested}`;
-      err.details = {
-        ...err.details,
+        `الكمية غير كافية للـ "${productName}" — المتوفر: ${first.available} ` +
+        `(بوحدة الأساس)، المطلوب: ${first.requested}`;
+      err.details = (Array.isArray(err.details) ? err.details : [first]).map((d) => ({
+        ...d,
         product_id: productId,
         product_name: productName,
         unit_id: unitId,
         conversion_factor: conversionFactor,
-      };
+      }));
     }
     throw err;
   }
