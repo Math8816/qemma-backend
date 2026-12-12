@@ -78,16 +78,26 @@ async function postTreasuryEntry(client, {
 
   // 🏷️ جلب اسم الجهة تلقائيًا إن لم يُمرَّر
   if (!partyName && partyId && ['customer', 'supplier'].includes(partyType)) {
+    const table = partyType === 'customer' ? 'customers' : 'suppliers';
+    const nameColumn = partyType === 'customer' ? 'full_name' : 'name';
+
+    await client.query('SAVEPOINT party_lookup');
     try {
-      const table = partyType === 'customer' ? 'customers' : 'suppliers';
       const { rows: partyRows } = await client.query(
-        `SELECT COALESCE(full_name, name) AS name
+        `SELECT ${nameColumn} AS name
          FROM public.${table}
          WHERE id = $1 AND tenant_id = $2`,
         [partyId, tenantId]
       );
       partyName = partyRows[0]?.name || null;
-    } catch {
+      await client.query('RELEASE SAVEPOINT party_lookup');
+    } catch (err) {
+      await client.query('ROLLBACK TO SAVEPOINT party_lookup').catch(() => {});
+      console.warn(
+        '⚠️ treasury party lookup failed (non-fatal):',
+        err.code,
+        err.message
+      );
       partyName = null;
     }
   }

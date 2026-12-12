@@ -368,6 +368,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddleware, async (req, res) => {
   const client = await pool.connect();
+  let step = 'init';
   try {
     const user = req.user;
     if (!user || !user.sub) {
@@ -459,6 +460,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     const profit = money(totals.total - totals.tax_amount - costTotal);
 
     // 5) الرأس
+    step = 'invoice_header';
     const invResult = await client.query(
       `INSERT INTO sales_invoices
         (invoice_number, customer_id, customer_name, customer_phone,
@@ -492,6 +494,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     const invoice = invResult.rows[0];
 
     // 6) البنود (bulk insert)
+    step = 'items';
     const values = [];
     const placeholders = totals.items.map((item, i) => {
       const base = i * 10;
@@ -519,6 +522,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     );
 
     // 7) المخزون
+    step = 'stock_movement';
     for (const item of totals.items) {
       if (!item.product_id || !item.unit_id) continue;
       await recordMovement(client, {
@@ -541,6 +545,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     }
 
     // 8) Ledger
+    step = 'ledger';
     if (customer_id && totals.total > 0) {
       await client.query(
         `INSERT INTO ledger_entries
@@ -574,12 +579,14 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       );
     }
 
+    step = 'balance';
     let customerBalanceAfter = null;
     if (customer_id && (totals.total > 0 || totals.paid > 0)) {
       customerBalanceAfter = await refreshCustomerBalance(client, tenantId, customer_id);
     }
 
     // 🏦 الخزينة: قبض الجزء المدفوع فقط
+    step = 'treasury';
     if (Number(totals.paid) > 0) {
       await postTreasuryEntry(client, {
         tenantId,
@@ -600,6 +607,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       });
     }
 
+    step = 'commit';
     await client.query('COMMIT');
 
     await req.audit({
@@ -649,6 +657,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /sales-invoices/rls error:', {
+      step,
       code: err.code,
       constraint: err.constraint,
       table: err.table,
@@ -670,7 +679,18 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         ...(err.details && { details: err.details }),
       });
     }
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
+    const exposeErrorDetails =
+      String(process.env.ALLOW_ERROR_DETAILS || '').toLowerCase() === 'true';
+    res.status(500).json({
+      ok: false,
+      error: 'internal_server_error',
+      ...(exposeErrorDetails && {
+        step,
+        code: err.code,
+        constraint: err.constraint,
+        message: err.message,
+      }),
+    });
   } finally {
     client.release();
   }

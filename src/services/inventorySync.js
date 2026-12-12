@@ -171,6 +171,7 @@ async function recordMovement(client, params) {
   //  🔔 إشعارات المخزون (بالوحدة الأساسية)
   // ═══════════════════════════════════════════════════════════
   try {
+    await client.query('SAVEPOINT stock_alert');
     const minQtyRes = await client.query(
       `SELECT min_quantity FROM product_units
         WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3`,
@@ -204,7 +205,10 @@ async function recordMovement(client, params) {
         link: '/store/inventory',
       });
     }
+
+    await client.query('RELEASE SAVEPOINT stock_alert');
   } catch (notifErr) {
+    await client.query('ROLLBACK TO SAVEPOINT stock_alert').catch(() => {});
     console.warn('⚠️ Stock notification failed (non-fatal):', notifErr.message);
   }
 
