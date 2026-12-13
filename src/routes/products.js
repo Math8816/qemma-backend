@@ -54,10 +54,12 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
                  'cost', pu.cost,
                  'wholesale_price', pu.wholesale_price,
                  'retail_price', pu.retail_price,
+                 'conversion_factor', pu.conversion_factor,
+                 'is_base', u.is_base,
                  'unit_name', u.name,
                  'unit_symbol', u.symbol
                )
-               ORDER BY pu.created_at
+               ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
              )
              FROM product_units pu
              LEFT JOIN units u ON u.id = pu.unit_id
@@ -128,10 +130,12 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
                  'cost', pu.cost,
                  'wholesale_price', pu.wholesale_price,
                  'retail_price', pu.retail_price,
+                 'conversion_factor', pu.conversion_factor,
+                 'is_base', u.is_base,
                  'unit_name', u.name,
                  'unit_symbol', u.symbol
                )
-               ORDER BY pu.created_at
+               ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
              )
              FROM product_units pu
              LEFT JOIN units u ON u.id = pu.unit_id

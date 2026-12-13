@@ -144,6 +144,7 @@ router.get('/rls/product/:productId', optionalAuth, async (req, res) => {
          COALESCE(s.quantity, pu.quantity, 0) AS quantity,
          COALESCE(s.min_quantity, pu.min_quantity, 0) AS min_quantity,
          pu.barcode, pu.cost, pu.wholesale_price, pu.retail_price,
+         pu.conversion_factor, u.is_base,
          u.name AS unit_name, u.symbol AS unit_symbol,
          p.name AS product_name
        FROM product_units pu
@@ -152,7 +153,7 @@ router.get('/rls/product/:productId', optionalAuth, async (req, res) => {
        LEFT JOIN units u ON u.id = pu.unit_id
        LEFT JOIN products p ON p.id = pu.product_id
        WHERE pu.product_id = $1
-       ORDER BY pu.created_at`,
+       ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at`,
       [req.params.productId]
     );
     res.json({ ok: true, count: result.rows.length, data: result.rows });
