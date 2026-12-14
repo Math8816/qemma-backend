@@ -14,6 +14,8 @@ const pool = require('../db');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const servicePool = require('../db-service');
+const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -117,6 +119,69 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 //  body: { name?, phone?, address?, email? }
 //  ✅ tenants.name = المصدر الرسمي لاسم المتجر
 // ═══════════════════════════════════════════════
+// ═══════════════════════════════════════════════
+//  POST /api/tenants/rls — إنشاء متجر (المطوّر فقط)
+//  + خزينة افتراضية داخل نفس المعاملة
+//  ⚠️ اتصال privileged لأن سياسة treasury_accounts تمنع
+//     الإنشاء للمطوّر (tenant_id = user_tenant_id()).
+// ═══════════════════════════════════════════════
+router.post('/rls', optionalAuth, async (req, res) => {
+  const user = req.user;
+  if (!user || !user.sub) {
+    return res.status(401).json({ ok: false, error: 'Authentication required' });
+  }
+  if (user.role !== 'developer') {
+    return res.status(403).json({ ok: false, error: 'forbidden_scope' });
+  }
+
+  const body = req.body || {};
+  const name = String(body.name || '').trim();
+  const email = body.email ? String(body.email).trim().toLowerCase() : null;
+
+  if (!name) return res.status(400).json({ ok: false, error: 'name_required' });
+  if (!email) return res.status(400).json({ ok: false, error: 'email_required' });
+
+  const client = await servicePool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const { rows } = await client.query(
+      `INSERT INTO tenants
+         (name, email, phone, address, subdomain, is_active,
+          subscription_plan, subscription_status, subscription_started_at, organization_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',NOW(),$8)
+       RETURNING *`,
+      [
+        name,
+        email,
+        body.phone ? String(body.phone).trim() : null,
+        body.address ? String(body.address).trim() : null,
+        body.subdomain ? String(body.subdomain).trim() : null,
+        body.is_active !== false,
+        body.subscription_plan || 'trial',
+        body.organization_id || null,
+      ]
+    );
+
+    const tenant = rows[0];
+
+    // خزينة افتراضية — داخل نفس المعاملة
+    await ensureDefaultTreasury(client, tenant.id);
+
+    await client.query('COMMIT');
+    res.status(201).json({ ok: true, data: tenant });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('POST /tenants/rls error:', err.code, err.message);
+    if (err.code === '23505') {
+      return res.status(409).json({ ok: false, error: 'duplicate_tenant' });
+    }
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  } finally {
+    client.release();
+  }
+});
+
 router.put('/rls/:id', optionalAuth, async (req, res) => {
   try {
     const user = req.user;
@@ -149,6 +214,36 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     }
     const updates = [];
     const values = [];
+
+    // حقول إضافية للمطوّر فقط
+    const pushField = (field, value) => {
+      values.push(value);
+      updates.push(`${field} = $${values.length}`);
+    };
+
+    if (isDeveloper) {
+      if (body.subdomain !== undefined) {
+        pushField('subdomain', body.subdomain ? String(body.subdomain).trim() : null);
+      }
+      if (body.is_active !== undefined) {
+        pushField('is_active', Boolean(body.is_active));
+      }
+      if (body.subscription_plan !== undefined) {
+        pushField('subscription_plan', body.subscription_plan || null);
+      }
+      if (body.subscription_status !== undefined) {
+        pushField('subscription_status', body.subscription_status || null);
+      }
+      if (body.subscription_started_at !== undefined) {
+        pushField('subscription_started_at', body.subscription_started_at || null);
+      }
+      if (body.subscription_expires_at !== undefined) {
+        pushField('subscription_expires_at', body.subscription_expires_at || null);
+      }
+      if (body.organization_id !== undefined) {
+        pushField('organization_id', body.organization_id || null);
+      }
+    }
 
     for (const field of TENANT_EDITABLE_FIELDS) {
       if (body[field] === undefined) continue;
@@ -216,6 +311,36 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
         error: 'tenant_name_locked',
         message: 'اسم المحل محمي — يُعدَّل من لوحة المطوّر أو مسار الفرع',
       });
+    }
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  DELETE /api/tenants/rls/:id — حذف متجر (المطوّر فقط)
+// ═══════════════════════════════════════════════
+router.delete('/rls/:id', optionalAuth, async (req, res) => {
+  const user = req.user;
+  if (!user || !user.sub) {
+    return res.status(401).json({ ok: false, error: 'Authentication required' });
+  }
+  if (user.role !== 'developer') {
+    return res.status(403).json({ ok: false, error: 'forbidden_scope' });
+  }
+
+  try {
+    const { rows } = await pool.query(
+      'DELETE FROM tenants WHERE id = $1 RETURNING id',
+      [req.params.id]
+    );
+    if (!rows.length) {
+      return res.status(404).json({ ok: false, error: 'Tenant not found' });
+    }
+    res.json({ ok: true, id: rows[0].id });
+  } catch (err) {
+    console.error('DELETE /tenants/rls/:id error:', err.code, err.message);
+    if (err.code === '23503') {
+      return res.status(409).json({ ok: false, error: 'tenant_has_dependencies' });
     }
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }

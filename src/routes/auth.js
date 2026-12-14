@@ -12,6 +12,7 @@ const jwt = require('jsonwebtoken');
 const pool = require('../db-service');
 const { sendEmail } = require('../utils/mailer');
 const { getPlatformSettings } = require('../services/platformSettings');
+const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
 
 const {
   validate,
@@ -1067,6 +1068,16 @@ router.post('/trial-signup', async (req, res) => {
         passwordHash,
       ]
     );
+
+    // ═══ 4. خزينة افتراضية — لا تُفشل التسجيل إن فشلت ═══
+    await client.query('SAVEPOINT trial_treasury');
+    try {
+      await ensureDefaultTreasury(client, tenant.id);
+      await client.query('RELEASE SAVEPOINT trial_treasury');
+    } catch (err) {
+      await client.query('ROLLBACK TO SAVEPOINT trial_treasury').catch(() => {});
+      console.warn('⚠️ trial treasury create failed (non-fatal):', err.code, err.message);
+    }
 
     await client.query('COMMIT');
 

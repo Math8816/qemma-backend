@@ -11,6 +11,8 @@ const express = require('express');
 const pool = require('../db');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const servicePool = require('../db-service');
+const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -242,6 +244,14 @@ const tenantRes = await client.query(
     );
 
     await client.query('COMMIT');
+
+    // ═══ خزينة افتراضية للفرع الجديد — عبر اتصال privileged (RLS) ═══
+    try {
+      await ensureDefaultTreasury(servicePool, tenant.id);
+    } catch (err) {
+      console.warn('⚠️ branch treasury create failed (non-fatal):', err.code, err.message);
+    }
+
     res.status(201).json({ ok: true, success: true, branch: branchRes.rows[0], tenant });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
