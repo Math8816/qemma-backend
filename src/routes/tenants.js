@@ -329,6 +329,29 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
   }
 
   try {
+    const force = String(req.query.force || '') === '1' || req.query.force === 'true';
+
+    if (!force) {
+      const { rows } = await servicePool.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM sales_invoices       WHERE tenant_id = $1) AS invoices,
+           (SELECT COUNT(*)::int FROM purchase_invoices    WHERE tenant_id = $1) AS purchases,
+           (SELECT COUNT(*)::int FROM treasury_transactions WHERE tenant_id = $1) AS treasury,
+           (SELECT COUNT(*)::int FROM customers            WHERE tenant_id = $1) AS customers`,
+        [req.params.id]
+      );
+      const c = rows[0];
+      const total = c.invoices + c.purchases + c.treasury + c.customers;
+      if (total > 0) {
+        return res.status(409).json({
+          ok: false,
+          error: 'tenant_has_dependencies',
+          counts: c,
+          message: 'المتجر يحتوي بيانات — استخدم ?force=1 للحذف الكامل',
+        });
+      }
+    }
+
     const { rows } = await pool.query(
       'DELETE FROM tenants WHERE id = $1 RETURNING id',
       [req.params.id]
