@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════
 --  Baseline Schema — qemma-services
 --  وُلِّد آليًا من كتالوج PostgreSQL (scripts/dump-schema.js)
---  التاريخ: 2026-12-14T23:37:37.179Z
+--  التاريخ: 2026-12-14T23:45:23.645Z
 --  يشمل: schemas, extensions, tables, constraints, indexes,
 --          functions, triggers, RLS policies, grants
 -- ═══════════════════════════════════════════════════════════
