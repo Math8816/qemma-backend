@@ -71,6 +71,17 @@ function clientConfig() {
       return;
     }
 
+    // هل القاعدة قائمة أصلًا (تحتوي جداول)؟ تُحسب مرة واحدة قبل التنفيذ.
+    // مهم: مجموعة 000_* هي «الأساس» (جداول/قيود/دوال) وتُتخطّى كلها
+    // على قاعدة قائمة، بينما تُنفَّذ كاملة على قاعدة جديدة.
+    const existingSchema = Boolean(
+      (
+        await client.query(
+          `SELECT to_regclass('public.users') AS t`
+        )
+      ).rows[0]?.t
+    );
+
     let applied = 0;
 
     for (const file of files) {
@@ -85,17 +96,13 @@ function clientConfig() {
       }
 
       // ─── اعتماد الأساس على قاعدة قائمة (بدون تنفيذ) ───
-      // ملفات 000_baseline تُنشئ المخطط كاملًا؛ إن كانت القاعدة تحتوي
-      // الجداول بالفعل فهي قاعدة قائمة — نسجّلها كـ"مُطبَّقة" ونتجاوزها.
-      if (file.startsWith('000_')) {
-        const existing = await client.query(
-          `SELECT to_regclass('public.users') AS t`
+      if (file.startsWith('000_') && existingSchema) {
+        await client.query(
+          'INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING',
+          [file]
         );
-        if (existing.rows[0]?.t) {
-          await client.query('INSERT INTO schema_migrations (name) VALUES ($1)', [file]);
-          console.log(`⏭️  اعتماد الأساس (قاعدة قائمة): ${file}`);
-          continue;
-        }
+        console.log(`⏭️  اعتماد الأساس (قاعدة قائمة): ${file}`);
+        continue;
       }
 
       const sql = fs.readFileSync(path.join(MIGRATIONS_DIR, file), 'utf8');
