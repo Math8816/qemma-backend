@@ -352,14 +352,37 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       }
     }
 
-    const { rows } = await pool.query(
-      'DELETE FROM tenants WHERE id = $1 RETURNING id',
-      [req.params.id]
-    );
-    if (!rows.length) {
-      return res.status(404).json({ ok: false, error: 'Tenant not found' });
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      // 1) المستخدم التجريبي — قبل المتجر (FK = SET NULL)
+      await client.query(
+        `DELETE FROM trial_signups
+         WHERE tenant_id = $1
+            OR email = (SELECT email FROM tenants WHERE id = $1)`,
+        [req.params.id]
+      );
+
+      // 2) المتجر — CASCADE لكل بياناته (فواتير/خزينة/مخزون…)
+      const { rows } = await client.query(
+        'DELETE FROM tenants WHERE id = $1 RETURNING id',
+        [req.params.id]
+      );
+
+      if (!rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Tenant not found' });
+      }
+
+      await client.query('COMMIT');
+      res.json({ ok: true, id: rows[0].id });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
     }
-    res.json({ ok: true, id: rows[0].id });
   } catch (err) {
     console.error('DELETE /tenants/rls/:id error:', err.code, err.message);
     if (err.code === '23503') {
