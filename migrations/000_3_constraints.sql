@@ -1,7 +1,7 @@
 -- ═══════════════════════════════════════════════════════════
 --  Baseline Schema — qemma-services
 --  وُلِّد آليًا من كتالوج PostgreSQL (scripts/dump-schema.js)
---  التاريخ: 2026-12-14T23:24:32.799Z
+--  التاريخ: 2026-12-14T23:37:37.179Z
 --  يشمل: schemas, extensions, tables, constraints, indexes,
 --          functions, triggers, RLS policies, grants
 -- ═══════════════════════════════════════════════════════════
@@ -225,6 +225,9 @@ CREATE INDEX idx_audit_record ON public.audit_log USING btree (record_id);
 CREATE INDEX idx_audit_table ON public.audit_log USING btree (table_name);
 CREATE INDEX idx_audit_user ON public.audit_log USING btree (user_id);
 CREATE INDEX idx_backups_created ON public.backups USING btree (created_at DESC);
+CREATE INDEX idx_backups_org ON public.backups USING btree (organization_id, created_at DESC) WHERE (organization_id IS NOT NULL);
+CREATE INDEX idx_backups_scope ON public.backups USING btree (scope_type, scope_id, created_at DESC);
+CREATE INDEX idx_backups_tenant ON public.backups USING btree (tenant_id, created_at DESC) WHERE (tenant_id IS NOT NULL);
 CREATE INDEX idx_branches_org ON public.branches USING btree (organization_id);
 CREATE INDEX idx_branches_org_active ON public.branches USING btree (organization_id, is_active);
 CREATE INDEX idx_branches_tenant ON public.branches USING btree (tenant_id);
@@ -234,7 +237,6 @@ CREATE UNIQUE INDEX uq_cash_shift_open_account ON public.cash_shifts USING btree
 CREATE INDEX idx_customers_active ON public.customers USING btree (tenant_id, is_active) WHERE (is_active = true);
 CREATE INDEX idx_customers_tenant ON public.customers USING btree (tenant_id);
 CREATE INDEX idx_email_verif_tenant ON public.email_verifications USING btree (tenant_id);
-CREATE INDEX idx_email_verif_token ON public.email_verifications USING btree (token);
 CREATE INDEX idx_email_verif_user ON public.email_verifications USING btree (user_id);
 CREATE INDEX idx_idempotency_expires ON public.idempotency_keys USING btree (expires_at);
 CREATE INDEX idx_inventory_log_balance ON public.inventory_log USING btree (tenant_id, product_id, unit_id, change_amount);
@@ -270,7 +272,6 @@ CREATE INDEX idx_products_tenant ON public.products USING btree (tenant_id);
 CREATE INDEX idx_purchase_items_invoice ON public.purchase_invoice_items USING btree (invoice_id);
 CREATE INDEX idx_purchase_invoices_supplier ON public.purchase_invoices USING btree (supplier_id);
 CREATE INDEX idx_refresh_expires ON public.refresh_tokens USING btree (expires_at);
-CREATE INDEX idx_refresh_token ON public.refresh_tokens USING btree (token);
 CREATE INDEX idx_refresh_user ON public.refresh_tokens USING btree (user_id);
 CREATE INDEX idx_return_items_return ON public.return_items USING btree (return_id);
 CREATE INDEX idx_returns_tenant ON public.returns USING btree (tenant_id);
@@ -296,7 +297,6 @@ CREATE UNIQUE INDEX uq_treasury_voucher ON public.treasury_transactions USING bt
 CREATE INDEX idx_treasury_transfers_tenant ON public.treasury_transfers USING btree (tenant_id, created_at DESC);
 CREATE INDEX idx_2fa_enabled ON public.two_factor_auth USING btree (enabled) WHERE (enabled = true);
 CREATE UNIQUE INDEX units_one_base_per_tenant ON public.units USING btree (tenant_id) WHERE is_base;
-CREATE INDEX idx_users_email ON public.users USING btree (email);
 CREATE INDEX idx_users_org ON public.users USING btree (organization_id);
 CREATE INDEX idx_users_tenant ON public.users USING btree (tenant_id);
 CREATE INDEX idx_objects_bucket ON storage.objects USING btree (bucket_id);
