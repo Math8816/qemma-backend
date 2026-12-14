@@ -1,0 +1,293 @@
+{
+  "schema_version": 1,
+  "kind": "run",
+  "id": "20261213T224649Z-1acc93",
+  "tool_version": "1.2.0",
+  "created_at": "2026-12-13T22:46:49Z",
+  "target": {
+    "url": "http://localhost:4000/api/products/rls/list",
+    "host": "localhost",
+    "routes": [
+      "/api/products/rls/list"
+    ]
+  },
+  "config": {
+    "method": "GET",
+    "max_users": 200,
+    "stage_seconds": 5.0,
+    "latency_wall_s": 2.0,
+    "error_threshold": 0.02,
+    "max_rps": 100.0,
+    "warmup": true,
+    "repeat": 1,
+    "think_time_s": 0.0,
+    "fail_under": null,
+    "profile": null
+  },
+  "verdict": {
+    "survives_users": 30,
+    "max_tested": 200,
+    "onset_users": 50,
+    "onset_reason": "latency",
+    "culprit_route": "/api/products/rls/list",
+    "bottleneck": "Slow responses, not failures \u2014 p95 crosses the wall while throughput is still climbing. Often a slow query, an N+1, or a missing cache.",
+    "saturated": false,
+    "saturation_users": null,
+    "peak_rps": 80.6,
+    "marginal": false,
+    "confidence": {
+      "survives_low": 30,
+      "survives_high": 30,
+      "stable": true
+    }
+  },
+  "stages": [
+    {
+      "users": 1,
+      "rps": 59.2,
+      "p50_ms": 16,
+      "p95_ms": 23,
+      "p99_ms": 29,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 297,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 297,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 59.2,
+          "p50_ms": 16,
+          "p95_ms": 23,
+          "p99_ms": 29
+        }
+      }
+    },
+    {
+      "users": 2,
+      "rps": 79.8,
+      "p50_ms": 19,
+      "p95_ms": 29,
+      "p99_ms": 36,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 405,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 405,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 79.8,
+          "p50_ms": 19,
+          "p95_ms": 29,
+          "p99_ms": 36
+        }
+      }
+    },
+    {
+      "users": 5,
+      "rps": 80.6,
+      "p50_ms": 39,
+      "p95_ms": 95,
+      "p99_ms": 438,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 407,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 407,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 80.6,
+          "p50_ms": 39,
+          "p95_ms": 95,
+          "p99_ms": 438
+        }
+      }
+    },
+    {
+      "users": 10,
+      "rps": 66.0,
+      "p50_ms": 75,
+      "p95_ms": 348,
+      "p99_ms": 512,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 339,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 339,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 66.0,
+          "p50_ms": 75,
+          "p95_ms": 348,
+          "p99_ms": 512
+        }
+      }
+    },
+    {
+      "users": 20,
+      "rps": 51.8,
+      "p50_ms": 264,
+      "p95_ms": 956,
+      "p99_ms": 1212,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 275,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 275,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 51.8,
+          "p50_ms": 264,
+          "p95_ms": 956,
+          "p99_ms": 1212
+        }
+      }
+    },
+    {
+      "users": 30,
+      "rps": 47.8,
+      "p50_ms": 431,
+      "p95_ms": 1340,
+      "p99_ms": 2165,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 262,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 262,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 47.8,
+          "p50_ms": 431,
+          "p95_ms": 1340,
+          "p99_ms": 2165
+        }
+      }
+    },
+    {
+      "users": 50,
+      "rps": 46.5,
+      "p50_ms": 728,
+      "p95_ms": 2449,
+      "p99_ms": 3267,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 268,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 268,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 46.5,
+          "p50_ms": 728,
+          "p95_ms": 2449,
+          "p99_ms": 3267
+        }
+      }
+    },
+    {
+      "users": 75,
+      "rps": 42.1,
+      "p50_ms": 991,
+      "p95_ms": 3945,
+      "p99_ms": 4801,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 281,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 281,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 42.1,
+          "p50_ms": 991,
+          "p95_ms": 3945,
+          "p99_ms": 4801
+        }
+      }
+    },
+    {
+      "users": 100,
+      "rps": 40.0,
+      "p50_ms": 1523,
+      "p95_ms": 4965,
+      "p99_ms": 6019,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 285,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 285,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 40.0,
+          "p50_ms": 1523,
+          "p95_ms": 4965,
+          "p99_ms": 6019
+        }
+      }
+    },
+    {
+      "users": 150,
+      "rps": 38.4,
+      "p50_ms": 2233,
+      "p95_ms": 6158,
+      "p99_ms": 6870,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 322,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 322,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 38.4,
+          "p50_ms": 2233,
+          "p95_ms": 6158,
+          "p99_ms": 6870
+        }
+      }
+    },
+    {
+      "users": 200,
+      "rps": 34.6,
+      "p50_ms": 3313,
+      "p95_ms": 7620,
+      "p99_ms": 8703,
+      "error_rate": 0.0,
+      "errors": 0,
+      "total": 351,
+      "samples": 1,
+      "routes": {
+        "/api/products/rls/list": {
+          "total": 351,
+          "errors": 0,
+          "error_rate": 0.0,
+          "rps": 34.6,
+          "p50_ms": 3313,
+          "p95_ms": 7620,
+          "p99_ms": 8703
+        }
+      }
+    }
+  ],
+  "warning": null,
+  "environment": {
+    "git_commit": "2377a00",
+    "git_branch": "main"
+  }
+}

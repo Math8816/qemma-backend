@@ -12,6 +12,14 @@ const { auditMiddleware } = require('../middleware/audit');
 const { sendEmail } = require('../utils/mailer');
 
 const router = express.Router();
+
+// ═══════════════════════════════════════════════
+//  🔑 كلمة مرور مؤقتة موحّدة الشكل مع التجريبية: Pass + 4 أرقام
+//  مثال: Pass4821
+// ═══════════════════════════════════════════════
+function generateInvitePassword() {
+  return `Pass${Math.floor(1000 + Math.random() * 9000)}`;
+}
 router.use(auditMiddleware);
 
 // ═══════════════════════════════════════════════════════════
@@ -291,7 +299,7 @@ router.post('/', optionalAuth, async (req, res) => {
       role: targetRole,
       tenantId = null,
       organizationId = null,
-      tempPassword = 'TempPass123!',
+      tempPassword = generateInvitePassword(),
     } = req.body;
 
     // ═══ 1. Validation المدخلات ═══
@@ -471,6 +479,7 @@ router.post('/', optionalAuth, async (req, res) => {
       role: targetRole,
       organizationId: finalOrgId,
       tenantId: finalTenantId,
+      tempPassword,
     });
   } catch (err) {
     console.error('POST /api/invites error:', err.message);
@@ -549,8 +558,7 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
     }
 
     // كلمة مرور جديدة + تجديد التاريخ
-    const newTempPassword =
-      'TempPass' + Math.floor(1000 + Math.random() * 9000) + '!';
+    const newTempPassword = generateInvitePassword();
     const hash = await bcrypt.hash(newTempPassword, 10);
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 

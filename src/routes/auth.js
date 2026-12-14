@@ -29,12 +29,10 @@ const JWT_SECRET = process.env.JWT_SECRET || 'qemma-local-dev-secret';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
 
 // ═══════════════════════════════════════════════════════════
-//  🧩 Helper — كلمة مرور تجريبية (Trial + 3 أرقام)
+//  🧩 Helper — كلمة مرور تجريبية (Trial + 4 أرقام) — مثل Trial1234
 // ═══════════════════════════════════════════════════════════
 function generateTrialPassword() {
-  const digits = crypto.randomBytes(3);
-  const num = ((digits[0] << 16) | (digits[1] << 8) | digits[2]) % 1000;
-  return `Trial${String(num).padStart(3, '0')}`;
+  return `Trial${crypto.randomInt(1000, 10000)}`;
 }
 
 // ═══════════════════════════════════════════════════════════
