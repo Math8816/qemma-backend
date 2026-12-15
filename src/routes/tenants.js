@@ -45,7 +45,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     let query = `
       SELECT 
         id, name, email, is_active,
-        subscription_plan, subscription_status, created_at
+        subscription_plan, subscription_status, organization_id, created_at
       FROM tenants
       WHERE 1=1
     `;

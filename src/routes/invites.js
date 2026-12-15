@@ -538,7 +538,7 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
 
     const targetUser = rows[0];
 
-    if (targetUser.invite_status !== 'pending') {
+    if (targetUser.invite_status === 'accepted') {
       return res.status(409).json({
         ok: false,
         error: 'INVITE_NOT_PENDING',
