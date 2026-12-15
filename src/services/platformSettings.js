@@ -11,7 +11,7 @@ const { PLATFORM, CURRENCIES } = require('./settings/registry');
 // 💱 ضبط فواصل الحساب المالي حسب عملة المنصة
 function applyCurrencyDecimals(settings) {
   try {
-    const meta = CURRENCIES[settings?.currency] || CURRENCIES.OMR;
+    const meta = CURRENCIES[settings?.currency] || CURRENCIES.EGP;
     const { setCurrencyDecimals } = require('../utils/money');
     if (typeof setCurrencyDecimals === 'function') {
       setCurrencyDecimals(meta.decimals);

@@ -532,7 +532,7 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
       tenantId,
       organizationId: user.organization_id || null,
       title: '📦 فاتورة شراء جديدة',
-      message: `${invoice_number} — ${Number(totals.total).toFixed(3)} ر.ع${supplier_name ? ` — من ${supplier_name}` : ''}`,
+      message: `${invoice_number} — ${Number(totals.total).toFixed(2)} ج.م${supplier_name ? ` — من ${supplier_name}` : ''}`,
       type: 'info',
       link: '/store/purchase',
     });

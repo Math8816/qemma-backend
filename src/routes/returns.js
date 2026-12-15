@@ -633,7 +633,7 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
         tenantId,
         organizationId: user.organization_id || null,
         title: isSales ? '↩️ مرتجع مبيعات جديد' : '↩️ مرتجع مشتريات جديد',
-        message: `${return_number} — ${Number(totals.total).toFixed(3)} ر.ع — pending`,
+        message: `${return_number} — ${Number(totals.total).toFixed(2)} ج.م — pending`,
         type: 'info',
         link: '/store/returns',
       });
@@ -1082,7 +1082,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           : isRejected
           ? `❌ إلغاء ${returnTypeLabel}`
           : `📝 إعادة ${returnTypeLabel} إلى المسودة`,
-        message: `${returnData.return_number} — ${Number(returnData.total || 0).toFixed(2)} ر.ع`,
+        message: `${returnData.return_number} — ${Number(returnData.total || 0).toFixed(2)} ج.م`,
         type: isApproved ? 'success' : isRejected ? 'error' : 'info',
         link: '/store/returns',
       });

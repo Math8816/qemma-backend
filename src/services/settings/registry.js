@@ -9,8 +9,8 @@ const isNonEmptyString = (v, max = 255) =>
 
 // 💱 عملة المنصة الواحدة (يغيّرها المطوّر)
 const CURRENCIES = {
-  OMR: { code: 'OMR', ar: 'ر.ع', en: 'OMR', decimals: 3 },
   EGP: { code: 'EGP', ar: 'ج.م', en: 'EGP', decimals: 2 },
+  OMR: { code: 'OMR', ar: 'ر.ع', en: 'OMR', decimals: 3 },
   USD: { code: 'USD', ar: '$', en: 'USD', decimals: 2 },
 };
 
@@ -18,19 +18,19 @@ const CURRENCY_CODES = Object.keys(CURRENCIES);
 
 // 💰 أسعار الباقات لكل عملة — يحرّرها المطوّر من لوحة الإدارة
 const DEFAULT_PLAN_PRICES = {
+  EGP: {
+    trial: { monthly: 0, annual: 0 },
+    standard: { monthly: 240, annual: 2400 },
+    standard_plus: { monthly: 360, annual: 3600 },
+    premium: { monthly: 1000, annual: 10000 },
+    enterprise: { monthly: 2000, annual: 20000 },
+  },
   OMR: {
     trial: { monthly: 0, annual: 0 },
     standard: { monthly: 5, annual: 60 },
     standard_plus: { monthly: 8.33, annual: 100 },
     premium: { monthly: 12.5, annual: 150 },
     enterprise: { monthly: 16.67, annual: 200 },
-  },
-  EGP: {
-    trial: { monthly: 0, annual: 0 },
-    standard: { monthly: 650, annual: 7800 },
-    standard_plus: { monthly: 1100, annual: 13000 },
-    premium: { monthly: 1600, annual: 19500 },
-    enterprise: { monthly: 2200, annual: 26000 },
   },
   USD: {
     trial: { monthly: 0, annual: 0 },
@@ -74,7 +74,7 @@ const PLATFORM = {
   },
   currency: {
     type: 'string',
-    default: 'OMR',
+    default: 'EGP',
     check: (v) => CURRENCY_CODES.includes(v),
     error: 'invalid_currency',
     consumers: ['money', 'i18n common.currency', 'print', 'plans'],
@@ -95,28 +95,28 @@ const PLATFORM = {
   },
   contactPhone: {
     type: 'string',
-    default: '+968 7660 9296',
+    default: '01065110800',
     check: (v) => typeof v === 'string' && v.length <= 30,
     error: 'invalid_contact_phone',
     consumers: ['public settings', 'landing contact', 'contact page'],
   },
   contactWhatsapp: {
     type: 'string',
-    default: '+968 7660 9296',
+    default: '01128623521',
     check: (v) => typeof v === 'string' && v.length <= 30,
     error: 'invalid_contact_whatsapp',
     consumers: ['public settings', 'landing contact', 'contact page'],
   },
   contactAddress: {
     type: 'string',
-    default: 'مسقط، عمان',
+    default: 'مصر',
     check: (v) => typeof v === 'string' && v.length <= 200,
     error: 'invalid_contact_address',
     consumers: ['public settings', 'landing contact', 'contact page'],
   },
   contactAddressEn: {
     type: 'string',
-    default: 'Muscat, Oman',
+    default: 'Egypt',
     check: (v) => typeof v === 'string' && v.length <= 200,
     error: 'invalid_contact_address_en',
     consumers: ['public settings', 'landing contact', 'contact page'],
@@ -215,14 +215,14 @@ const TENANT_PREFS = {
   },
   currency: {
     type: 'string',
-    default: 'OMR',
+    default: 'EGP',
     check: (v) => typeof v === 'string' && v.length >= 2 && v.length <= 8,
     error: 'invalid_currency',
     consumers: ['print', 'pos'],
   },
   currency_symbol: {
     type: 'string',
-    default: 'ر.ع',
+    default: 'ج.م',
     check: (v) => typeof v === 'string' && v.length <= 10,
     error: 'invalid_currency_symbol',
     consumers: ['print'],

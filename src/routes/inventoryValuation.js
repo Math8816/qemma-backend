@@ -71,7 +71,7 @@ router.get('/valuation', optionalAuth, async (req, res) => {
         : 0;
 
     const data = {
-      currency: 'OMR',
+      currency: 'EGP',
       products_count: Number(row.products_count) || 0,
       total_quantity: money(row.total_quantity),
       total_cost_value: totalCostValue,

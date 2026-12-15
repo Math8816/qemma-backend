@@ -621,7 +621,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       tenantId,
       organizationId: user.organization_id || null,
       title: '✅ فاتورة مبيعات جديدة',
-      message: `${invoice_number} — ${Number(totals.total).toFixed(3)} ر.ع${customer_name ? ` — ${customer_name}` : ''}`,
+      message: `${invoice_number} — ${Number(totals.total).toFixed(2)} ج.م${customer_name ? ` — ${customer_name}` : ''}`,
       type: 'success',
       link: '/store/sales',
     });

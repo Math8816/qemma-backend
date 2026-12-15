@@ -162,8 +162,8 @@ router.get('/team-menus', optionalAuth, async (req, res) => {
 router.get('/public', async (_req, res) => {
   try {
     const { settings } = await getSettings('platform');
-    const code = settings.currency || 'OMR';
-    const meta = CURRENCIES[code] || CURRENCIES.OMR;
+    const code = settings.currency || 'EGP';
+    const meta = CURRENCIES[code] || CURRENCIES.EGP;
 
     res.json({
       ok: true,
@@ -189,14 +189,14 @@ router.get('/public', async (_req, res) => {
       data: {
         siteName: 'منصة القمة',
         siteEmail: '',
-        contactPhone: '+968 7660 9296',
-        contactWhatsapp: '+968 7660 9296',
-        contactAddress: 'مسقط، عمان',
-        contactAddressEn: 'Muscat, Oman',
-        currency: 'OMR',
-        currencySymbol: CURRENCIES.OMR.ar,
-        currencySymbolEn: CURRENCIES.OMR.en,
-        currencyDecimals: CURRENCIES.OMR.decimals,
+        contactPhone: '01065110800',
+        contactWhatsapp: '01128623521',
+        contactAddress: 'مصر',
+        contactAddressEn: 'Egypt',
+        currency: 'EGP',
+        currencySymbol: CURRENCIES.EGP.ar,
+        currencySymbolEn: CURRENCIES.EGP.en,
+        currencyDecimals: CURRENCIES.EGP.decimals,
       },
     });
   }
