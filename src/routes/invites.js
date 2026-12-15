@@ -37,7 +37,7 @@ const INVITE_PERMISSIONS = {
   ],
 
   // ─── Platform Team (لا يدعو أحداً) ───
-  dev_assistant: [],
+  dev_assistant: ['store_admin'],
   support: [],
   auditor: [],
 
@@ -49,7 +49,7 @@ const INVITE_PERMISSIONS = {
   ],
 
   // ─── Org Roles (لا يدعو أحداً) ───
-  org_admin: [],
+  org_admin: ['org_admin', 'org_accountant', 'store_admin'],
   org_accountant: [],
 
   // ─── Store Admin ───

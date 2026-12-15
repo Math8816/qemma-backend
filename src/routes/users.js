@@ -20,6 +20,20 @@ const router = express.Router();
 
 router.use(auditMiddleware);
 
+// صلاحية إدارة المستخدمين: المطوّر ومساعده يتجاوزان (الحذف يبقى للمطوّر فقط)
+const requireEmployeeOrAssistant = (req, res, next) => {
+  if (['developer', 'dev_assistant'].includes(req.user?.role)) return next();
+  return requirePermission('employees')(req, res, next);
+};
+
+// owner / org_admin يديران موظفي مؤسستهما (النطاق مفروض داخل assertCan*)
+const requireEmployeeOrOrgRoles = (req, res, next) => {
+  if (['developer', 'dev_assistant', 'owner', 'org_admin'].includes(req.user?.role)) {
+    return next();
+  }
+  return requirePermission('employees')(req, res, next);
+};
+
 // ═══════════════════════════════════════════════
 //  GET /api/users — فلترة حسب الدور + RLS
 // ═══════════════════════════════════════════════
@@ -458,7 +472,7 @@ router.put('/:id/role', optionalAuth, requirePermission('employees'), async (req
 // ═══════════════════════════════════════════════
 //  PUT /api/users/:id/active — تفعيل/تعطيل
 // ═══════════════════════════════════════════════
-router.put('/:id/active', optionalAuth, requirePermission('employees'), async (req, res) => {
+router.put('/:id/active', optionalAuth, requireEmployeeOrOrgRoles, async (req, res) => {
   try {
     const currentUser = req.user;
     if (!currentUser || !currentUser.sub) {
@@ -519,7 +533,7 @@ router.put('/:id/active', optionalAuth, requirePermission('employees'), async (r
 // ═══════════════════════════════════════════════
 //  DELETE /api/users/:id — حذف مستخدم
 // ═══════════════════════════════════════════════
-router.delete('/:id', optionalAuth, requirePermission('employees'), async (req, res) => {
+router.delete('/:id', optionalAuth, requireEmployeeOrOrgRoles, async (req, res) => {
   try {
     const currentUser = req.user;
     if (!currentUser || !currentUser.sub) {

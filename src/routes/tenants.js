@@ -130,13 +130,19 @@ router.post('/rls', optionalAuth, async (req, res) => {
   if (!user || !user.sub) {
     return res.status(401).json({ ok: false, error: 'Authentication required' });
   }
-  if (user.role !== 'developer') {
+  if (!['developer', 'dev_assistant'].includes(user.role)) {
     return res.status(403).json({ ok: false, error: 'forbidden_scope' });
   }
 
   const body = req.body || {};
   const name = String(body.name || '').trim();
   const email = body.email ? String(body.email).trim().toLowerCase() : null;
+
+  // مساعد المطوّر: إنشاء باقة تجريبية فقط، بلا ربط بمؤسسة
+  if (user.role === 'dev_assistant') {
+    body.organization_id = null;
+    body.subscription_plan = 'trial';
+  }
 
   if (!name) return res.status(400).json({ ok: false, error: 'name_required' });
   if (!email) return res.status(400).json({ ok: false, error: 'email_required' });
@@ -190,11 +196,13 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     }
 
     const isDeveloper = user.role === 'developer';
+    const isAssistant = user.role === 'dev_assistant';
+    const isPrivileged = isDeveloper || isAssistant;
     const isOwnTenant =
       TENANT_EDIT_ROLES.includes(user.role) &&
       String(user.tenant_id) === String(req.params.id);
 
-    if (!isDeveloper && !isOwnTenant) {
+    if (!isPrivileged && !isOwnTenant) {
       return res.status(403).json({
         ok: false,
         error: 'forbidden_scope',
@@ -204,8 +212,8 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     const body = req.body || {};
 
-    // 🔒 الاسم: المطوّر فقط (المالك يعيد التسمية عبر مسار الفرع)
-    if (body.name !== undefined && !isDeveloper) {
+    // 🔒 الاسم: المطوّر ومساعده (المالك يعيد التسمية عبر مسار الفرع)
+    if (body.name !== undefined && !isPrivileged) {
       return res.status(403).json({
         ok: false,
         error: 'tenant_name_locked',
@@ -215,19 +223,23 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const updates = [];
     const values = [];
 
-    // حقول إضافية للمطوّر فقط
+    // حقول إضافية (المطوّر ومساعده)
     const pushField = (field, value) => {
       values.push(value);
       updates.push(`${field} = $${values.length}`);
     };
 
-    if (isDeveloper) {
+    if (isPrivileged) {
       if (body.subdomain !== undefined) {
         pushField('subdomain', body.subdomain ? String(body.subdomain).trim() : null);
       }
       if (body.is_active !== undefined) {
         pushField('is_active', Boolean(body.is_active));
       }
+    }
+
+    // الباقات والربط التنظيمي: المطوّر فقط (تُتجاهل بصمت لمساعد المطوّر)
+    if (isDeveloper) {
       if (body.subscription_plan !== undefined) {
         pushField('subscription_plan', body.subscription_plan || null);
       }
@@ -337,11 +349,12 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
            (SELECT COUNT(*)::int FROM sales_invoices       WHERE tenant_id = $1) AS invoices,
            (SELECT COUNT(*)::int FROM purchase_invoices    WHERE tenant_id = $1) AS purchases,
            (SELECT COUNT(*)::int FROM treasury_transactions WHERE tenant_id = $1) AS treasury,
-           (SELECT COUNT(*)::int FROM customers            WHERE tenant_id = $1) AS customers`,
+           (SELECT COUNT(*)::int FROM customers            WHERE tenant_id = $1) AS customers,
+           (SELECT COUNT(*)::int FROM users                WHERE tenant_id = $1) AS employees`,
         [req.params.id]
       );
       const c = rows[0];
-      const total = c.invoices + c.purchases + c.treasury + c.customers;
+      const total = c.invoices + c.purchases + c.treasury + c.customers + c.employees;
       if (total > 0) {
         return res.status(409).json({
           ok: false,
@@ -364,7 +377,13 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
         [req.params.id]
       );
 
-      // 2) المتجر — CASCADE لكل بياناته (فواتير/خزينة/مخزون…)
+      // 1b) التقط موظفي المحل قبل حذفه (FK = SET NULL)
+      const { rows: staff } = await client.query(
+        `SELECT id FROM users WHERE tenant_id = $1 AND role <> 'developer'`,
+        [req.params.id]
+      );
+
+      // 2) المتجر — CASCADE لكل بياناته (فواتير/خزينة/مخزون/ورديات…)
       const { rows } = await client.query(
         'DELETE FROM tenants WHERE id = $1 RETURNING id',
         [req.params.id]
@@ -375,8 +394,16 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
         return res.status(404).json({ ok: false, error: 'Tenant not found' });
       }
 
+      // 3) الموظفون — بعد المتجر (وردياتهم حُذفت بالتسلسل)
+      if (staff.length > 0) {
+        await client.query(
+          `DELETE FROM users WHERE id = ANY($1::uuid[])`,
+          [staff.map((s) => s.id)]
+        );
+      }
+
       await client.query('COMMIT');
-      res.json({ ok: true, id: rows[0].id });
+      res.json({ ok: true, id: rows[0].id, deletedUsers: staff.length });
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
       throw e;

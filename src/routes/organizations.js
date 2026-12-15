@@ -103,7 +103,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
   try {
     const user = req.user;
 
-    const check = requireRole(user, ['developer']);
+    const check = requireRole(user, ['developer', 'dev_assistant']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const { name, plan, is_active, subscription_status } = req.body;
@@ -111,13 +111,16 @@ router.put('/:id', optionalAuth, async (req, res) => {
     const values = [];
 
     if (name !== undefined) { values.push(name); updates.push(`name = $${values.length}`); }
-    if (plan !== undefined) {
+    // الباقة/حالة الاشتراك: للمطوّر فقط (تُتجاهل بصمت لمساعد المطوّر)
+    if (user.role === 'developer' && plan !== undefined) {
       if (!ORG_PLANS.includes(plan)) return res.status(400).json({ ok: false, error: 'invalid plan' });
       values.push(plan); updates.push(`plan = $${values.length}`);
       values.push(getMaxBranches(plan)); updates.push(`max_branches = $${values.length}`);
     }
     if (is_active !== undefined) { values.push(is_active); updates.push(`is_active = $${values.length}`); }
-    if (subscription_status !== undefined) { values.push(subscription_status); updates.push(`subscription_status = $${values.length}`); }
+    if (user.role === 'developer' && subscription_status !== undefined) {
+      values.push(subscription_status); updates.push(`subscription_status = $${values.length}`);
+    }
 
     if (updates.length === 0) return res.status(400).json({ ok: false, error: 'No fields to update' });
 
@@ -165,7 +168,7 @@ router.get('/:id/branches', optionalAuth, async (req, res) => {
 router.post('/:id/branches', optionalAuth, async (req, res) => {
   const client = await pool.connect();
   try {
-    const check = requireRole(req.user, ['developer', 'owner']);
+    const check = requireRole(req.user, ['developer', 'owner', 'org_admin']);
     if (!check.ok) { client.release(); return res.status(check.code).json({ ok: false, error: check.error }); }
 
     if (req.user.role !== 'developer' && req.user.organization_id !== req.params.id) {
@@ -267,7 +270,7 @@ const tenantRes = await client.query(
 router.put('/:id/branches/:branchId', optionalAuth, async (req, res) => {
   const client = await pool.connect();
   try {
-    const check = requireRole(req.user, ['developer', 'owner']);
+    const check = requireRole(req.user, ['developer', 'owner', 'org_admin']);
     if (!check.ok) { client.release(); return res.status(check.code).json({ ok: false, error: check.error }); }
 
     if (req.user.role !== 'developer' && req.user.organization_id !== req.params.id) {
@@ -355,7 +358,7 @@ router.put('/:id/branches/:branchId', optionalAuth, async (req, res) => {
 router.patch('/:id/branches/:branchId/status', optionalAuth, async (req, res) => {
   const client = await pool.connect();
   try {
-    const check = requireRole(req.user, ['developer', 'owner']);
+    const check = requireRole(req.user, ['developer', 'owner', 'org_admin']);
     if (!check.ok) { client.release(); return res.status(check.code).json({ ok: false, error: check.error }); }
 
     if (req.user.role !== 'developer' && req.user.organization_id !== req.params.id) {
@@ -416,7 +419,7 @@ router.patch('/:id/branches/:branchId/status', optionalAuth, async (req, res) =>
 router.delete('/:id/branches/:branchId', optionalAuth, async (req, res) => {
   const client = await pool.connect();
   try {
-    const check = requireRole(req.user, ['developer', 'owner']);
+    const check = requireRole(req.user, ['developer', 'owner', 'org_admin']);
     if (!check.ok) { client.release(); return res.status(check.code).json({ ok: false, error: check.error }); }
 
     const forceDelete = req.query.forceDelete === 'true';

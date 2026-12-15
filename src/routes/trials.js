@@ -28,7 +28,7 @@ function requireRole(user, roles) {
 router.post('/convert', optionalAuth, async (req, res) => {
   const client = await pool.connect();
   try {
-    const check = requireRole(req.user, ['developer', 'org_admin']);
+    const check = requireRole(req.user, ['developer', 'org_admin', 'dev_assistant']);
     if (!check.ok) {
       client.release();
       return res.status(check.code).json({ ok: false, error: check.error });
@@ -153,7 +153,7 @@ router.post('/convert', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 router.post('/extend', optionalAuth, async (req, res) => {
   try {
-    const check = requireRole(req.user, ['developer', 'org_admin']);
+    const check = requireRole(req.user, ['developer', 'org_admin', 'dev_assistant']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const { email, days = 7 } = req.body;
@@ -206,7 +206,7 @@ router.post('/extend', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 router.get('/', optionalAuth, async (req, res) => {
   try {
-    const check = requireRole(req.user, ['developer', 'org_admin']);
+    const check = requireRole(req.user, ['developer', 'org_admin', 'dev_assistant']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const { status } = req.query;
@@ -237,7 +237,7 @@ router.get('/', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 router.get('/:email', optionalAuth, async (req, res) => {
   try {
-    const check = requireRole(req.user, ['developer', 'org_admin']);
+    const check = requireRole(req.user, ['developer', 'org_admin', 'dev_assistant']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const result = await pool.query(

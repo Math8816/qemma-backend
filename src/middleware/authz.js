@@ -6,6 +6,7 @@
 
 const ROLE_RANK = Object.freeze({
   developer: 100,
+  dev_assistant: 95,
   owner: 90,
   org_admin: 80,
   org_accountant: 70,
@@ -47,6 +48,7 @@ function requireRole(...roles) {
 // ─── هل الهدف ضمن نطاق الفاعل؟ ───
 function sameScope(actor, target) {
   if (isDeveloper(actor)) return true;
+  if (actor?.role === 'dev_assistant') return true;
 
   if (ORG_SCOPED_ROLES.has(actor.role)) {
     return Boolean(actor.organization_id) &&
