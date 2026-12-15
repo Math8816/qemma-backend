@@ -11,6 +11,7 @@ migrations/
 ├── 000_2_functions.sql    # الدوال · المشغّلات · RLS · السياسات · الصلاحيات
 ├── 000_3_constraints.sql  # المفاتيح الأساسية/الأجنبية · القيود · الفهارس
 ├── 001_perf_indexes.sql   # فهارس أداء موجّهة (تقارير · لوحة · إشعارات · مرتجعات)
+├── 002_branch_creation_rls.sql  # سماح owner/org_admin بإنشاء فرع (tenant + branch)
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -21,6 +22,7 @@ migrations/
 | `000_2_functions.sql` | 15 دالة · 3 مشغّلات · تفعيل RLS (41 جدولًا) · 60 سياسة · 196 صلاحية |
 | `000_3_constraints.sql` | `PRIMARY KEY` · `UNIQUE` · `CHECK` · `FOREIGN KEY` · الفهارس (93) |
 | `001_perf_indexes.sql` | 10 فهارس أداء موجّهة للجداول الأكبر (تقارير · لوحة تحكم · إشعارات · مرتجعات · مشتريات · تسجيل تجريبي) + حذف `idx_notifications_user` لصالح الفهرس المركّب |
+| `002_branch_creation_rls.sql` | تحديث سياستي `tenants_insert` و`organizations_update` للسماح لـ owner/org_admin بإنشاء فرع وتحديث مؤسسته |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
