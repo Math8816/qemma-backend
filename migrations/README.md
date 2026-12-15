@@ -67,4 +67,4 @@ node scripts/split-schema.js tmp-schema.sql migrations
    ```
 2. `schema_migrations` تحتفظ بالتاريخ القديم (000…024) بجانب أسماء `000_*` الجديدة.
 3. `history/` نسخة مرجعية كاملة من الترحيلات القديمة للرجوع عند الحاجة.
-4. انظر `demo-seed-schema.md` لتفاصيل الأعمدة والقيود لكل جدول.
+4. تفاصيل الأعمدة والقيود لكل جدول موجودة في `000_1_tables.sql` و`000_3_constraints.sql`.
