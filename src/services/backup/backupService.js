@@ -15,10 +15,13 @@ const TENANT_TABLES = [
   'inventory_log', 'customers', 'suppliers', 'ledger_entries',
   'accounting_periods', 'period_closing_log', 'sales_invoices',
   'sales_invoice_items', 'purchase_invoices', 'purchase_invoice_items',
-  'returns', 'return_items', 'treasury_accounts', 'treasury_transactions', 'transactions', 'operating_expenses',
-  'operating_expense_entries', 'loyalty_points', 'loyalty_transactions',
+  'returns', 'return_items', 'treasury_accounts', 'treasury_transactions',
+  'treasury_transfers', 'cash_shifts', 'cash_counts',
+  'transactions', 'operating_expenses', 'operating_expense_entries',
+  'loyalty_tiers', 'loyalty_points', 'loyalty_transactions',
   'employee_achievements', 'employee_activity', 'settings', 'notifications',
-  'audit_log', 'idempotency_keys', 'trial_signups', 'password_resets', 'email_verifications',
+  'audit_log', 'idempotency_keys', 'trial_signups', 'password_resets',
+  'email_verifications',
 ];
 
 const ORG_SCOPED_TABLES = ['branches'];
