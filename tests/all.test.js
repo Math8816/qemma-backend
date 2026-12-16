@@ -9,3 +9,4 @@ require('./money.test');
 require('./errors.test');
 require('./accounting.test');
 require('./inventory.test');
+require('./sales-stock-validation.test');

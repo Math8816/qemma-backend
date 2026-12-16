@@ -109,7 +109,18 @@ async function loadUnitMeta(client, tenantId, items) {
 
     const res = await client.query(
       `SELECT pu.unit_id, pu.retail_price, pu.wholesale_price, pu.cost,
-              pu.quantity, pu.conversion_factor, u.name AS unit_name
+              pu.quantity,
+              COALESCE(u.conversion_factor, pu.conversion_factor, 1) AS conversion_factor,
+              u.name AS unit_name,
+              (
+                SELECT bp.quantity
+                  FROM product_units bp
+                  JOIN units bu ON bu.id = bp.unit_id
+                 WHERE bp.tenant_id = pu.tenant_id
+                   AND bp.product_id = pu.product_id
+                   AND bu.is_base = TRUE
+                 LIMIT 1
+              ) AS base_stock
        FROM product_units pu
        LEFT JOIN units u ON u.id = pu.unit_id
        WHERE pu.product_id = $1 AND pu.unit_id = $2 AND pu.tenant_id = $3`,
@@ -117,14 +128,21 @@ async function loadUnitMeta(client, tenantId, items) {
     );
 
     const row = res.rows[0];
+    const factor = row ? Math.max(1, Number(row.conversion_factor) || 1) : 1;
+    const hasBaseStock = row?.base_stock !== null && row?.base_stock !== undefined;
+    const baseStock = row
+      ? hasBaseStock
+        ? Math.max(0, Number(row.base_stock) || 0)
+        : Math.max(0, (Number(row.quantity) || 0) * factor)
+      : 0;
     map.set(key, {
       exists: Boolean(row),
       unit_name: row?.unit_name || null,
       retail_price: row ? Number(row.retail_price) || 0 : 0,
       wholesale_price: row ? Number(row.wholesale_price) || 0 : 0,
       cost: row ? Number(row.cost) || 0 : 0,
-      base_quantity: row ? Number(row.quantity) || 0 : 0,
-      factor: row ? Math.max(1, Number(row.conversion_factor) || 1) : 1,
+      base_stock: baseStock,
+      factor,
     });
   }
 
@@ -140,6 +158,8 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
   }
 
   const violations = [];
+  // إجمالي الكمية المطلوبة بوحدة الأساس لكل منتج (حتى لو تعددت الوحدات في نفس الفاتورة)
+  const productDemands = new Map();
 
   const items = rawItems.map((item) => {
     const quantity = Number(item.quantity);
@@ -178,16 +198,23 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
     }
 
     // تحقق المخزون الإلزامي (سياسة: لا رصيد سالب)
+    // الرصيد الفعلي محسوب بوحدة الأساس، والطلب يُحوَّل إلى وحدة الأساس بمعامل الوحدة.
     {
-      const availableUnits = Math.floor(meta.base_quantity / meta.factor);
-      if (quantity > availableUnits) {
-        violations.push({
-          product_id: item.product_id,
-          unit_id: item.unit_id,
-          available: availableUnits,
-          requested: quantity,
-        });
-      }
+      const factor = Math.max(1, Number(meta.factor) || 1);
+      const baseStock = Math.max(0, Number(meta.base_stock) || 0);
+      const requiredBase = quantity * factor;
+
+      const demand = productDemands.get(item.product_id) || {
+        product_id: item.product_id,
+        base_stock: baseStock,
+        required_base: 0,
+        first_unit_id: item.unit_id,
+        first_factor: factor,
+        first_quantity: quantity,
+      };
+      demand.base_stock = Math.max(demand.base_stock, baseStock);
+      demand.required_base += requiredBase;
+      productDemands.set(item.product_id, demand);
     }
 
     return {
@@ -201,6 +228,20 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
       cost: meta.cost || 0,
     };
   });
+
+  for (const demand of productDemands.values()) {
+    const requiredBase = Number(demand.required_base.toFixed(6));
+    if (requiredBase > demand.base_stock + 1e-6) {
+      violations.push({
+        product_id: demand.product_id,
+        unit_id: demand.first_unit_id,
+        available: Math.max(0, Math.floor(demand.base_stock / demand.first_factor)),
+        requested: demand.first_quantity,
+        available_base: demand.base_stock,
+        requested_base: requiredBase,
+      });
+    }
+  }
 
   if (violations.length > 0) {
     const err = new Error('الكمية غير كافية لبعض البنود');
@@ -1108,3 +1149,5 @@ router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (
 });
 
 module.exports = router;
+// Expose the pure preparation helper for unit tests (does not affect routing).
+module.exports._test = { prepareItems, loadUnitMeta };

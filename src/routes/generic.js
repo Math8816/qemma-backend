@@ -567,83 +567,76 @@ router.post('/:table', optionalAuth, async (req, res) => {
       newData: inserted,
     });
 
-    // ⭐ Auto-sync: product_units → inventory_log + stock
-if (table === 'product_units') {
-  for (const row of inserted) {
-    const qty = Number(row.quantity) || 0;
-    if (qty <= 0) continue;
+    // ⭐ Auto-sync: product_units → inventory_log + stock (عبر recordMovement حتى تُحوَّل الوحدة إلى الأساس)
+    if (table === 'product_units') {
+      for (const row of inserted) {
+        const qty = Number(row.quantity) || 0;
+        if (qty <= 0) continue;
 
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN');
-      await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
-      if (row.tenant_id) {
-        await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [row.tenant_id]);
+        const tenantId = row.tenant_id || user.tenant_id;
+        if (!tenantId) continue;
+
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+          await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+
+          // 1️⃣ جلب اسم المنتج
+          const pRes = await client.query(
+            `SELECT name FROM products WHERE id = $1`,
+            [row.product_id]
+          );
+          const productName = pRes.rows[0]?.name || null;
+
+          // 2️⃣ جلب اسم الوحدة
+          const uRes = await client.query(
+            `SELECT name FROM units WHERE id = $1`,
+            [row.unit_id]
+          );
+          const unitName = uRes.rows[0]?.name || null;
+
+          // 3️⃣ تسجيل رصيد افتتاحي مع التحويل الصحيح إلى وحدة الأساس
+          await recordMovement(client, {
+            tenantId,
+            organizationId: row.organization_id || user.organization_id || null,
+            productId: row.product_id,
+            productName,
+            unitId: row.unit_id,
+            unitName,
+            changeAmount: qty,
+            entryType: 'opening',
+            reason: 'رصيد افتتاحي',
+            createdBy: user.sub,
+            createdByName: user.email,
+          });
+
+          // 4️⃣ ضمان وجود صف stock لكل وحدات المنتج وبقيمها المشتقة الجديدة
+          await client.query(
+            `INSERT INTO stock
+              (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
+             SELECT pu.tenant_id, pu.organization_id, pu.product_id, pu.unit_id,
+                    pu.quantity, COALESCE(pu.min_quantity, 0)
+               FROM product_units pu
+              WHERE pu.tenant_id = $1 AND pu.product_id = $2
+             ON CONFLICT (tenant_id, product_id, unit_id)
+             DO UPDATE SET
+               quantity = EXCLUDED.quantity,
+               min_quantity = EXCLUDED.min_quantity,
+               updated_at = NOW()`,
+            [tenantId, row.product_id]
+          );
+
+          await client.query('COMMIT');
+          console.log(`✅ Auto-sync product_unit → stock: ${row.product_id}`);
+        } catch (syncErr) {
+          await client.query('ROLLBACK');
+          console.error('⚠️ Auto-sync failed (non-fatal):', syncErr.message);
+        } finally {
+          client.release();
+        }
       }
-
-      // 1️⃣ جلب اسم المنتج
-      const pRes = await client.query(
-        `SELECT name FROM products WHERE id = $1`,
-        [row.product_id]
-      );
-      const productName = pRes.rows[0]?.name || null;
-
-      // 2️⃣ جلب اسم الوحدة
-      const uRes = await client.query(
-        `SELECT name FROM units WHERE id = $1`,
-        [row.unit_id]
-      );
-      const unitName = uRes.rows[0]?.name || null;
-
-      // 3️⃣ سجّل الحركة في inventory_log
-      await client.query(
-        `INSERT INTO inventory_log
-          (tenant_id, organization_id, product_id, product_name, unit_id, unit_name,
-           change_amount, previous_qty, new_qty, entry_type, reason, date, created_by, created_by_name)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $7, 'opening', 'رصيد افتتاحي', NOW()::date, $8, $9)`,
-        [
-          row.tenant_id,
-          row.organization_id || null,
-          row.product_id,
-          productName,
-          row.unit_id,
-          unitName,
-          qty,
-          user.sub,
-          user.email,
-        ]
-      );
-
-      // 4️⃣ أنشئ/حدّث stock
-      await client.query(
-        `INSERT INTO stock
-          (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (tenant_id, product_id, unit_id)
-         DO UPDATE SET
-           quantity = EXCLUDED.quantity,
-           min_quantity = EXCLUDED.min_quantity,
-           updated_at = NOW()`,
-        [
-          row.tenant_id,
-          row.organization_id || null,
-          row.product_id,
-          row.unit_id,
-          qty,
-          Number(row.min_quantity) || 0,
-        ]
-      );
-
-      await client.query('COMMIT');
-      console.log(`✅ Auto-sync product_unit → stock: ${row.product_id}`);
-    } catch (syncErr) {
-      await client.query('ROLLBACK');
-      console.error('⚠️ Auto-sync failed (non-fatal):', syncErr.message);
-    } finally {
-      client.release();
     }
-  }
-}
 
     // ✅ إذا كان المُدخل كائنًا، أعِد كائنًا
     const responseData = Array.isArray(req.body) ? inserted : inserted[0];
