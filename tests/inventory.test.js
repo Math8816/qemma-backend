@@ -12,6 +12,10 @@ const {
 } = require('../src/services/inventory/movementMath');
 
 const { recordMovement } = require('../src/services/inventorySync');
+const { setCurrencyDecimals } = require('../src/utils/money');
+
+// اختبارات المخزون هنا تفترض دقة الكميات ثلاثية الخانات (OMR)
+setCurrencyDecimals(3);
 
 // ─── عميل قاعدة بيانات وهمي لاختبار recordMovement ───
 function makeClient({ balance = 0, minQuantity = 0, factor = 1 } = {}) {

@@ -469,7 +469,16 @@ router.get('/profit', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `WITH rev AS (
-           SELECT product_id, SUM(total) AS revenue, SUM(quantity) AS quantity
+           SELECT product_id,
+                   SUM(total) AS revenue,
+                   SUM(quantity * COALESCE((
+                     SELECT pu.conversion_factor
+                       FROM product_units pu
+                      WHERE pu.product_id = sales_invoice_items.product_id
+                        AND pu.unit_id = sales_invoice_items.unit_id
+                        AND pu.tenant_id = sales_invoice_items.tenant_id
+                      LIMIT 1
+                   ), 1)) AS quantity
            FROM sales_invoice_items
            WHERE tenant_id = $1
            GROUP BY product_id
@@ -502,7 +511,16 @@ router.get('/profit', optionalAuth, async (req, res) => {
            LEFT JOIN categories cat ON cat.id = p.category_id
            WHERE p.tenant_id = $1
          ), rev AS (
-           SELECT product_id, SUM(total) AS revenue, SUM(quantity) AS quantity
+           SELECT product_id,
+                   SUM(total) AS revenue,
+                   SUM(quantity * COALESCE((
+                     SELECT pu.conversion_factor
+                       FROM product_units pu
+                      WHERE pu.product_id = sales_invoice_items.product_id
+                        AND pu.unit_id = sales_invoice_items.unit_id
+                        AND pu.tenant_id = sales_invoice_items.tenant_id
+                      LIMIT 1
+                   ), 1)) AS quantity
            FROM sales_invoice_items
            WHERE tenant_id = $1
            GROUP BY product_id

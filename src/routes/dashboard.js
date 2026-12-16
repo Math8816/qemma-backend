@@ -223,10 +223,14 @@ router.get('/rls/top-products', optionalAuth, async (req, res) => {
       `SELECT
          sii.product_id,
          MAX(sii.product_name) AS name,
-         COALESCE(SUM(sii.quantity), 0)::numeric AS total_quantity,
+         COALESCE(SUM(sii.quantity * COALESCE(pu.conversion_factor, 1)), 0)::numeric AS total_quantity,
          COALESCE(SUM(sii.total), 0)::numeric AS total_revenue
        FROM sales_invoice_items sii
        INNER JOIN sales_invoices si ON si.id = sii.invoice_id
+       LEFT JOIN product_units pu
+         ON pu.product_id = sii.product_id
+        AND pu.unit_id = sii.unit_id
+        AND pu.tenant_id = sii.tenant_id
        WHERE si.organization_id = $1
          AND si.status NOT IN ('cancelled', 'voided')
        GROUP BY sii.product_id

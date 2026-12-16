@@ -8,7 +8,8 @@
 //  ✅ توافق رجعي: computeTotals(items, { discount, tax, paid })
 // ═══════════════════════════════════════════════
 
-let DECIMALS = Number(process.env.MONEY_DECIMALS || 2);
+// الافتراضي = 3 خانات (OMR) · إعدادات المنصة قد تغيّرها إلى 2 (EGP/USD) عند التحميل
+let DECIMALS = Number(process.env.MONEY_DECIMALS || 3);
 let FACTOR = 10 ** DECIMALS;
 
 // 💱 ضبط عدد الخانات العشرية حسب عملة المنصة (OMR=3 · EGP/USD=2)

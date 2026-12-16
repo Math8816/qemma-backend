@@ -88,10 +88,15 @@ router.get('/rls/detailed', optionalAuth, async (req, res) => {
          s.updated_at,
          p.name AS product_name,
          u.name AS unit_name,
-         u.symbol AS unit_symbol
+         u.symbol AS unit_symbol,
+         COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor
        FROM stock s
        LEFT JOIN products p ON p.id = s.product_id
        LEFT JOIN units u ON u.id = s.unit_id
+       LEFT JOIN product_units pu
+         ON pu.product_id = s.product_id
+        AND pu.unit_id = s.unit_id
+        AND pu.tenant_id = s.tenant_id
        ORDER BY p.name, u.name`
     );
 
@@ -113,9 +118,11 @@ router.get('/rls/detailed', optionalAuth, async (req, res) => {
         unit_symbol: s.unit_symbol || '',
         quantity: Number(s.quantity) || 0,
         min_quantity: Number(s.min_quantity) || 0,
+        conversion_factor: Number(s.conversion_factor) || 1,
         updated_at: s.updated_at,
       });
-      grouped[key].total_quantity += Number(s.quantity) || 0;
+      grouped[key].total_quantity +=
+        (Number(s.quantity) || 0) * (Number(s.conversion_factor) || 1);
     });
 
     res.json({

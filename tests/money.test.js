@@ -6,7 +6,10 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { computeTotals, money, round } = require('../src/utils/money');
+const { computeTotals, money, round, setCurrencyDecimals } = require('../src/utils/money');
+
+// اختبارات هذه الملف لعملة الريال العماني (3 خانات) — لا تعتمد على قيمة البيئة
+setCurrencyDecimals(3);
 
 test('التقريب إلى 3 خانات عشرية', () => {
   assert.strictEqual(round(1.0005), 1.001);
@@ -34,6 +37,15 @@ test('دقة العملة العمانية (3 خانات)', () => {
   const totals = computeTotals([{ quantity: 3, price: 0.333 }]);
   assert.strictEqual(totals.subtotal, 0.999);
   assert.strictEqual(totals.total, 0.999);
+});
+
+test('دقة العملة قابلة للضبط حسب الإعدادات (EGP=2)', () => {
+  assert.strictEqual(setCurrencyDecimals(2), 2);
+  try {
+    assert.strictEqual(money(2.3456), 2.35);
+  } finally {
+    setCurrencyDecimals(3);
+  }
 });
 
 test('رفض كمية سالبة', () => {
