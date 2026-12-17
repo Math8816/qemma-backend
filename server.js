@@ -68,6 +68,14 @@ const ALLOWED_ORIGINS = Array.from(
   new Set([...DEFAULT_ORIGINS, ...ENV_ORIGINS, process.env.FRONTEND_URL].filter(Boolean))
 );
 
+// Vercel creates unique deployment/preview URLs such as:
+// https://qc-services-mr9nxx5er-math8816.vercel.app
+// Allow those trusted deployment URLs for this project/scope without allowing
+// arbitrary vercel.app sites.
+const ALLOWED_ORIGIN_PATTERNS = [
+  /^https:\/\/qc-services-[a-z0-9-]+-math8816\.vercel\.app$/i,
+];
+
 // ═══════════════════════════════════════════════
 //  🛡️ تحميل الراوترات
 //  - required=true ⇒ في الإنتاج: فشل = إقلاع متوقف (fail‑fast)
@@ -179,9 +187,16 @@ app.use(
   cors({
     origin: (origin, callback) => {
       if (!origin) return callback(null, true);
-      if (ALLOWED_ORIGINS.includes(origin)) return callback(null, true);
+      if (
+        ALLOWED_ORIGINS.includes(origin) ||
+        ALLOWED_ORIGIN_PATTERNS.some((pattern) => pattern.test(origin))
+      ) {
+        return callback(null, true);
+      }
       console.warn(`🚫 CORS blocked: ${origin}`);
-      return callback(new Error('Not allowed by CORS'));
+      const err = new Error('Not allowed by CORS');
+      err.statusCode = 403;
+      return callback(err);
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
