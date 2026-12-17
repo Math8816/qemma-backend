@@ -6,6 +6,7 @@
 
 require('./authz.test');
 require('./money.test');
+require('./invoice-percent.test');
 require('./errors.test');
 require('./accounting.test');
 require('./inventory.test');

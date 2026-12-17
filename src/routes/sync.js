@@ -55,7 +55,7 @@ router.get('/full', optionalAuth, async (req, res) => {
       ),
       queryAsUser(
         user,
-        `SELECT pu.*, u.name AS unit_name, u.symbol AS unit_symbol
+        `SELECT pu.*, u.name AS unit_name, u.symbol AS unit_symbol, u.is_base
          FROM product_units pu
          LEFT JOIN units u ON u.id = pu.unit_id
          WHERE pu.tenant_id = $1`,

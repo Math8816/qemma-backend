@@ -25,6 +25,7 @@ const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
 const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
 const { sendDbError } = require('../utils/dbErrorResponse');
+const { deriveInvoicePercentages } = require('../utils/invoicePercent');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -499,6 +500,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       items.reduce((sum, item) => sum + item.cost * item.quantity, 0)
     );
     const profit = money(totals.total - totals.tax_amount - costTotal);
+    const invoicePercentages = deriveInvoicePercentages(totals);
 
     // 5) الرأس
     step = 'invoice_header';
@@ -507,8 +509,9 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         (invoice_number, customer_id, customer_name, customer_phone,
          sales_rep_id, employee_id, employee_name, price_type, previous_balance,
          subtotal, discount, tax, total, paid, remaining,
+         discount_percent, tax_percent,
          date, notes, tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
        RETURNING *`,
       [
         invoice_number,
@@ -526,6 +529,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         totals.total,
         totals.paid,
         totals.remaining,
+        invoicePercentages.discount_percent,
+        invoicePercentages.tax_percent,
         pickDate(date),
         notes || null,
         tenantId,
@@ -538,25 +543,26 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     step = 'items';
     const values = [];
     const placeholders = totals.items.map((item, i) => {
-      const base = i * 10;
+      const base = i * 11;
       values.push(
         invoice.id,
         item.product_id,
         item.product_name,
         item.quantity,
         money(item.price),
+        money(item.discount || 0),
         money(item.line_total),
         item.unit_id,
         item.unit_name,
         tenantId,
         user.organization_id || null
       );
-      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10})`;
+      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`;
     });
 
     await client.query(
       `INSERT INTO sales_invoice_items
-        (invoice_id, product_id, product_name, quantity, price, total,
+        (invoice_id, product_id, product_name, quantity, price, discount, total,
          unit_id, unit_name, tenant_id, organization_id)
        VALUES ${placeholders.join(',')}`,
       values
@@ -678,6 +684,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
           unit_name: item.unit_name,
           quantity: item.quantity,
           price: money(item.price),
+          discount: money(item.discount || 0),
           total: money(item.line_total),
         })),
         customer_balance_after: customerBalanceAfter,

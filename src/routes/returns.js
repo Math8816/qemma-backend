@@ -26,6 +26,7 @@ const { notifyAdmins } = require('../services/notificationService');
 const { computeTotals, money, badRequest } = require('../utils/money');
 const { sendDbError } = require('../utils/dbErrorResponse');
 const { postTreasuryEntry } = require('../services/treasuryPosting');
+const { deriveInvoicePercentages } = require('../utils/invoicePercent');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -97,6 +98,28 @@ function computeReturnTotals(items, body) {
     ...(discountPercent === undefined ? { discount: body.discount } : {}),
     ...(taxPercent === undefined ? { tax: body.tax } : {}),
   });
+}
+
+async function loadSourceInvoicePercents(user, type, invoiceId, purchaseInvoiceId) {
+  const isSales = type === 'sales_return';
+  const sourceId = isSales ? invoiceId : purchaseInvoiceId;
+  if (!sourceId) return null;
+  const table = isSales ? 'sales_invoices' : 'purchase_invoices';
+
+  try {
+    const result = await queryAsUser(
+      user,
+      `SELECT subtotal, discount, tax, discount_percent, tax_percent
+         FROM ${table}
+        WHERE id = $1`,
+      [sourceId]
+    );
+    const invoice = result.rows?.[0];
+    return invoice ? deriveInvoicePercentages(invoice) : null;
+  } catch (err) {
+    console.warn('⚠️ source invoice percents fallback failed:', err.message);
+    return null;
+  }
 }
 
 // ───────────────────────────────────────────────
@@ -539,9 +562,39 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
     const items = normalizeItems(rawItems);
 
     // ✅ الإجماليات من الخادم فقط
+    const missingDiscountPercent =
+      req.body.discount_percent === undefined ||
+      req.body.discount_percent === null ||
+      req.body.discount_percent === '';
+    const missingTaxPercent =
+      req.body.tax_percent === undefined ||
+      req.body.tax_percent === null ||
+      req.body.tax_percent === '';
+    let totalsBody = req.body;
+
+    if (missingDiscountPercent || missingTaxPercent) {
+      const fallback = await loadSourceInvoicePercents(
+        user,
+        type,
+        invoice_id,
+        purchase_invoice_id
+      );
+      if (fallback) {
+        totalsBody = {
+          ...req.body,
+          ...(missingDiscountPercent
+            ? { discount_percent: fallback.discount_percent }
+            : {}),
+          ...(missingTaxPercent
+            ? { tax_percent: fallback.tax_percent }
+            : {}),
+        };
+      }
+    }
+
     let totals;
     try {
-      totals = computeReturnTotals(items, req.body);
+      totals = computeReturnTotals(items, totalsBody);
     } catch (calcErr) {
       return res.status(calcErr.statusCode || 400).json({
         ok: false,
