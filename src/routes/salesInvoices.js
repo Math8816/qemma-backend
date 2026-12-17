@@ -363,8 +363,11 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT si.*${itemsSelect}
+      `SELECT si.*, sr.full_name AS sales_rep_name${itemsSelect}
        FROM sales_invoices si
+       LEFT JOIN sales_reps sr
+         ON sr.id = si.sales_rep_id
+        AND sr.tenant_id = si.tenant_id
        ${where}
        ORDER BY si.created_at DESC
        LIMIT $${params.length}`,
@@ -386,10 +389,13 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const user = req.user || { sub: null };
     const result = await queryAsUser(
       user,
-      `SELECT si.*,
+      `SELECT si.*, sr.full_name AS sales_rep_name,
          COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
                    FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
        FROM sales_invoices si
+       LEFT JOIN sales_reps sr
+         ON sr.id = si.sales_rep_id
+        AND sr.tenant_id = si.tenant_id
        WHERE si.id = $1`,
       [req.params.id]
     );
