@@ -13,11 +13,13 @@
 // 1) التحقق من البيئة أولًا (env.js يحمّل dotenv داخليًا)
 require('./src/config/env');
 
+const { initSentry, setupSentryErrorHandler, captureException } = require('./src/utils/sentry');
+initSentry();
+
 const requestId = require('./src/middleware/requestId');
 const errorEnvelope = require('./src/middleware/errorEnvelope');
 const rlsContext = require('./src/middleware/rlsContext');
 const logger = require('./src/utils/logger');
-const { initSentry, captureException } = require('./src/utils/sentry');
 
 const rateLimit = require('express-rate-limit');
 const cors = require('cors');
@@ -41,7 +43,6 @@ try {
 }
 
 const app = express();
-initSentry(app);
 
 // مراجع تُستخدم في معالجات الانهيار (قبل تهيئتها قد تكون null)
 let serverInstance = null;
@@ -184,7 +185,14 @@ app.use(
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Idempotency-Key', 'X-Requested-With'],
+    allowedHeaders: [
+      'Content-Type',
+      'Authorization',
+      'Idempotency-Key',
+      'X-Requested-With',
+      'sentry-trace',
+      'baggage',
+    ],
     exposedHeaders: ['Idempotency-Key'],
   })
 );
@@ -390,6 +398,8 @@ app.get('/', (_req, res) => {
 // ═══════════════════════════════════════════════
 //  Error Handler
 // ═══════════════════════════════════════════════
+setupSentryErrorHandler(app);
+
 app.use((err, req, res, _next) => {
   if (err.message === 'Not allowed by CORS') {
     logger.warn(`CORS blocked: ${req.headers.origin}`);
@@ -405,7 +415,6 @@ app.use((err, req, res, _next) => {
     });
   }
 
-  captureException(err, { url: req.url, method: req.method, request_id: req.id });
   logger.logError(err, { url: req.url, method: req.method, request_id: req.id });
 
   res.status(err.statusCode || 500).json({

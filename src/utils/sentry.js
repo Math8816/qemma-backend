@@ -12,18 +12,33 @@ try {
   console.warn('⚠️ @sentry/node not installed. Sentry disabled.');
 }
 
-function initSentry(app) {
+function initSentry() {
   if (!Sentry) return false;
+  if (process.env.NODE_ENV === 'test') return false;
   if (!process.env.SENTRY_DSN) {
     console.log('ℹ️ SENTRY_DSN not set. Sentry disabled.');
     return false;
   }
 
   try {
+    const rawTraceRate = process.env.SENTRY_TRACES_SAMPLE_RATE;
+    const parsedTraceRate = Number(rawTraceRate);
+    const tracesSampleRate =
+      rawTraceRate !== undefined && rawTraceRate !== '' && Number.isFinite(parsedTraceRate)
+        ? parsedTraceRate
+        : process.env.NODE_ENV === 'production'
+        ? 0.1
+        : 1.0;
+
     Sentry.init({
       dsn: process.env.SENTRY_DSN,
-      environment: process.env.NODE_ENV || 'development',
-      tracesSampleRate: parseFloat(process.env.SENTRY_TRACES_SAMPLE_RATE || '0.1'),
+      environment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'development',
+      release: process.env.SENTRY_RELEASE || process.env.RENDER_GIT_COMMIT || undefined,
+      initialScope: {
+        tags: { service: 'qemma-backend' },
+      },
+      enableLogs: true,
+      tracesSampleRate,
       beforeSend(event) {
         // تجاهل أخطاء معروفة
         if (event.exception?.values?.[0]?.value?.includes('ResizeObserver')) {
@@ -33,11 +48,6 @@ function initSentry(app) {
       },
     });
 
-    // Express error handler
-    if (app) {
-      Sentry.setupExpressErrorHandler(app);
-    }
-
     initialized = true;
     console.log('✅ Sentry initialized');
     return true;
@@ -45,6 +55,11 @@ function initSentry(app) {
     console.error('❌ Sentry init error:', err.message);
     return false;
   }
+}
+
+function setupSentryErrorHandler(app) {
+  if (!initialized || !Sentry || !app) return;
+  Sentry.setupExpressErrorHandler(app);
 }
 
 function captureException(error, context = {}) {
@@ -70,6 +85,7 @@ function setUser(user) {
 
 module.exports = {
   initSentry,
+  setupSentryErrorHandler,
   captureException,
   captureMessage,
   setUser,

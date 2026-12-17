@@ -73,6 +73,25 @@ if (process.env.LOG_TO_FILE !== 'false') {
   }
 }
 
+// ─── Sentry Logs transport ───
+if (process.env.SENTRY_DSN) {
+  try {
+    const Sentry = require('@sentry/node');
+    if (
+      Sentry.isInitialized?.() &&
+      typeof Sentry.createSentryWinstonTransport === 'function'
+    ) {
+      const SentryWinstonTransport = Sentry.createSentryWinstonTransport(
+        winston.Transport,
+        { levels: ['warn', 'error'] }
+      );
+      transports.push(new SentryWinstonTransport());
+    }
+  } catch (e) {
+    console.warn('⚠️ خطأ في تهيئة ناقل سجلات Sentry');
+  }
+}
+
 // ─── Logger ───
 const logger = winston.createLogger({
   level: LOG_LEVEL,
