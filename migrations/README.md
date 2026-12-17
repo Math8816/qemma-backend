@@ -15,6 +15,7 @@ migrations/
 ├── 003_contact_egypt.sql        # بيانات الاتصال: مصر
 ├── 004_currency_egp.sql         # العملة الافتراضية EGP + أسعار الباقات بالجنيه
 ├── 005_unit_factor_sync.sql     # مزامنة معامل التحويل من units + إعادة حساب الكميات والمخزون
+├── 006_invoice_percent_fields.sql # أعمدة discount_percent/tax_percent للفواتير + backfill
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -29,6 +30,7 @@ migrations/
 | `003_contact_egypt.sql` | تحديث بيانات الاتصال المحفوظة إلى مصر (`contactPhone/Whatsapp/Address`) |
 | `004_currency_egp.sql` | العملة الافتراضية `EGP` + أسعار الباقات بالجنيه |
 | `005_unit_factor_sync.sql` | `units.conversion_factor` مصدر الحقيقة · إعادة حساب الكميات المشتقة و`stock` · مشغّلات مزامنة عند تغيير الوحدة/المعامل + فهرس `product_units(unit_id, tenant_id)` |
+| `006_invoice_percent_fields.sql` | إضافة `discount_percent` و`tax_percent` إلى `sales_invoices` و`purchase_invoices` + backfill للمبالغ القديمة |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
