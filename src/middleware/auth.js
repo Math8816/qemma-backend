@@ -37,4 +37,4 @@ function requireAuth(req, res, next) {
   }
 }
 
-module.exports = { optionalAuth, requireAuth };
+module.exports = { optionalAuth, requireAuth, JWT_SECRET };

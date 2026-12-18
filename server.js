@@ -143,6 +143,7 @@ const organizationsRouter = loadRouter('organizations', './src/routes/organizati
 const productsRouter = loadRouter('products', './src/routes/products');
 const categoriesRouter = loadRouter('categories', './src/routes/categories');
 const companiesRouter = loadRouter('companies', './src/routes/companies');
+const regionsRouter = loadRouter('regions', './src/routes/regions');
 const unitsRouter = loadRouter('units', './src/routes/units');
 const loyaltyRouter = loadRouter('loyalty', './src/routes/loyalty');
 const treasuryRouter = loadRouter('treasury', './src/routes/treasury');
@@ -344,6 +345,7 @@ app.use('/api/organizations', organizationsRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/categories', categoriesRouter);
 app.use('/api/companies', companiesRouter);
+app.use('/api/regions', regionsRouter);
 app.use('/api/units', unitsRouter);
 app.use('/api/loyalty', loyaltyRouter);
 app.use('/api/customers', customersRouter);

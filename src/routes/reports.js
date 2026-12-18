@@ -348,10 +348,15 @@ router.get('/customers', optionalAuth, async (req, res) => {
       ),
       queryAsUser(
         user,
-        `SELECT COALESCE(NULLIF(TRIM(address), ''), 'غير محدد') AS region,
+        `SELECT COALESCE(
+                  NULLIF(TRIM(r.name), ''),
+                  NULLIF(TRIM(c.address), ''),
+                  'غير محدد'
+                ) AS region,
                 COUNT(*)::int AS count
-         FROM customers
-         WHERE tenant_id = $1
+         FROM customers c
+         LEFT JOIN regions r ON r.id = c.region_id
+         WHERE c.tenant_id = $1
          GROUP BY 1
          ORDER BY count DESC
          LIMIT 20`,
@@ -390,6 +395,160 @@ router.get('/customers', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /reports/customers error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/reports/aging
+//  تقرير أعمار الديون (0–30 / 31–60 / أكثر من 60)
+//  ?bucket=0_30|31_60|61_plus لجلب عملاء الشريحة
+// ═══════════════════════════════════════════════
+router.get('/aging', optionalAuth, async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+
+  const tenantId = user.tenant_id;
+  const bucket = String(req.query.bucket || '').trim();
+  const bucketConditions = {
+    '0_30': 'a.age_days >= 0 AND a.age_days <= 30',
+    '31_60': 'a.age_days >= 31 AND a.age_days <= 60',
+    '61_plus': 'a.age_days > 60',
+  };
+
+  if (bucket && !bucketConditions[bucket]) {
+    return res.status(400).json({ ok: false, error: 'invalid_bucket' });
+  }
+
+  try {
+    const summaryRes = await queryAsUser(
+      user,
+      `WITH aged AS (
+         SELECT si.id, si.customer_id, si.customer_name, si.remaining,
+                GREATEST(0, (CURRENT_DATE - si.date))::int AS age_days
+         FROM sales_invoices si
+         WHERE si.tenant_id = $1
+           AND si.status <> 'cancelled'
+           AND si.remaining > 0
+       ),
+       keyed AS (
+         SELECT aged.*,
+                COALESCE(
+                  aged.customer_id::text,
+                  'name:' || COALESCE(
+                    NULLIF(TRIM(aged.customer_name), ''),
+                    'invoice:' || aged.id::text
+                  )
+                ) AS customer_key,
+                CASE
+                  WHEN aged.age_days <= 30 THEN '0_30'
+                  WHEN aged.age_days <= 60 THEN '31_60'
+                  ELSE '61_plus'
+                END AS bucket
+         FROM aged
+       )
+       SELECT bucket,
+              COALESCE(SUM(remaining), 0) AS amount,
+              COUNT(*)::int AS invoices,
+              COUNT(DISTINCT customer_key)::int AS customers,
+              COALESCE(MAX(CURRENT_DATE::text), CURRENT_DATE::text) AS as_of
+       FROM keyed
+       GROUP BY GROUPING SETS ((bucket), ())`,
+      [tenantId]
+    );
+
+    const byKey = {};
+    let asOf = null;
+    let totalRow = null;
+
+    summaryRes.rows.forEach((row) => {
+      if (row.as_of && !asOf) asOf = row.as_of;
+      if (row.bucket) byKey[row.bucket] = row;
+      else totalRow = row;
+    });
+
+    const buckets = ['0_30', '31_60', '61_plus'].map((key) => {
+      const row = byKey[key] || {};
+      return {
+        key,
+        amount: num(row.amount),
+        invoices: row.invoices || 0,
+        customers: row.customers || 0,
+      };
+    });
+
+    const total = {
+      amount: num(totalRow?.amount),
+      invoices: totalRow?.invoices || 0,
+      customers: totalRow?.customers || 0,
+    };
+
+    let customers = null;
+
+    if (bucket) {
+      const customersRes = await queryAsUser(
+        user,
+        `WITH aged AS (
+           SELECT si.id, si.customer_id, si.customer_name, si.customer_phone,
+                  si.remaining, si.date,
+                  GREATEST(0, (CURRENT_DATE - si.date))::int AS age_days
+           FROM sales_invoices si
+           WHERE si.tenant_id = $1
+             AND si.status <> 'cancelled'
+             AND si.remaining > 0
+         )
+         SELECT
+           COALESCE(
+             a.customer_id::text,
+             'name:' || COALESCE(
+               NULLIF(TRIM(a.customer_name), ''),
+               'invoice:' || a.id::text
+             )
+           ) AS customer_key,
+           MAX(a.customer_id::text) AS customer_id,
+           COALESCE(c.full_name, MAX(NULLIF(TRIM(a.customer_name), '')), '') AS customer_name,
+           COALESCE(c.phone, MAX(a.customer_phone)) AS customer_phone,
+           c.credit_limit,
+           c.balance AS customer_balance,
+           COALESCE(SUM(a.remaining), 0) AS amount,
+           COUNT(*)::int AS invoices,
+           MIN(a.date) AS oldest_invoice_date,
+           MAX(a.age_days)::int AS max_age_days
+         FROM aged a
+         LEFT JOIN customers c
+           ON c.id = a.customer_id
+          AND c.tenant_id = $1
+         WHERE ${bucketConditions[bucket]}
+         GROUP BY 1, c.full_name, c.phone, c.credit_limit, c.balance
+         ORDER BY amount DESC`,
+        [tenantId]
+      );
+
+      customers = customersRes.rows.map((row) => ({
+        bucket,
+        customer_id: row.customer_id || null,
+        customer_key: row.customer_key,
+        customer_name: row.customer_name || '',
+        customer_phone: row.customer_phone || null,
+        amount: num(row.amount),
+        invoices: row.invoices || 0,
+        oldest_invoice_date: row.oldest_invoice_date,
+        max_age_days: row.max_age_days || 0,
+        credit_limit: row.credit_limit === null ? null : num(row.credit_limit),
+        customer_balance:
+          row.customer_balance === null ? null : num(row.customer_balance),
+      }));
+    }
+
+    res.json({
+      ok: true,
+      as_of: asOf,
+      buckets,
+      total,
+      ...(bucket ? { bucket, customers } : {}),
+    });
+  } catch (err) {
+    console.error('GET /reports/aging error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });

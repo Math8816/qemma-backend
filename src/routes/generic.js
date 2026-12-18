@@ -29,6 +29,7 @@ const ALLOWED_TABLES = [
   'suppliers',
   'categories',
   'companies',
+  'regions',
   'units',
   'sales_reps',
   'branches',
@@ -75,7 +76,7 @@ const ALLOWED_TABLES = [
 
 // ─── حقول الفلترة المباشرة (للتوافق) ───
 const DIRECT_FILTERS = [
-  'tenant_id', 'organization_id', 'category_id', 'company_id',
+  'tenant_id', 'organization_id', 'category_id', 'company_id', 'region_id',
   'unit_id', 'product_id', 'customer_id', 'supplier_id',
   'branch_id', 'sales_rep_id', 'invoice_id', 'return_id',
 ];
@@ -407,6 +408,7 @@ router.get('/:table', optionalAuth, async (req, res) => {
         suppliers: ['name', 'phone', 'email'],
         categories: ['name'],
         companies: ['name', 'email'],
+        regions: ['name', 'code', 'description'],
         units: ['name', 'symbol'],
         sales_reps: ['full_name', 'phone', 'email'],
         branches: ['name', 'code'],

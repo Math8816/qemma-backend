@@ -17,6 +17,8 @@ const EXEMPT_PREFIXES = [
   '/api/auth',
   '/auth',                 // المسار الفعلي (/auth/v1/…)
   '/api/settings/public',  // صفحة الهبوط/العملة/بيانات الاتصال
+  '/api/sales-invoices/public', // روابط مشاركة الفواتير العامة
+  '/api/ledger/public',         // روابط مشاركة كشوف الحساب العامة
   '/api/health',
   '/health',
   '/db-check',

@@ -451,7 +451,7 @@ router.delete('/:id/branches/:branchId', optionalAuth, async (req, res) => {
       'ledger_entries', 'transactions', 'accounts',
       'accounting_periods',
       'customers', 'suppliers', 'sales_reps',
-      'products', 'categories', 'companies', 'units',
+      'products', 'categories', 'companies', 'regions', 'units',
       'settings', 'notifications',
     ];
 
@@ -548,7 +548,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
       'ledger_entries', 'transactions', 'accounts',
       'accounting_periods',
       'customers', 'suppliers', 'sales_reps',
-      'products', 'categories', 'companies', 'units',
+      'products', 'categories', 'companies', 'regions', 'units',
       'settings', 'notifications',
     ];
 

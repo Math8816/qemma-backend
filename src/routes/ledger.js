@@ -5,17 +5,54 @@
 // ═══════════════════════════════════════════════
 
 const express = require('express');
+const jwt = require('jsonwebtoken');
 const pool = require('../db');
+const servicePool = require('../db-service');
 const { queryAsUser } = require('../db-rls');
-const { optionalAuth } = require('../middleware/auth');
+const { optionalAuth, JWT_SECRET } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { recordMovement } = require('../services/inventorySync');
 const { computeBalance, findLockingPeriod } = require('../services/accounting/ledgerMath');
 const { postTreasuryEntry } = require('../services/treasuryPosting');
+const { getSettings } = require('../services/settings/settingsService');
 
 const router = express.Router();
 router.use(auditMiddleware);
+
+const STATEMENT_SHARE_TTL = process.env.STATEMENT_SHARE_TTL || '30d';
+
+function buildStatementShareToken({
+  tenantId,
+  organizationId,
+  customerId,
+  startDate,
+  endDate,
+}) {
+  if (!tenantId || !customerId) return null;
+
+  try {
+    return jwt.sign(
+      {
+        purpose: 'customer_statement_share',
+        tenant_id: tenantId,
+        organization_id: organizationId || null,
+        customer_id: customerId,
+        start_date: startDate || null,
+        end_date: endDate || null,
+      },
+      JWT_SECRET,
+      {
+        expiresIn: STATEMENT_SHARE_TTL,
+        issuer: 'qemma',
+        audience: 'statement-share',
+      }
+    );
+  } catch (err) {
+    console.error('Statement share token error:', err.message);
+    return null;
+  }
+}
 
 // ═══════════════════════════════════════════════
 //  🧮 Helper: حساب رصيد حساب من ledger_entries
@@ -400,6 +437,17 @@ router.get('/rls/statement/:accountId', optionalAuth, async (req, res) => {
     summary.balance = runningBalance;
     summary.entries_count = statement.length;
 
+    const shareToken =
+      String(accountType).toLowerCase() === 'customer'
+        ? buildStatementShareToken({
+            tenantId,
+            organizationId: user.organization_id || null,
+            customerId: req.params.accountId,
+            startDate: start_date || null,
+            endDate: end_date || null,
+          })
+        : null;
+
     res.json({
       ok: true,
       accountId: req.params.accountId,
@@ -408,9 +456,193 @@ router.get('/rls/statement/:accountId', optionalAuth, async (req, res) => {
       closing_balance: runningBalance,
       statement,
       summary,
+      share_token: shareToken,
     });
   } catch (err) {
     console.error('GET /ledger/rls/statement error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/ledger/public/statement/:token
+//  عرض كشف حساب العميل عبر رابط موقّع (بدون تسجيل دخول)
+// ═══════════════════════════════════════════════
+router.get('/public/statement/:token', async (req, res) => {
+  try {
+    let payload;
+    try {
+      payload = jwt.verify(req.params.token, JWT_SECRET, {
+        issuer: 'qemma',
+        audience: 'statement-share',
+      });
+    } catch {
+      return res.status(404).json({ ok: false, error: 'statement_not_found' });
+    }
+
+    if (
+      payload?.purpose !== 'customer_statement_share' ||
+      !payload.customer_id ||
+      !payload.tenant_id
+    ) {
+      return res.status(404).json({ ok: false, error: 'statement_not_found' });
+    }
+
+    const tenantId = payload.tenant_id;
+    const accountId = payload.customer_id;
+    const accountType = 'customer';
+    const startDate = payload.start_date || null;
+    const endDate = payload.end_date || null;
+
+    const customerRes = await servicePool.query(
+      `SELECT id, full_name, phone
+       FROM customers
+       WHERE id = $1 AND tenant_id = $2
+       LIMIT 1`,
+      [accountId, tenantId]
+    );
+
+    const account = customerRes.rows[0];
+    if (!account) {
+      return res.status(404).json({ ok: false, error: 'statement_not_found' });
+    }
+
+    let openingBalance = 0;
+
+    if (startDate) {
+      const openingRes = await servicePool.query(
+        `SELECT
+           COALESCE(SUM(debit), 0)::numeric AS total_debit,
+           COALESCE(SUM(credit), 0)::numeric AS total_credit
+         FROM ledger_entries
+         WHERE tenant_id = $1
+           AND account_id = $2
+           AND account_type = $3
+           AND entry_date < $4`,
+        [tenantId, accountId, accountType, startDate]
+      );
+
+      const openingRow = openingRes.rows[0] || {};
+      openingBalance =
+        (Number(openingRow.total_debit) || 0) -
+        (Number(openingRow.total_credit) || 0);
+    }
+
+    let whereClause = 'WHERE tenant_id = $1 AND account_id = $2 AND account_type = $3';
+    const params = [tenantId, accountId, accountType];
+
+    if (startDate) {
+      params.push(startDate);
+      whereClause += ` AND entry_date >= $${params.length}`;
+    }
+    if (endDate) {
+      params.push(endDate);
+      whereClause += ` AND entry_date <= $${params.length}`;
+    }
+
+    const result = await servicePool.query(
+      `SELECT *
+       FROM ledger_entries
+       ${whereClause}
+       ORDER BY entry_date ASC, created_at ASC`,
+      params
+    );
+
+    let runningBalance = openingBalance;
+
+    const statement = result.rows.map((entry) => {
+      const debit = Number(entry.debit) || 0;
+      const credit = Number(entry.credit) || 0;
+      runningBalance += debit - credit;
+
+      return {
+        id: entry.id,
+        date: entry.entry_date,
+        type: entry.entry_type,
+        description: entry.description || '',
+        debit,
+        credit,
+        balance: runningBalance,
+        reference_number: entry.reference_number || null,
+      };
+    });
+
+    if (startDate && openingBalance !== 0) {
+      statement.unshift({
+        id: '__opening__',
+        date: startDate,
+        type: 'opening',
+        description: '',
+        debit: openingBalance > 0 ? openingBalance : 0,
+        credit: openingBalance < 0 ? Math.abs(openingBalance) : 0,
+        balance: openingBalance,
+        reference_number: null,
+      });
+    }
+
+    const totals = result.rows.reduce(
+      (acc, entry) => {
+        acc.totalDebit += Number(entry.debit) || 0;
+        acc.totalCredit += Number(entry.credit) || 0;
+        return acc;
+      },
+      { totalDebit: 0, totalCredit: 0 }
+    );
+
+    const { settings } = await getSettings('tenant', {
+      tenantId,
+      privileged: true,
+    });
+    const printSettings = {
+      header: settings.invoice_header || '',
+      footer: settings.invoice_footer || '',
+      currency: settings.currency || null,
+      currencySymbol: settings.currency_symbol || null,
+      store: {
+        name: settings.name || '',
+        phone: settings.phone || '',
+        address: settings.address || '',
+        logo: settings.logo || '',
+      },
+    };
+
+    const lang = String(req.query.lang || 'ar')
+      .toLowerCase()
+      .startsWith('en')
+      ? 'en'
+      : 'ar';
+
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.json({
+      ok: true,
+      data: {
+        account: {
+          id: account.id,
+          full_name: account.full_name || '',
+          phone: account.phone || '',
+        },
+        account_type: accountType,
+        start_date: startDate,
+        end_date: endDate,
+        opening_balance: openingBalance,
+        closing_balance: runningBalance,
+        statement,
+        summary: {
+          totalDebit: totals.totalDebit,
+          totalCredit: totals.totalCredit,
+          balance: runningBalance,
+          openingBalance,
+        },
+        print_settings: printSettings,
+        lang,
+        expires_at: payload.exp
+          ? new Date(payload.exp * 1000).toISOString()
+          : null,
+      },
+    });
+  } catch (err) {
+    console.error('GET /ledger/public/statement error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });

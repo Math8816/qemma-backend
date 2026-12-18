@@ -159,10 +159,12 @@ function validatePatch(scope, patch) {
 // ═══════════════════════════════════════════════════════════════
 //  القراءة
 // ═══════════════════════════════════════════════════════════════
-async function readTenantSettings(tenantId) {
+async function readTenantSettings(tenantId, { privileged = false } = {}) {
   if (!tenantId) throw httpError('tenant_id_required', 'tenant_id مطلوب', 400);
 
-  const tenantRes = await pool.query(
+  const db = privileged ? servicePool : pool;
+
+  const tenantRes = await db.query(
     `SELECT id, name, phone, address, email, logo
      FROM tenants WHERE id = $1`,
     [tenantId]
@@ -175,7 +177,7 @@ async function readTenantSettings(tenantId) {
   const tenant = tenantRes.rows[0];
   const settings = { ...defaultsOf(TENANT_PREFS) };
 
-  const rowsRes = await pool.query(
+  const rowsRes = await db.query(
     `SELECT key, value FROM settings WHERE tenant_id = $1`,
     [tenantId]
   );
@@ -221,13 +223,13 @@ async function readOrgSettings(organizationId) {
   return { settings: { name: rows[0].name || '', ...prefs } };
 }
 
-async function getSettings(scope, { tenantId, organizationId } = {}) {
+async function getSettings(scope, { tenantId, organizationId, privileged = false } = {}) {
   if (scope === 'platform') {
     const settings = await getPlatformSettings();
     return { settings };
   }
 
-  if (scope === 'tenant') return readTenantSettings(tenantId);
+  if (scope === 'tenant') return readTenantSettings(tenantId, { privileged });
   if (scope === 'organization') return readOrgSettings(organizationId);
 
   throw httpError('invalid_scope', 'نطاق غير معروف', 400);

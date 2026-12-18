@@ -10,7 +10,7 @@ const { queryAsUser } = require('../../db-rls');
 const pool = require('../../db');
 
 const TENANT_TABLES = [
-  'users', 'branches', 'units', 'categories', 'companies',
+  'users', 'branches', 'units', 'categories', 'companies', 'regions',
   'sales_reps', 'products', 'product_units', 'stock',
   'inventory_log', 'customers', 'suppliers', 'ledger_entries',
   'accounting_periods', 'period_closing_log', 'sales_invoices',

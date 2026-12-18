@@ -14,9 +14,11 @@
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
+const jwt = require('jsonwebtoken');
 const pool = require('../db');
+const servicePool = require('../db-service');
 const { queryAsUser } = require('../db-rls');
-const { optionalAuth } = require('../middleware/auth');
+const { optionalAuth, JWT_SECRET } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { recordMovement } = require('../services/inventorySync');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
@@ -26,9 +28,12 @@ const { computeTotals, money, badRequest } = require('../utils/money');
 const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
 const { sendDbError } = require('../utils/dbErrorResponse');
 const { deriveInvoicePercentages } = require('../utils/invoicePercent');
+const { getSettings } = require('../services/settings/settingsService');
 
 const router = express.Router();
 router.use(auditMiddleware);
+
+const INVOICE_SHARE_TTL = process.env.INVOICE_SHARE_TTL || '90d';
 
 // 🔁 أثناء الترحيل: الواجهة الحالية ترسل النسب داخل discount/tax
 //    (وليس discount_percent/tax_percent). بعد تحديث الواجهة اضبطها false.
@@ -93,6 +98,64 @@ function requireUuid(value, field) {
     throw e;
   }
   return value;
+}
+
+function buildInvoiceShareToken(invoice) {
+  if (!invoice?.id || !invoice?.tenant_id || invoice.status === 'cancelled') {
+    return null;
+  }
+
+  try {
+    return jwt.sign(
+      {
+        purpose: 'sales_invoice_share',
+        invoice_id: invoice.id,
+        tenant_id: invoice.tenant_id,
+        organization_id: invoice.organization_id || null,
+      },
+      JWT_SECRET,
+      {
+        expiresIn: INVOICE_SHARE_TTL,
+        issuer: 'qemma',
+        audience: 'invoice-share',
+      }
+    );
+  } catch (err) {
+    console.error('Invoice share token error:', err.message);
+    return null;
+  }
+}
+
+function toPublicInvoice(row) {
+  return {
+    invoice_number: row.invoice_number,
+    customer_name: row.customer_name,
+    customer_phone: row.customer_phone,
+    customer_previous_balance: row.previous_balance,
+    previous_balance: row.previous_balance,
+    employee_name: row.employee_name,
+    sales_rep_name: row.sales_rep_name,
+    price_type: row.price_type,
+    subtotal: row.subtotal,
+    discount: row.discount,
+    tax: row.tax,
+    discount_percent: row.discount_percent,
+    tax_percent: row.tax_percent,
+    total: row.total,
+    paid: row.paid,
+    remaining: row.remaining,
+    status: row.status,
+    date: row.date,
+    notes: row.notes,
+    sales_invoice_items: (row.sales_invoice_items || []).map((item) => ({
+      product_name: item.product_name,
+      unit_name: item.unit_name,
+      quantity: item.quantity,
+      price: item.price,
+      discount: item.discount,
+      total: item.total,
+    })),
+  };
 }
 
 // ───────────────────────────────────────────────
@@ -328,6 +391,100 @@ async function safeNotify(payload) {
 }
 
 // ═══════════════════════════════════════════════
+//  GET /api/sales-invoices/public/:token
+//  عرض فاتورة عبر رابط موقّع (بدون تسجيل دخول)
+// ═══════════════════════════════════════════════
+router.get('/public/:token', async (req, res) => {
+  try {
+    let payload;
+    try {
+      payload = jwt.verify(req.params.token, JWT_SECRET, {
+        issuer: 'qemma',
+        audience: 'invoice-share',
+      });
+    } catch {
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+
+    if (
+      payload?.purpose !== 'sales_invoice_share' ||
+      !payload.invoice_id ||
+      !payload.tenant_id
+    ) {
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+
+    const result = await servicePool.query(
+      `SELECT si.*, sr.full_name AS sales_rep_name,
+         COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
+         COALESCE(si.customer_name, c.full_name) AS customer_name_resolved,
+         COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
+                   FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
+       FROM sales_invoices si
+       LEFT JOIN sales_reps sr
+         ON sr.id = si.sales_rep_id
+        AND sr.tenant_id = si.tenant_id
+       LEFT JOIN customers c
+         ON c.id = si.customer_id
+        AND c.tenant_id = si.tenant_id
+       WHERE si.id = $1
+         AND si.tenant_id = $2
+       LIMIT 1`,
+      [payload.invoice_id, payload.tenant_id]
+    );
+
+    const row = result.rows[0];
+    if (!row) {
+      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
+    }
+    if (row.status === 'cancelled') {
+      return res.status(410).json({ ok: false, error: 'invoice_unavailable' });
+    }
+
+    const { settings } = await getSettings('tenant', {
+      tenantId: payload.tenant_id,
+      privileged: true,
+    });
+
+    const lang = String(req.query.lang || 'ar')
+      .toLowerCase()
+      .startsWith('en')
+      ? 'en'
+      : 'ar';
+
+    const printSettings = {
+      header: settings.invoice_header || '',
+      footer: settings.invoice_footer || '',
+      currency: settings.currency || null,
+      currencySymbol: settings.currency_symbol || null,
+      store: {
+        name: settings.name || '',
+        phone: settings.phone || '',
+        address: settings.address || '',
+        logo: settings.logo || '',
+      },
+    };
+
+    res.set('Cache-Control', 'no-store');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
+    res.json({
+      ok: true,
+      data: {
+        invoice: toPublicInvoice(row),
+        print_settings: printSettings,
+        lang,
+        expires_at: payload.exp
+          ? new Date(payload.exp * 1000).toISOString()
+          : null,
+      },
+    });
+  } catch (err) {
+    console.error('GET /sales-invoices/public error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
 //  GET /api/sales-invoices/rls/list
 // ═══════════════════════════════════════════════
 router.get('/rls/list', optionalAuth, async (req, res) => {
@@ -363,18 +520,28 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT si.*, sr.full_name AS sales_rep_name${itemsSelect}
+      `SELECT si.*, sr.full_name AS sales_rep_name,
+         COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
+         COALESCE(si.customer_name, c.full_name) AS customer_name_resolved${itemsSelect}
        FROM sales_invoices si
        LEFT JOIN sales_reps sr
          ON sr.id = si.sales_rep_id
         AND sr.tenant_id = si.tenant_id
+       LEFT JOIN customers c
+         ON c.id = si.customer_id
+        AND c.tenant_id = si.tenant_id
        ${where}
        ORDER BY si.created_at DESC
        LIMIT $${params.length}`,
       params
     );
 
-    res.json({ ok: true, count: result.rows.length, data: result.rows });
+    const data = result.rows.map((invoice) => ({
+      ...invoice,
+      share_token: buildInvoiceShareToken(invoice),
+    }));
+
+    res.json({ ok: true, count: data.length, data });
   } catch (err) {
     console.error('GET /sales-invoices/rls/list error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
@@ -390,12 +557,17 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT si.*, sr.full_name AS sales_rep_name,
+         COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
+         COALESCE(si.customer_name, c.full_name) AS customer_name_resolved,
          COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
                    FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
        FROM sales_invoices si
        LEFT JOIN sales_reps sr
          ON sr.id = si.sales_rep_id
         AND sr.tenant_id = si.tenant_id
+       LEFT JOIN customers c
+         ON c.id = si.customer_id
+        AND c.tenant_id = si.tenant_id
        WHERE si.id = $1`,
       [req.params.id]
     );
@@ -404,7 +576,13 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'invoice_not_found' });
     }
 
-    res.json({ ok: true, data: result.rows[0] });
+    res.json({
+      ok: true,
+      data: {
+        ...result.rows[0],
+        share_token: buildInvoiceShareToken(result.rows[0]),
+      },
+    });
   } catch (err) {
     console.error('GET /sales-invoices/rls/:id error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });

@@ -26,13 +26,16 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
       user,
       `SELECT 
          c.id, c.full_name, c.phone, c.email, c.address,
-         c.balance, c.opening_balance, c.total_purchases, c.total_paid,
+         c.region_id, r.name AS region_name,
+         c.balance, c.opening_balance, c.credit_limit,
+         c.total_purchases, c.total_paid,
          c.sales_rep_id, c.tenant_id, c.organization_id,
          c.created_at, c.updated_at,
          sr.full_name AS sales_rep_name,
          sr.phone AS sales_rep_phone
        FROM customers c
        LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id
+       LEFT JOIN regions r ON r.id = c.region_id
        WHERE c.is_active = true
        ORDER BY c.full_name
        LIMIT 500`
@@ -61,10 +64,12 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
       user,
       `SELECT 
          c.*,
+         r.name AS region_name,
          sr.full_name AS sales_rep_name,
          sr.phone AS sales_rep_phone
        FROM customers c
        LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id
+       LEFT JOIN regions r ON r.id = c.region_id
        WHERE c.id = $1`,
       [req.params.id]
     );
@@ -95,7 +100,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const { full_name, phone, email, address, opening_balance, sales_rep_id } = req.body;
+    const { full_name, phone, email, address, opening_balance, sales_rep_id, region_id, credit_limit } = req.body;
 
     if (!full_name || full_name.trim() === '') {
       client.release();
@@ -111,21 +116,52 @@ router.post('/rls', optionalAuth, async (req, res) => {
     }
 
     const openingBal = Number(opening_balance) || 0;
+    const regionId = region_id || null;
+    const parsedCreditLimit =
+      credit_limit === undefined || credit_limit === null || credit_limit === ''
+        ? null
+        : Number(credit_limit);
+
+    if (
+      parsedCreditLimit !== null &&
+      (!Number.isFinite(parsedCreditLimit) || parsedCreditLimit < 0)
+    ) {
+      client.release();
+      return res.status(400).json({
+        ok: false,
+        error: 'credit_limit must be a non-negative number',
+      });
+    }
 
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
 
+    if (regionId) {
+      const regionRes = await client.query(
+        `SELECT id FROM regions WHERE id = $1`,
+        [regionId]
+      );
+      if (regionRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          ok: false,
+          error: 'region_id is invalid or access denied',
+        });
+      }
+    }
+
     const custResult = await client.query(
       `INSERT INTO customers
          (full_name, phone, email, address,
           opening_balance, balance, total_purchases,
-          sales_rep_id, tenant_id, organization_id, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
+          sales_rep_id, region_id, credit_limit, tenant_id, organization_id, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
        RETURNING *`,
       [
         full_name.trim(), phone || null, email || null, address || null,
-        openingBal, openingBal, 0, sales_rep_id || null, tenantId, organizationId,
+        openingBal, openingBal, 0, sales_rep_id || null, regionId,
+        parsedCreditLimit, tenantId, organizationId,
       ]
     );
 
@@ -183,7 +219,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     const {
       full_name, phone, email, address, sales_rep_id,
-      opening_balance,
+      opening_balance, region_id, credit_limit,
     } = req.body;
 
     if (!full_name || full_name.trim() === '') {
@@ -202,6 +238,43 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     const oldCustomer = oldResult.rows[0];
 
+    const hasRegion = Object.prototype.hasOwnProperty.call(req.body, 'region_id');
+    const newRegionId = hasRegion ? (region_id || null) : (oldCustomer.region_id || null);
+
+    if (newRegionId) {
+      const regionCheck = await queryAsUser(
+        user,
+        'SELECT id FROM regions WHERE id = $1',
+        [newRegionId]
+      );
+      if (regionCheck.rows.length === 0) {
+        return res.status(400).json({
+          ok: false,
+          error: 'region_id is invalid or access denied',
+        });
+      }
+    }
+
+    const hasCreditLimit = Object.prototype.hasOwnProperty.call(req.body, 'credit_limit');
+    const parsedCreditLimit =
+      credit_limit === undefined || credit_limit === null || credit_limit === ''
+        ? null
+        : Number(credit_limit);
+
+    if (
+      parsedCreditLimit !== null &&
+      (!Number.isFinite(parsedCreditLimit) || parsedCreditLimit < 0)
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'credit_limit must be a non-negative number',
+      });
+    }
+
+    const newCreditLimit = hasCreditLimit
+      ? parsedCreditLimit
+      : oldCustomer.credit_limit ?? null;
+
     const hasOpeningBalance = opening_balance !== undefined && opening_balance !== null;
     const oldOpeningBal = Number(oldCustomer.opening_balance) || 0;
     const newOpeningBal = hasOpeningBalance ? Number(opening_balance) || 0 : oldOpeningBal;
@@ -217,13 +290,15 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       user,
       `UPDATE customers
        SET full_name = $1, phone = $2, email = $3, address = $4,
-           sales_rep_id = $5, opening_balance = $6, balance = $7,
+           sales_rep_id = $5, region_id = $6, credit_limit = $7,
+           opening_balance = $8, balance = $9,
            updated_at = NOW()
-       WHERE id = $8
+       WHERE id = $10
        RETURNING *`,
       [
         full_name.trim(), phone || null, email || null, address || null,
-        sales_rep_id || null, newOpeningBal, newBalance, req.params.id,
+        sales_rep_id || null, newRegionId, newCreditLimit,
+        newOpeningBal, newBalance, req.params.id,
       ]
     );
 
