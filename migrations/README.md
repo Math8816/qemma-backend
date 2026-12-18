@@ -16,6 +16,7 @@ migrations/
 ├── 004_currency_egp.sql         # العملة الافتراضية EGP + أسعار الباقات بالجنيه
 ├── 005_unit_factor_sync.sql     # مزامنة معامل التحويل من units + إعادة حساب الكميات والمخزون
 ├── 006_invoice_percent_fields.sql # أعمدة discount_percent/tax_percent للفواتير + backfill
+├── 007_regions.sql              # جدول المناطق + customers.region_id + RLS/grants
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -31,6 +32,7 @@ migrations/
 | `004_currency_egp.sql` | العملة الافتراضية `EGP` + أسعار الباقات بالجنيه |
 | `005_unit_factor_sync.sql` | `units.conversion_factor` مصدر الحقيقة · إعادة حساب الكميات المشتقة و`stock` · مشغّلات مزامنة عند تغيير الوحدة/المعامل + فهرس `product_units(unit_id, tenant_id)` |
 | `006_invoice_percent_fields.sql` | إضافة `discount_percent` و`tax_percent` إلى `sales_invoices` و`purchase_invoices` + backfill للمبالغ القديمة |
+| `007_regions.sql` | جدول `regions` (نطاق tenant/organization) + `customers.region_id` (FK SET NULL) + فهارس + RLS + صلاحيات `qemma_app` |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
