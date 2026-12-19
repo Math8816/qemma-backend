@@ -19,6 +19,7 @@ initSentry();
 const requestId = require('./src/middleware/requestId');
 const errorEnvelope = require('./src/middleware/errorEnvelope');
 const rlsContext = require('./src/middleware/rlsContext');
+const requestCurrency = require('./src/middleware/requestCurrency');
 const logger = require('./src/utils/logger');
 
 const rateLimit = require('express-rate-limit');
@@ -164,6 +165,7 @@ const trialsRouter = loadRouter('trials', './src/routes/trials');
 const backupRouter = loadRouter('backup', './src/routes/backup');
 const usersRouter = loadRouter('users', './src/routes/users');
 const auditRouter = loadRouter('audit', './src/routes/audit');
+const adminMaintenanceRouter = loadRouter('adminMaintenance', './src/routes/adminMaintenance', { required: true });
 const genericRouter = loadRouter('generic', './src/routes/generic', { required: true });
 const storageRouter = loadRouter('storage', './src/routes/storage');
 const reportsRouter = loadRouter('reports', './src/routes/reports');
@@ -235,6 +237,7 @@ app.use(maintenance);
 app.use(requestId);
 app.use(rlsContext);
 app.use(errorEnvelope);
+app.use(requestCurrency);
 
 // ═══════════════════════════════════════════════
 //  Request Logger
@@ -366,6 +369,7 @@ app.use('/api/trials', trialsRouter);
 app.use('/api/backup', backupRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/audit', auditRouter);
+app.use('/api/admin/maintenance', adminMaintenanceRouter);
 app.use('/api/generic', genericRouter);
 
 // Storage له limiter مستقل (خارج /api)
@@ -449,6 +453,18 @@ serverInstance = app.listen(PORT, () => {
   console.log(`🚀 Server → http://localhost:${PORT} (v${APP_VERSION})`);
   console.log('🧩 settings router: mounted');
   console.log(`🛡️  env: ${process.env.NODE_ENV || 'development'}`);
+
+  try {
+    require('./src/services/maintenance/platformBackupService').startPlatformBackupScheduler();
+  } catch (err) {
+    console.error('⚠️ platform auto-backup scheduler failed to start:', err.message);
+  }
+
+  try {
+    require('./src/services/backup/storeAutoBackupScheduler').startStoreAutoBackupScheduler();
+  } catch (err) {
+    console.error('⚠️ store auto-backup scheduler failed to start:', err.message);
+  }
 });
 
 serverInstance.on('error', (err) => {

@@ -9,6 +9,11 @@ const bcrypt = require('bcrypt');
 const pool = require('../db-service');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const {
+  getTrialDemoStatus,
+  seedTrialDemoData,
+  resetTrialDemoData,
+} = require('../services/trialDemoData');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -19,6 +24,34 @@ function requireRole(user, roles) {
   if (!user?.sub) return { ok: false, code: 401, error: 'Authentication required' };
   if (!roles.includes(user.role)) return { ok: false, code: 403, error: 'Access denied' };
   return { ok: true };
+}
+
+function requireTrialOwner(user) {
+  if (!user?.sub) return { ok: false, code: 401, error: 'Authentication required' };
+  if (user.role !== 'trial_store_admin') {
+    return { ok: false, code: 403, error: 'Access denied' };
+  }
+  if (!user.tenant_id) return { ok: false, code: 400, error: 'tenant_required' };
+  return { ok: true };
+}
+
+function sendDemoError(res, err, route) {
+  if (err.statusCode && err.statusCode < 500) {
+    return res.status(err.statusCode).json({
+      ok: false,
+      error: err.code || 'trial_demo_error',
+      message: err.message,
+    });
+  }
+
+  console.error(`${route} error:`, err);
+  return res.status(500).json({
+    ok: false,
+    error: 'internal_server_error',
+    ...(String(process.env.ALLOW_ERROR_DETAILS || '').toLowerCase() === 'true'
+      ? { message: err.message }
+      : {}),
+  });
 }
 
 // ═══════════════════════════════════════════════
@@ -228,6 +261,72 @@ router.get('/', optionalAuth, async (req, res) => {
   } catch (err) {
     console.error('GET /api/trials error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/trials/demo-status
+//  هل تم زرع بيانات التجربة؟ (للمستخدم التجريبي نفسه فقط)
+// ═══════════════════════════════════════════════
+router.get('/demo-status', optionalAuth, async (req, res) => {
+  try {
+    const check = requireTrialOwner(req.user);
+    if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
+
+    const status = await getTrialDemoStatus(pool, req.user.tenant_id);
+    res.json({ ok: true, ...status });
+  } catch (err) {
+    sendDemoError(res, err, 'GET /api/trials/demo-status');
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  POST /api/trials/demo/seed
+//  بدء التجربة: زرع البيانات من الصفر
+// ═══════════════════════════════════════════════
+router.post('/demo/seed', optionalAuth, async (req, res) => {
+  const check = requireTrialOwner(req.user);
+  if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await seedTrialDemoData(client, {
+      tenantId: req.user.tenant_id,
+      organizationId: req.user.organization_id || null,
+    });
+    await client.query('COMMIT');
+    res.status(201).json({ ok: true, ...result });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    sendDemoError(res, err, 'POST /api/trials/demo/seed');
+  } finally {
+    client.release();
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  POST /api/trials/demo/reset
+//  إعادة التعيين: مسح البيانات التجارية وزرعها من جديد
+// ═══════════════════════════════════════════════
+router.post('/demo/reset', optionalAuth, async (req, res) => {
+  const check = requireTrialOwner(req.user);
+  if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await resetTrialDemoData(client, {
+      tenantId: req.user.tenant_id,
+      organizationId: req.user.organization_id || null,
+    });
+    await client.query('COMMIT');
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    sendDemoError(res, err, 'POST /api/trials/demo/reset');
+  } finally {
+    client.release();
   }
 });
 

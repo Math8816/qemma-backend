@@ -13,6 +13,8 @@ const pool = require('../db-service');
 const { sendEmail } = require('../utils/mailer');
 const { getPlatformSettings } = require('../services/platformSettings');
 const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
+const { setTenantCountry } = require('../services/currency/currencyService');
+const { normalizeCountry } = require('../services/currency/countries');
 
 const {
   validate,
@@ -958,6 +960,7 @@ router.post('/trial-signup', async (req, res) => {
   const client = await pool.connect();
   try {
     const { email, full_name, phone, store_name } = req.body || {};
+    const country = normalizeCountry(req.body?.country);
 
     // ═══ Validation ═══
     if (!email || !email.includes('@')) {
@@ -970,6 +973,12 @@ router.post('/trial-signup', async (req, res) => {
       return res.status(400).json({
         error: 'missing_name',
         error_description: 'Full name is required',
+      });
+    }
+    if (!country) {
+      return res.status(400).json({
+        error: 'invalid_country',
+        error_description: 'Country is required (EG or OM)',
       });
     }
 
@@ -1047,6 +1056,9 @@ router.post('/trial-signup', async (req, res) => {
     );
     const tenant = tenantRows[0];
 
+    // ═══ 2.1 حفظ بلد المحل وعملته ═══
+    const countryMeta = await setTenantCountry(client, tenant.id, country);
+
     // ═══ 3. إنشاء trial_signups (مع password_hash) ═══
     const trialId = crypto.randomUUID();
 
@@ -1096,7 +1108,12 @@ router.post('/trial-signup', async (req, res) => {
         subscription_status: 'active',
         subscription_expires_at: trialEndsAt,
         context_type: 'tenant',
-        tenant: { id: tenant.id, name: tenant.name },
+        tenant: {
+          id: tenant.id,
+          name: tenant.name,
+          country: countryMeta.code,
+          currency: countryMeta.currency,
+        },
       },
       trial: {
         starts_at: new Date().toISOString(),

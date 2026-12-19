@@ -16,6 +16,14 @@ const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const servicePool = require('../db-service');
 const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
+const {
+  setTenantCountry,
+  tenantHasBusinessData,
+  resolveOrganizationCurrency,
+  resolveTenantCurrency,
+  resolvePlatformCurrency,
+} = require('../services/currency/currencyService');
+const { normalizeCountry } = require('../services/currency/countries');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -45,7 +53,24 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     let query = `
       SELECT 
         id, name, email, is_active,
-        subscription_plan, subscription_status, organization_id, created_at
+        subscription_plan, subscription_status, organization_id, created_at,
+        COALESCE(
+          (SELECT value FROM settings
+            WHERE tenant_id = tenants.id AND key = 'country'
+            LIMIT 1),
+          CASE (SELECT value FROM settings
+                 WHERE tenant_id = tenants.id AND key = 'currency'
+                 LIMIT 1)
+            WHEN 'EGP' THEN 'EG'
+            WHEN 'OMR' THEN 'OM'
+            ELSE ''
+          END
+        ) AS country,
+        COALESCE((
+          SELECT value FROM settings
+           WHERE tenant_id = tenants.id AND key = 'currency'
+           LIMIT 1
+        ), '') AS currency
       FROM tenants
       WHERE 1=1
     `;
@@ -97,7 +122,24 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
          id, name, email, phone, address, logo, subdomain,
          is_active, subscription_plan, subscription_status,
          subscription_started_at, subscription_expires_at,
-         organization_id, created_at, updated_at
+         organization_id, created_at, updated_at,
+         COALESCE(
+           (SELECT value FROM settings
+             WHERE tenant_id = tenants.id AND key = 'country'
+             LIMIT 1),
+           CASE (SELECT value FROM settings
+                  WHERE tenant_id = tenants.id AND key = 'currency'
+                  LIMIT 1)
+             WHEN 'EGP' THEN 'EG'
+             WHEN 'OMR' THEN 'OM'
+             ELSE ''
+           END
+         ) AS country,
+         COALESCE((
+           SELECT value FROM settings
+            WHERE tenant_id = tenants.id AND key = 'currency'
+            LIMIT 1
+         ), '') AS currency
        FROM tenants
        WHERE id = $1`,
       [req.params.id]
@@ -147,6 +189,46 @@ router.post('/rls', optionalAuth, async (req, res) => {
   if (!name) return res.status(400).json({ ok: false, error: 'name_required' });
   if (!email) return res.status(400).json({ ok: false, error: 'email_required' });
 
+  let countryCode = null;
+  try {
+    const requestedCountry =
+      body.country !== undefined && body.country !== null && String(body.country).trim() !== ''
+        ? normalizeCountry(body.country)
+        : null;
+
+    if (
+      body.country !== undefined &&
+      body.country !== null &&
+      String(body.country).trim() !== '' &&
+      !requestedCountry
+    ) {
+      return res.status(400).json({ ok: false, error: 'invalid_country', message: 'بلد المحل غير صالح' });
+    }
+
+    countryCode = requestedCountry;
+    if (body.organization_id) {
+      const orgCurrency = await resolveOrganizationCurrency(body.organization_id);
+      if (requestedCountry && orgCurrency.country && requestedCountry !== orgCurrency.country) {
+        return res
+          .status(400)
+          .json({ ok: false, error: 'country_inherited_from_chain', message: 'بلد الفرع يُورث من السلسلة' });
+      }
+      countryCode = orgCurrency.country || requestedCountry;
+    }
+
+    if (!countryCode) {
+      const platformCurrency = await resolvePlatformCurrency();
+      countryCode = platformCurrency.country;
+    }
+
+    if (!countryCode) {
+      return res.status(400).json({ ok: false, error: 'invalid_country', message: 'بلد المحل غير صالح' });
+    }
+  } catch (err) {
+    console.error('POST /tenants/rls country error:', err.message);
+    return res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+
   const client = await servicePool.connect();
   try {
     await client.query('BEGIN');
@@ -171,11 +253,21 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
     const tenant = rows[0];
 
+    // بلد المحل وعملته — داخل نفس المعاملة
+    const countryMeta = await setTenantCountry(client, tenant.id, countryCode);
+
     // خزينة افتراضية — داخل نفس المعاملة
     await ensureDefaultTreasury(client, tenant.id);
 
     await client.query('COMMIT');
-    res.status(201).json({ ok: true, data: tenant });
+    res.status(201).json({
+      ok: true,
+      data: {
+        ...tenant,
+        country: countryMeta.code,
+        currency: countryMeta.currency,
+      },
+    });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /tenants/rls error:', err.code, err.message);
@@ -211,6 +303,81 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     }
 
     const body = req.body || {};
+
+    let countryToApply = null;
+    let countryInputProvided = false;
+
+    // بلد المحل: من لوحة الإدارة فقط، ولا يتغير بعد وجود بيانات
+    try {
+      const existingRes = await servicePool.query(
+        `SELECT id, organization_id FROM tenants WHERE id = $1 LIMIT 1`,
+        [req.params.id]
+      );
+      if (existingRes.rows.length === 0) {
+        return res.status(404).json({ ok: false, error: 'Tenant not found' });
+      }
+
+      const existing = existingRes.rows[0];
+      const targetOrgId =
+        isDeveloper && body.organization_id !== undefined
+          ? body.organization_id || null
+          : existing.organization_id;
+      const organizationChanged =
+        (existing.organization_id || null) !== (targetOrgId || null);
+
+      let requestedCountry = null;
+      const hasCountryField =
+        body.country !== undefined &&
+        body.country !== null &&
+        String(body.country).trim() !== '';
+      countryInputProvided = hasCountryField;
+
+      if (hasCountryField) {
+        if (!isPrivileged) {
+          return res.status(403).json({ ok: false, error: 'country_admin_only', message: 'بلد المحل يُحدَّد من لوحة الإدارة فقط' });
+        }
+        requestedCountry = normalizeCountry(body.country);
+        if (!requestedCountry) {
+          return res.status(400).json({ ok: false, error: 'invalid_country', message: 'بلد المحل غير صالح' });
+        }
+      }
+
+      if (isPrivileged) {
+        const currentCurrency = await resolveTenantCurrency(req.params.id);
+
+        if (targetOrgId) {
+          const orgCurrency = await resolveOrganizationCurrency(targetOrgId);
+          if (!orgCurrency.country) {
+            if (requestedCountry) {
+              return res.status(400).json({ ok: false, error: 'chain_country_required', message: 'حدد بلد السلسلة أولًا من لوحة الإدارة' });
+            }
+          } else {
+            if (requestedCountry && requestedCountry !== orgCurrency.country) {
+              return res
+                .status(400)
+                .json({ ok: false, error: 'country_inherited_from_chain', message: 'بلد الفرع يُورث من السلسلة' });
+            }
+
+            if (organizationChanged && currentCurrency.country !== orgCurrency.country) {
+              if (await tenantHasBusinessData(servicePool, req.params.id)) {
+                return res.status(409).json({ ok: false, error: 'country_locked_has_data', message: 'لا يمكن تغيير بلد المحل بعد وجود بيانات — أعد تعيين البيانات أولًا' });
+              }
+              countryToApply = orgCurrency.country;
+            }
+          }
+        } else if (requestedCountry) {
+          if (currentCurrency.country !== requestedCountry) {
+            if (await tenantHasBusinessData(servicePool, req.params.id)) {
+              return res.status(409).json({ ok: false, error: 'country_locked_has_data', message: 'لا يمكن تغيير بلد المحل بعد وجود بيانات — أعد تعيين البيانات أولًا' });
+            }
+            countryToApply = requestedCountry;
+          }
+        }
+      }
+    } catch (err) {
+      console.error('PUT /tenants/rls/:id country error:', err.message);
+      return res.status(500).json({ ok: false, error: 'internal_server_error' });
+    }
 
     // 🔒 الاسم: المطوّر ومساعده (المالك يعيد التسمية عبر مسار الفرع)
     if (body.name !== undefined && !isPrivileged) {
@@ -282,7 +449,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       updates.push(`${field} = $${values.length}`);
     }
 
-    if (updates.length === 0) {
+    if (updates.length === 0 && !countryInputProvided) {
       return res.status(400).json({ ok: false, error: 'no_valid_fields' });
     }
 
@@ -301,20 +468,31 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Tenant not found' });
     }
 
+    if (countryToApply) {
+      await setTenantCountry(servicePool, req.params.id, countryToApply);
+    }
+
+    const tenantCurrency = await resolveTenantCurrency(req.params.id);
+    const tenantData = {
+      ...result.rows[0],
+      country: tenantCurrency.country,
+      currency: tenantCurrency.currency,
+    };
+
     try {
       if (typeof req.audit === 'function') {
         await req.audit({
           action: 'update',
           tableName: 'tenants',
           recordId: req.params.id,
-          newData: result.rows[0],
+          newData: tenantData,
         });
       }
     } catch (auditErr) {
       console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
     }
 
-    res.json({ ok: true, data: result.rows[0] });
+    res.json({ ok: true, data: tenantData });
   } catch (err) {
     console.error('PUT /tenants/rls/:id error:', err.message);
     if (err.code === '42501') {

@@ -109,8 +109,9 @@ async function createBackup(user, scopeId, scopeType, metadata = {}) {
     organization_id: user.organization_id || null,
     tables_count: TENANT_TABLES.length,
     records_count: totalRecords,
-    created_by: user.sub,
-    created_by_email: user.email,
+    created_by: metadata.createdBy || user.sub,
+    created_by_email: metadata.createdByEmail || user.email,
+    notes: metadata.notes || null,
     version: '2.1',
   });
 

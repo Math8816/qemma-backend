@@ -8,9 +8,16 @@
 //  ✅ توافق رجعي: computeTotals(items, { discount, tax, paid })
 // ═══════════════════════════════════════════════
 
+const { getRequestCurrency } = require('./currencyContext');
+
 // الافتراضي = 3 خانات (OMR) · إعدادات المنصة قد تغيّرها إلى 2 (EGP/USD) عند التحميل
 let DECIMALS = Number(process.env.MONEY_DECIMALS || 3);
 let FACTOR = 10 ** DECIMALS;
+
+function activeDecimals() {
+  const ctx = getRequestCurrency();
+  return Number.isInteger(ctx?.decimals) ? ctx.decimals : DECIMALS;
+}
 
 // 💱 ضبط عدد الخانات العشرية حسب عملة المنصة (OMR=3 · EGP/USD=2)
 function setCurrencyDecimals(decimals) {
@@ -29,7 +36,7 @@ function shift(value, decimals) {
   return Number(`${mantissa}e${Number(exponent) + decimals}`);
 }
 
-function round(value, decimals = DECIMALS) {
+function round(value, decimals = activeDecimals()) {
   const n = Number(value);
   if (!Number.isFinite(n)) return 0;
   const sign = n < 0 ? -1 : 1;
@@ -39,7 +46,7 @@ function round(value, decimals = DECIMALS) {
 }
 
 function money(value) {
-  return round(value, DECIMALS);
+  return round(value, activeDecimals());
 }
 
 function badRequest(code, message, details) {
@@ -186,10 +193,10 @@ function computeTotals(items = [], options = {}) {
 
 module.exports = {
   get DECIMALS() {
-    return DECIMALS;
+    return activeDecimals();
   },
   get FACTOR() {
-    return FACTOR;
+    return 10 ** activeDecimals();
   },
   setCurrencyDecimals,
   round,

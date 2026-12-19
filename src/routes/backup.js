@@ -37,6 +37,25 @@ function getScope(req) {
   return { id: user.tenant_id, type: 'tenant' };
 }
 
+// Store backups are intentionally restricted to the store admin role only.
+// Organization backups remain available to owners/org admins.
+function authorizeBackupScope(req, res, scopeType) {
+  const role = req.user?.role;
+  const allowed =
+    scopeType === 'tenant'
+      ? role === 'store_admin'
+      : ['owner', 'org_admin'].includes(role);
+  if (!allowed) {
+    res.status(403).json({
+      ok: false,
+      error: 'backup_role_forbidden',
+      message: 'Backup is available to the store admin only',
+    });
+    return false;
+  }
+  return true;
+}
+
 // ⭐ فحص الخطة
 async function checkBackupAllowed(user) {
   const planRes = await pool.query(
@@ -69,6 +88,7 @@ router.post('/create', optionalAuth, async (req, res) => {
     }
 
     const { id: scopeId, type: scopeType } = getScope(req);
+    if (!authorizeBackupScope(req, res, scopeType)) return;
 
     const result = await backupService.createBackup(
       req.user,
@@ -91,6 +111,7 @@ router.get('/list', optionalAuth, async (req, res) => {
     if (!requireAuth(req, res)) return;
 
     const { id: scopeId, type: scopeType } = getScope(req);
+    if (!authorizeBackupScope(req, res, scopeType)) return;
     const files = await backupStorage.list(scopeType, scopeId);
 
     res.json({ ok: true, files, count: files.length });
@@ -122,6 +143,7 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
     }
 
     const { id: scopeId, type: scopeType } = getScope(req);
+    if (!authorizeBackupScope(req, res, scopeType)) return;
     const { id } = req.params;
 
     // ⭐ تحقق مبكر
@@ -158,6 +180,9 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
 router.get('/download/:id', optionalAuth, async (req, res) => {
   try {
     if (!requireAuth(req, res)) return;
+
+    const { id: scopeId, type: scopeType } = getScope(req);
+    if (!authorizeBackupScope(req, res, scopeType)) return;
 
     const allowed = await checkBackupAllowed(req.user);
     if (!allowed) {
@@ -206,6 +231,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
 
     const { id } = req.params;
     const { id: scopeId, type: scopeType } = getScope(req);
+    if (!authorizeBackupScope(req, res, scopeType)) return;
 
     // ⭐ تحقق مبكر
     if (!id || id === 'undefined' || id === 'null') {

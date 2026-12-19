@@ -149,6 +149,27 @@ const PLATFORM = {
     error: 'invalid_default_plan',
     consumers: [],
   },
+  autoBackupEnabled: {
+    type: 'boolean',
+    default: true,
+    check: (v) => typeof v === 'boolean',
+    error: 'invalid_auto_backup_enabled',
+    consumers: ['admin platform backups'],
+  },
+  autoBackupIntervalHours: {
+    type: 'number',
+    default: 24,
+    check: (v) => Number.isInteger(v) && v >= 1 && v <= 168,
+    error: 'invalid_auto_backup_interval',
+    consumers: ['admin platform backup scheduler'],
+  },
+  autoBackupKeep: {
+    type: 'number',
+    default: 10,
+    check: (v) => Number.isInteger(v) && v >= 1 && v <= 50,
+    error: 'invalid_auto_backup_keep',
+    consumers: ['admin platform backups retention'],
+  },
 };
 
 // حقول tenants (أعمدة)
@@ -192,6 +213,13 @@ const TENANT_IDENTITY = {
 
 // تفضيلات settings (key/value)
 const TENANT_PREFS = {
+  country: {
+    type: 'string',
+    default: '',
+    check: (v) => v === '' || ['EG', 'OM'].includes(String(v).toUpperCase()),
+    error: 'invalid_country',
+    consumers: ['store currency', 'trial demo data', 'admin store settings'],
+  },
   role_permissions: {
     type: 'object',
     default: {},

@@ -13,6 +13,14 @@ const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const servicePool = require('../db-service');
 const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
+const {
+  setOrganizationCountry,
+  setTenantCountry,
+  resolveOrganizationCurrency,
+  resolvePlatformCurrency,
+  organizationHasBusinessData,
+} = require('../services/currency/currencyService');
+const { normalizeCountry } = require('../services/currency/countries');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -35,22 +43,59 @@ router.post('/', optionalAuth, async (req, res) => {
     const check = requireRole(req.user, ['developer']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
-    const { name, plan, createdBy = null } = req.body;
+    const { name, plan, createdBy = null, country } = req.body;
     if (!name?.trim()) return res.status(400).json({ ok: false, error: 'اسم السلسلة مطلوب' });
     if (!ORG_PLANS.includes(plan)) {
       return res.status(400).json({ ok: false, error: `الباقة يجب أن تكون: ${ORG_PLANS.join(', ')}` });
     }
 
-    const { rows } = await pool.query(
-      `INSERT INTO organizations
-        (name, plan, max_branches, current_branches, owner_id, created_by,
-         is_active, subscription_status, subscription_started_at, subscription_expires_at)
-       VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days')
-       RETURNING *`,
-      [name.trim(), plan, getMaxBranches(plan), createdBy]
-    );
+    const requestedCountry = country ? normalizeCountry(country) : null;
+    if (country && !requestedCountry) {
+      return res.status(400).json({ ok: false, error: 'invalid_country', message: 'بلد السلسلة غير صالح' });
+    }
 
-    res.status(201).json({ ok: true, success: true, organization: rows[0] });
+    let countryCode = requestedCountry;
+    if (!countryCode) {
+      const platformCurrency = await resolvePlatformCurrency();
+      countryCode = platformCurrency.country;
+    }
+    if (!countryCode) {
+      return res.status(400).json({ ok: false, error: 'invalid_country', message: 'بلد السلسلة غير صالح' });
+    }
+
+    const client = await servicePool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const { rows } = await client.query(
+        `INSERT INTO organizations
+          (name, plan, max_branches, current_branches, owner_id, created_by,
+           is_active, subscription_status, subscription_started_at, subscription_expires_at)
+         VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days')
+         RETURNING *`,
+        [name.trim(), plan, getMaxBranches(plan), createdBy]
+      );
+
+      const meta = await setOrganizationCountry(client, rows[0].id, countryCode, {
+        propagate: true,
+      });
+
+      await client.query('COMMIT');
+      res.status(201).json({
+        ok: true,
+        success: true,
+        organization: {
+          ...rows[0],
+          country: meta.code,
+          currency: meta.currency,
+        },
+      });
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   } catch (err) {
     console.error('POST /organizations error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
@@ -64,7 +109,13 @@ router.get('/me/current', optionalAuth, async (req, res) => {
     if (!req.user.organization_id) return res.json({ ok: true, data: null });
 
     const { rows } = await pool.query(
-      `SELECT * FROM organizations WHERE id = $1`,
+      `SELECT o.*,
+              (SELECT s.value FROM settings s
+                WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
+              (SELECT s.value FROM settings s
+                WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
+       FROM organizations o
+       WHERE o.id = $1`,
       [req.user.organization_id]
     );
     res.json({ ok: true, data: rows[0] || null });
@@ -84,7 +135,11 @@ router.get('/:id', optionalAuth, async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT o.*, u.full_name AS owner_name, u.email AS owner_email
+      `SELECT o.*, u.full_name AS owner_name, u.email AS owner_email,
+              (SELECT s.value FROM settings s
+                WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
+              (SELECT s.value FROM settings s
+                WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
        FROM organizations o
        LEFT JOIN users u ON u.id = o.owner_id
        WHERE o.id = $1`,
@@ -106,9 +161,33 @@ router.put('/:id', optionalAuth, async (req, res) => {
     const check = requireRole(user, ['developer', 'dev_assistant']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
-    const { name, plan, is_active, subscription_status } = req.body;
+    const { name, plan, is_active, subscription_status, country } = req.body;
     const updates = [];
     const values = [];
+    let countryToApply = null;
+
+    const orgRes = await servicePool.query(
+      `SELECT id FROM organizations WHERE id = $1 LIMIT 1`,
+      [req.params.id]
+    );
+    if (orgRes.rows.length === 0) {
+      return res.status(404).json({ ok: false, error: 'Not found' });
+    }
+
+    if (country !== undefined) {
+      const normalized = normalizeCountry(country);
+      if (!normalized) {
+        return res.status(400).json({ ok: false, error: 'invalid_country', message: 'بلد السلسلة غير صالح' });
+      }
+
+      const currentCountry = await resolveOrganizationCurrency(req.params.id);
+      if (currentCountry.source !== 'organization' || currentCountry.country !== normalized) {
+        if (await organizationHasBusinessData(servicePool, req.params.id)) {
+          return res.status(409).json({ ok: false, error: 'country_locked_has_data', message: 'لا يمكن تغيير بلد السلسلة بعد وجود بيانات في الفروع' });
+        }
+        countryToApply = normalized;
+      }
+    }
 
     if (name !== undefined) { values.push(name); updates.push(`name = $${values.length}`); }
     // الباقة/حالة الاشتراك: للمطوّر فقط (تُتجاهل بصمت لمساعد المطوّر)
@@ -122,7 +201,9 @@ router.put('/:id', optionalAuth, async (req, res) => {
       values.push(subscription_status); updates.push(`subscription_status = $${values.length}`);
     }
 
-    if (updates.length === 0) return res.status(400).json({ ok: false, error: 'No fields to update' });
+    if (updates.length === 0 && country === undefined) {
+      return res.status(400).json({ ok: false, error: 'No fields to update' });
+    }
 
     updates.push(`updated_at = NOW()`);
     values.push(req.params.id);
@@ -133,7 +214,23 @@ router.put('/:id', optionalAuth, async (req, res) => {
     );
 
     if (rows.length === 0) return res.status(404).json({ ok: false, error: 'Not found' });
-    res.json({ ok: true, success: true, organization: rows[0] });
+
+    if (countryToApply) {
+      await setOrganizationCountry(servicePool, req.params.id, countryToApply, {
+        propagate: true,
+      });
+    }
+
+    const orgCurrency = await resolveOrganizationCurrency(req.params.id);
+    res.json({
+      ok: true,
+      success: true,
+      organization: {
+        ...rows[0],
+        country: orgCurrency.country,
+        currency: orgCurrency.currency,
+      },
+    });
   } catch (err) {
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
@@ -199,6 +296,8 @@ router.post('/:id/branches', optionalAuth, async (req, res) => {
       return res.status(409).json({ ok: false, error: `الحد الأقصى ${org.max_branches} فروع` });
     }
 
+    const orgCurrency = await resolveOrganizationCurrency(req.params.id, client);
+
     // ═══════════════════════════════════════════════════════════
 //  🎯 خريطة تحويل: باقة السلسلة → باقة الفرع
 //  premium    → standard_plus
@@ -230,6 +329,10 @@ const tenantRes = await client.query(
   ]
 );
     const tenant = tenantRes.rows[0];
+
+    if (orgCurrency.country) {
+      await setTenantCountry(client, tenant.id, orgCurrency.country);
+    }
 
     const isFirst = org.current_branches === 0;
     const finalHq = isHq || isFirst;
@@ -634,7 +737,11 @@ router.get('/', optionalAuth, async (req, res) => {
         o.created_at,
         o.updated_at,
         u.full_name AS owner_name,
-        u.email AS owner_email
+        u.email AS owner_email,
+        (SELECT s.value FROM settings s
+          WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
+        (SELECT s.value FROM settings s
+          WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
       FROM organizations o
       LEFT JOIN users u ON u.id = o.owner_id
       ORDER BY o.created_at DESC

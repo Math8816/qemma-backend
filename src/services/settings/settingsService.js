@@ -28,6 +28,7 @@ const {
   ORG_PREFS,
 } = require('./registry');
 const { getPlatformSettings, invalidatePlatformSettingsCache } = require('../platformSettings');
+const { countryByCurrency } = require('../currency/countries');
 
 // ─── كشف نوع عمود value (text أو jsonb) مرة واحدة ───
 let valueCastPromise = null;
@@ -187,6 +188,11 @@ async function readTenantSettings(tenantId, { privileged = false } = {}) {
     if (def) settings[row.key] = parseValue(def, row.value);
   }
 
+  if (!settings.country && settings.currency) {
+    const derivedCountry = countryByCurrency(settings.currency);
+    if (derivedCountry) settings.country = derivedCountry;
+  }
+
   Object.keys(TENANT_IDENTITY).forEach((k) => {
     if (tenant[k] !== null && tenant[k] !== undefined) settings[k] = tenant[k];
   });
@@ -245,6 +251,14 @@ function assertTenantPermissions({ user, tenant, keys }) {
   const role = user?.role;
 
   if (role === 'developer') return;
+
+  if (['country', 'currency', 'currency_symbol'].some((key) => key in keys)) {
+    throw httpError(
+      'currency_admin_only',
+      'بلد المحل وعملته يُحدَّدان من لوحة الإدارة فقط',
+      403
+    );
+  }
 
   const isOwnTenant =
     STORE_WRITE_ROLES.includes(role) && String(user?.tenant_id) === String(tenant.id);
