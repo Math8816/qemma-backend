@@ -1,5 +1,5 @@
 // Trial demo data — cleanup + seed.
-// Chosen by the platform currency: EGP → Egypt, OMR → Oman.
+// Chosen by the trial store currency: EGP → Egypt, AED → UAE, OMR → Oman.
 
 const crypto = require('crypto');
 const { resolveTenantCurrency } = require('./currency/currencyService');
@@ -13,6 +13,7 @@ const { TENANT_TABLES } = require('./backup/backupService');
 
 const DATASETS = {
   EGP: require('./trialDemo/egypt'),
+  AED: require('./trialDemo/uae'),
   OMR: require('./trialDemo/oman'),
 };
 

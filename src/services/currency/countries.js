@@ -1,5 +1,5 @@
 // Supported store countries and their accounting currency.
-// The platform can serve Egypt (EGP) and Oman (OMR) stores on one deployment.
+// The platform can serve Egypt (EGP), UAE (AED) and Oman (OMR) stores on one deployment.
 
 const COUNTRIES = {
   EG: {
@@ -15,6 +15,20 @@ const COUNTRIES = {
     currencyNameEn: 'Egyptian Pound',
     decimals: 2,
     taxRate: 14,
+  },
+  AE: {
+    code: 'AE',
+    country: 'AE',
+    nameAr: 'الإمارات',
+    nameEn: 'United Arab Emirates',
+    flag: '🇦🇪',
+    currency: 'AED',
+    currencySymbolAr: 'د.إ',
+    currencySymbolEn: 'AED',
+    currencyNameAr: 'الدرهم الإماراتي',
+    currencyNameEn: 'UAE Dirham',
+    decimals: 2,
+    taxRate: 5,
   },
   OM: {
     code: 'OM',
@@ -34,6 +48,7 @@ const COUNTRIES = {
 
 const CURRENCY_TO_COUNTRY = {
   EGP: 'EG',
+  AED: 'AE',
   OMR: 'OM',
 };
 

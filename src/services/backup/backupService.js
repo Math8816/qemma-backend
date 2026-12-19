@@ -104,7 +104,7 @@ async function createBackup(user, scopeId, scopeType, metadata = {}) {
 
   // 4. Save via Adapter
   const id = crypto.randomUUID();
-  const saved = await backupStorage.save(id, scopeType, scopeId, backupData, {
+  const saved = await backupStorage.savePrivileged(id, scopeType, scopeId, backupData, {
     tenant_id: user.tenant_id || null,
     organization_id: user.organization_id || null,
     tables_count: TENANT_TABLES.length,
@@ -116,7 +116,7 @@ async function createBackup(user, scopeId, scopeType, metadata = {}) {
   });
 
   // 5. Cleanup old (احتفظ بأحدث 10)
-  await backupStorage.cleanup(scopeType, scopeId, backupStorage.config.maxBackupsPerScope);
+  await backupStorage.cleanupPrivileged(scopeType, scopeId, backupStorage.config.maxBackupsPerScope);
 
   return {
     id: saved.id,
@@ -128,6 +128,64 @@ async function createBackup(user, scopeId, scopeType, metadata = {}) {
     sizeCompressed: saved.sizeCompressed,
     counts,
     backupDate: backupData.backup_date,
+  };
+}
+
+// ═══════════════════════════════════════════════════════════
+//  📤 Import .qbak — حفظ الملف ثم استعادته
+// ═══════════════════════════════════════════════════════════
+async function importBackup(user, scopeId, scopeType, fileBuffer) {
+  const backupData = await backupStorage.decodeFile(fileBuffer);
+  if (
+    !backupData ||
+    backupData.scope_id !== scopeId ||
+    backupData.scope_type !== scopeType ||
+    !backupData.tables ||
+    typeof backupData.tables !== 'object' ||
+    Array.isArray(backupData.tables)
+  ) {
+    throw new Error('Backup scope mismatch or invalid payload');
+  }
+
+  const id = crypto.randomUUID();
+  const tableNames = Object.keys(backupData.tables);
+  const counts =
+    backupData.counts && typeof backupData.counts === 'object'
+      ? backupData.counts
+      : {};
+  const countValues = Object.values(counts);
+  const totalRecords = countValues.length
+    ? countValues.reduce((sum, value) => sum + (Number(value) || 0), 0)
+    : tableNames.reduce((sum, table) => {
+        const rows = backupData.tables[table];
+        return sum + (Array.isArray(rows) ? rows.length : 0);
+      }, 0);
+
+  await backupStorage.savePrivileged(id, scopeType, scopeId, backupData, {
+    tenant_id: user.tenant_id || null,
+    organization_id: user.organization_id || null,
+    tables_count: tableNames.length,
+    records_count: totalRecords,
+    created_by: user.sub,
+    created_by_email: user.email,
+    notes: 'imported',
+    version: backupData.version || '2.1',
+  });
+
+  await backupStorage.cleanupPrivileged(
+    scopeType,
+    scopeId,
+    backupStorage.config.maxBackupsPerScope
+  );
+
+  const result = await restoreBackup(user, id, scopeId, scopeType);
+  return {
+    backupId: id,
+    scopeId,
+    scopeType,
+    totalRecords,
+    tables: tableNames.length,
+    ...result,
   };
 }
 
@@ -272,6 +330,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
 
 module.exports = {
   createBackup,
+  importBackup,
   restoreBackup,
   TENANT_TABLES,
 };

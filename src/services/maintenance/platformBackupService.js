@@ -75,7 +75,7 @@ async function createPlatformBackup({ createdBy = null, createdByEmail = null, n
     counts,
   };
 
-  const saved = await backupStorage.save(
+  const saved = await backupStorage.savePrivileged(
     id,
     PLATFORM_SCOPE_TYPE,
     PLATFORM_SCOPE_ID,
@@ -100,7 +100,7 @@ async function createPlatformBackup({ createdBy = null, createdByEmail = null, n
   } catch {
     /* use the existing default */
   }
-  await backupStorage.cleanup(PLATFORM_SCOPE_TYPE, PLATFORM_SCOPE_ID, keep);
+  await backupStorage.cleanupPrivileged(PLATFORM_SCOPE_TYPE, PLATFORM_SCOPE_ID, keep);
 
   return {
     id: saved.id,
@@ -113,6 +113,59 @@ async function createPlatformBackup({ createdBy = null, createdByEmail = null, n
     backupDate,
     notes,
   };
+}
+
+async function importPlatformBackup(fileBuffer, { developerId, developerEmail, ipAddress, userAgent } = {}) {
+  const data = await backupStorage.decodeFile(fileBuffer);
+  if (
+    !data ||
+    data.scope_type !== PLATFORM_SCOPE_TYPE ||
+    data.scope_id !== PLATFORM_SCOPE_ID ||
+    !data.tables ||
+    typeof data.tables !== 'object' ||
+    Array.isArray(data.tables)
+  ) {
+    const err = new Error('Invalid platform backup file');
+    err.code = 'invalid_backup_file';
+    throw err;
+  }
+
+  const id = crypto.randomUUID();
+  const tableNames = Object.keys(data.tables);
+  const counts = data.counts && typeof data.counts === 'object' ? data.counts : {};
+  const countValues = Object.values(counts);
+  const totalRecords = countValues.length
+    ? countValues.reduce((sum, value) => sum + (Number(value) || 0), 0)
+    : tableNames.reduce((sum, table) => {
+        const rows = data.tables[table];
+        return sum + (Array.isArray(rows) ? rows.length : 0);
+      }, 0);
+
+  const metadata = metadataForBackup({
+    createdBy: developerId || null,
+    createdByEmail: developerEmail || null,
+    notes: 'imported',
+    tablesCount: tableNames.length,
+    recordsCount: totalRecords,
+  });
+  metadata.version = data.version || metadata.version;
+
+  await backupStorage.savePrivileged(
+    id,
+    PLATFORM_SCOPE_TYPE,
+    PLATFORM_SCOPE_ID,
+    data,
+    metadata
+  );
+
+  const result = await restorePlatformBackup(id, {
+    developerId,
+    developerEmail,
+    ipAddress,
+    userAgent,
+  });
+
+  return { backupId: id, tables: result.tables };
 }
 
 async function listPlatformBackups() {
@@ -129,6 +182,18 @@ async function loadPlatformBackup(id) {
     throw new Error('Backup scope mismatch');
   }
   return { data, metadata };
+}
+
+async function exportPlatformBackup(id) {
+  const scope = await backupStorage.scopeOf(id);
+  if (
+    !scope ||
+    scope.scope_type !== PLATFORM_SCOPE_TYPE ||
+    scope.scope_id !== PLATFORM_SCOPE_ID
+  ) {
+    throw new Error('Backup not found');
+  }
+  return backupStorage.exportFile(id);
 }
 
 async function deletePlatformBackup(id) {
@@ -381,8 +446,10 @@ module.exports = {
   EXCLUDED_TABLES,
   getPlatformTables,
   createPlatformBackup,
+  importPlatformBackup,
   listPlatformBackups,
   loadPlatformBackup,
+  exportPlatformBackup,
   deletePlatformBackup,
   restorePlatformBackup,
   applyPlatformBackup,

@@ -1,5 +1,5 @@
 // Per-request accounting currency precision.
-// The platform can host stores in different currencies (EGP=2, OMR=3).
+// The platform can host stores in different currencies (EGP=2, OMR=3, AED=2).
 
 const { AsyncLocalStorage } = require('node:async_hooks');
 

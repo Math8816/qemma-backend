@@ -465,6 +465,32 @@ serverInstance = app.listen(PORT, () => {
   } catch (err) {
     console.error('⚠️ store auto-backup scheduler failed to start:', err.message);
   }
+
+  try {
+    const keySource = require('./src/services/backup').getEncryptionKeySource();
+    console.log(
+      `🔐 Backup format: .qbak (gzip + AES-256-GCM), key source: ${keySource}`
+    );
+  } catch (err) {
+    console.warn('⚠️ Backup encryption status check failed:', err.message);
+  }
+
+  // Upgrade old gzip(JSON) backups to encrypted .qbak in the background.
+  const migrationTimer = setTimeout(async () => {
+    try {
+      const result = await require('./src/services/backup').encryptLegacyBackups();
+      if (result.migrated > 0 || result.failed > 0) {
+        console.log(
+          `🔐 legacy backups encrypted: ${result.migrated}${
+            result.failed ? `, failed: ${result.failed}` : ''
+          } (total ${result.total})`
+        );
+      }
+    } catch (err) {
+      console.error('⚠️ legacy backup encryption failed:', err.message);
+    }
+  }, 8000);
+  migrationTimer.unref?.();
 });
 
 serverInstance.on('error', (err) => {

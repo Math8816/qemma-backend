@@ -1,5 +1,5 @@
 // Attach the accounting currency of the current store/chain to the request.
-// This lets EGP (2 decimals) and OMR (3 decimals) stores share one server.
+// This lets EGP (2 decimals), OMR (3 decimals) and AED (2 decimals) stores share one server.
 
 const { runWithCurrency } = require('../utils/currencyContext');
 const {

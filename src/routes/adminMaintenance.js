@@ -5,6 +5,7 @@
 
 const express = require('express');
 const bcrypt = require('bcrypt');
+const multer = require('multer');
 const servicePool = require('../db-service');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
@@ -14,14 +15,32 @@ const { getWipePreview, wipeAllData, WIPE_PHRASES } = require('../services/maint
 const { withMaintenanceLock } = require('../services/maintenance/maintenanceLock');
 const {
   createPlatformBackup,
+  importPlatformBackup,
   listPlatformBackups,
   loadPlatformBackup,
+  exportPlatformBackup,
   deletePlatformBackup,
   restorePlatformBackup,
 } = require('../services/maintenance/platformBackupService');
 
 const router = express.Router();
 router.use(optionalAuth, auditMiddleware);
+
+const backupUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 200 * 1024 * 1024, files: 1 },
+});
+
+function uploadBackupFile(req, res, next) {
+  backupUpload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    return res.status(400).json({
+      ok: false,
+      error: 'invalid_upload',
+      message: err.message,
+    });
+  });
+}
 
 const RESTORE_PHRASES = ['استعادة النسخة الاحتياطية', 'RESTORE BACKUP'];
 
@@ -30,6 +49,30 @@ function matchesPhrase(value, phrases) {
   if (!text) return false;
   const upper = text.toUpperCase();
   return phrases.some((phrase) => phrase.toUpperCase() === upper);
+}
+
+async function verifyDeveloperPassword(password, passwordHash) {
+  if (!passwordHash) return false;
+
+  const raw = String(password || '');
+  if (await bcrypt.compare(raw, passwordHash)) return true;
+
+  // Mobile keyboards/password managers sometimes append invisible whitespace
+  // or zero-width characters. Try harmless normalizations before rejecting.
+  const variants = new Set([
+    raw.trim(),
+    raw.normalize('NFKC'),
+    raw.normalize('NFKC').trim(),
+    raw.replace(/[\u200B-\u200D\uFEFF]/g, ''),
+    raw.replace(/[\u200B-\u200D\uFEFF]/g, '').trim(),
+  ]);
+
+  for (const variant of variants) {
+    if (variant && variant !== raw && (await bcrypt.compare(variant, passwordHash))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function requireDeveloper(req, res) {
@@ -46,6 +89,11 @@ function requireDeveloper(req, res) {
     return false;
   }
   return true;
+}
+
+function requireDeveloperMiddleware(req, res, next) {
+  if (!requireDeveloper(req, res)) return;
+  next();
 }
 
 async function loadDeveloper(developerId) {
@@ -118,10 +166,16 @@ router.post('/wipe', async (req, res) => {
       return res.status(403).json({ ok: false, error: 'developer_only' });
     }
 
-    const passwordOk =
-      Boolean(developer.password_hash) &&
-      (await bcrypt.compare(password, developer.password_hash));
+    const passwordOk = await verifyDeveloperPassword(
+      password,
+      developer.password_hash
+    );
     if (!passwordOk) {
+      console.warn('admin maintenance wipe rejected: invalid_password', {
+        userId: req.user.sub,
+        hadEdgeWhitespace: password !== password.trim(),
+        hasZeroWidth: /[\u200B-\u200D\uFEFF]/.test(password),
+      });
       return res.status(400).json({
         ok: false,
         error: 'invalid_password',
@@ -136,6 +190,16 @@ router.post('/wipe', async (req, res) => {
         createdByEmail: developer.email,
         notes: 'pre-wipe',
       });
+
+      // Never delete data unless the mandatory pre-wipe snapshot is really
+      // persisted and visible in the backups list.
+      const persisted = (await listPlatformBackups()).some(
+        (item) => item.id === backup.id
+      );
+      if (!persisted) {
+        throw new Error('pre-wipe backup was not persisted');
+      }
+      console.log(`💾 pre-wipe backup created: ${backup.id}`);
 
       const client = await servicePool.connect();
       let transactionOpen = false;
@@ -251,13 +315,14 @@ router.get('/backups/:id/download', async (req, res) => {
   if (!requireDeveloper(req, res)) return;
 
   try {
-    const { data } = await loadPlatformBackup(req.params.id);
-    res.set('Content-Type', 'application/json');
+    const file = await exportPlatformBackup(req.params.id);
+    res.set('Content-Type', 'application/octet-stream');
     res.set(
       'Content-Disposition',
-      `attachment; filename="platform-backup-${req.params.id}.json"`
+      `attachment; filename="platform-backup-${req.params.id}.qbak"`
     );
-    return res.send(JSON.stringify(data, null, 2));
+    res.set('X-Backup-Format', 'qbak-aes-256-gcm-gzip');
+    return res.send(file);
   } catch (err) {
     if (err.message === 'Backup not found') {
       return res.status(404).json({ ok: false, error: 'backup_not_found' });
@@ -271,6 +336,90 @@ router.get('/backups/:id/download', async (req, res) => {
 });
 
 // DELETE /api/admin/maintenance/backups/:id
+// ═══════════════════════════════════════════════════════════
+//  POST /api/admin/maintenance/backups/import
+//  multipart: file (.qbak), confirmation, password
+// ═══════════════════════════════════════════════════════════
+router.post(
+  '/backups/import',
+  requireDeveloperMiddleware,
+  uploadBackupFile,
+  async (req, res) => {
+    const confirmation = String(req.body?.confirmation || '').trim();
+    const password = String(req.body?.password || '');
+
+    if (!matchesPhrase(confirmation, RESTORE_PHRASES)) {
+      return res.status(400).json({
+        ok: false,
+        error: 'invalid_confirmation',
+        message: 'Restore confirmation phrase does not match',
+      });
+    }
+    if (!password) {
+      return res.status(400).json({
+        ok: false,
+        error: 'password_required',
+        message: 'Developer password is required',
+      });
+    }
+    if (!req.file?.buffer) {
+      return res.status(400).json({
+        ok: false,
+        error: 'invalid_file',
+        message: 'A .qbak backup file is required',
+      });
+    }
+
+    try {
+      const developer = await loadDeveloper(req.user.sub);
+      if (!developer) {
+        return res.status(403).json({ ok: false, error: 'developer_only' });
+      }
+
+      const passwordOk = await verifyDeveloperPassword(
+        password,
+        developer.password_hash
+      );
+      if (!passwordOk) {
+        console.warn('admin maintenance import rejected: invalid_password', {
+          userId: req.user.sub,
+        });
+        return res.status(400).json({
+          ok: false,
+          error: 'invalid_password',
+          message: 'Developer password is incorrect',
+        });
+      }
+
+      const result = await withMaintenanceLock(() =>
+        importPlatformBackup(req.file.buffer, {
+          developerId: developer.id,
+          developerEmail: developer.email,
+          ipAddress: req.ip || req.headers['x-forwarded-for'],
+          userAgent: req.headers['user-agent'],
+        })
+      );
+
+      invalidatePlatformSettingsCache();
+      return res.json({ ok: true, data: result });
+    } catch (err) {
+      if (err.code === 'maintenance_in_progress') return maintenanceBusy(res);
+      if (
+        err.code === 'invalid_backup_file' ||
+        /backup file|decrypt|Unsupported backup/i.test(String(err.message || ''))
+      ) {
+        return res.status(400).json({
+          ok: false,
+          error: 'invalid_backup_file',
+          message: err.message,
+        });
+      }
+      console.error('POST /api/admin/maintenance/backups/import error:', err.message);
+      return res.status(500).json({ ok: false, error: 'internal_server_error' });
+    }
+  }
+);
+
 router.delete('/backups/:id', async (req, res) => {
   if (!requireDeveloper(req, res)) return;
 
@@ -315,10 +464,14 @@ router.post('/backups/:id/restore', async (req, res) => {
       return res.status(403).json({ ok: false, error: 'developer_only' });
     }
 
-    const passwordOk =
-      Boolean(developer.password_hash) &&
-      (await bcrypt.compare(password, developer.password_hash));
+    const passwordOk = await verifyDeveloperPassword(
+      password,
+      developer.password_hash
+    );
     if (!passwordOk) {
+      console.warn('admin maintenance restore rejected: invalid_password', {
+        userId: req.user.sub,
+      });
       return res.status(400).json({
         ok: false,
         error: 'invalid_password',

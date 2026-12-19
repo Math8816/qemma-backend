@@ -4,6 +4,7 @@
 // ═══════════════════════════════════════════════════════════
 
 const config = require('./config');
+const qbak = require('./qbak');
 
 // ─── Adapters ───
 const adapters = {
@@ -26,11 +27,19 @@ console.log(`✅ Backup storage: ${config.storageType}`);
 
 module.exports = {
   save: (...args) => adapter.save(...args),
+  savePrivileged: (...args) => adapter.savePrivileged(...args),
   load: (...args) => adapter.load(...args),
   list: (...args) => adapter.list(...args),
+  exportFile: (...args) => adapter.exportFile(...args),
   delete: (...args) => adapter.delete(...args),
   exists: (...args) => adapter.exists(...args),
   scopeOf: (...args) => adapter.scopeOf(...args),
   cleanup: (...args) => adapter.cleanup(...args),
+  cleanupPrivileged: (...args) => adapter.cleanupPrivileged(...args),
+  encryptLegacyBackups: (...args) => adapter.encryptLegacyBackups(...args),
+  encodeFile: qbak.encode,
+  decodeFile: qbak.decode,
+  isQbakFile: qbak.isQbak,
+  getEncryptionKeySource: qbak.getKeySource,
   config,
 };

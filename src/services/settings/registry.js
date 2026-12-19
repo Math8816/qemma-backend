@@ -10,8 +10,8 @@ const isNonEmptyString = (v, max = 255) =>
 // 💱 عملة المنصة الواحدة (يغيّرها المطوّر)
 const CURRENCIES = {
   EGP: { code: 'EGP', ar: 'ج.م', en: 'EGP', decimals: 2 },
+  AED: { code: 'AED', ar: 'د.إ', en: 'AED', decimals: 2 },
   OMR: { code: 'OMR', ar: 'ر.ع', en: 'OMR', decimals: 3 },
-  USD: { code: 'USD', ar: '$', en: 'USD', decimals: 2 },
 };
 
 const CURRENCY_CODES = Object.keys(CURRENCIES);
@@ -25,19 +25,19 @@ const DEFAULT_PLAN_PRICES = {
     premium: { monthly: 1000, annual: 10000 },
     enterprise: { monthly: 2000, annual: 20000 },
   },
+  AED: {
+    trial: { monthly: 0, annual: 0 },
+    standard: { monthly: 47.74, annual: 572.91 },
+    standard_plus: { monthly: 80.8, annual: 954.85 },
+    premium: { monthly: 121.19, annual: 1432.28 },
+    enterprise: { monthly: 157.92, annual: 1909.7 },
+  },
   OMR: {
     trial: { monthly: 0, annual: 0 },
     standard: { monthly: 5, annual: 60 },
     standard_plus: { monthly: 8.33, annual: 100 },
     premium: { monthly: 12.5, annual: 150 },
     enterprise: { monthly: 16.67, annual: 200 },
-  },
-  USD: {
-    trial: { monthly: 0, annual: 0 },
-    standard: { monthly: 13, annual: 156 },
-    standard_plus: { monthly: 22, annual: 260 },
-    premium: { monthly: 33, annual: 390 },
-    enterprise: { monthly: 43, annual: 520 },
   },
 };
 
@@ -216,7 +216,7 @@ const TENANT_PREFS = {
   country: {
     type: 'string',
     default: '',
-    check: (v) => v === '' || ['EG', 'OM'].includes(String(v).toUpperCase()),
+    check: (v) => v === '' || ['EG', 'OM', 'AE'].includes(String(v).toUpperCase()),
     error: 'invalid_country',
     consumers: ['store currency', 'trial demo data', 'admin store settings'],
   },

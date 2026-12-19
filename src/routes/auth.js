@@ -978,7 +978,7 @@ router.post('/trial-signup', async (req, res) => {
     if (!country) {
       return res.status(400).json({
         error: 'invalid_country',
-        error_description: 'Country is required (EG or OM)',
+        error_description: 'Country is required (EG, OM, or AE)',
       });
     }
 

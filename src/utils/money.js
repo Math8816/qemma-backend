@@ -10,7 +10,7 @@
 
 const { getRequestCurrency } = require('./currencyContext');
 
-// الافتراضي = 3 خانات (OMR) · إعدادات المنصة قد تغيّرها إلى 2 (EGP/USD) عند التحميل
+// الافتراضي = 3 خانات (OMR) · إعدادات المنصة قد تغيّرها إلى 2 (EGP/AED) عند التحميل
 let DECIMALS = Number(process.env.MONEY_DECIMALS || 3);
 let FACTOR = 10 ** DECIMALS;
 
@@ -19,7 +19,7 @@ function activeDecimals() {
   return Number.isInteger(ctx?.decimals) ? ctx.decimals : DECIMALS;
 }
 
-// 💱 ضبط عدد الخانات العشرية حسب عملة المنصة (OMR=3 · EGP/USD=2)
+// 💱 ضبط عدد الخانات العشرية حسب عملة المنصة (OMR=3 · EGP/AED=2)
 function setCurrencyDecimals(decimals) {
   const next = Number(decimals);
   if (!Number.isInteger(next) || next < 0 || next > 4) return DECIMALS;

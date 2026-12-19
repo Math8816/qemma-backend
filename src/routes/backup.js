@@ -4,12 +4,30 @@
 // ═══════════════════════════════════════════════════════════
 
 const express = require('express');
+const multer = require('multer');
 const pool = require('../db');
 const backupStorage = require('../services/backup');
 const backupService = require('../services/backup/backupService');
 const { optionalAuth } = require('../middleware/auth');
+const { withMaintenanceLock } = require('../services/maintenance/maintenanceLock');
 
 const router = express.Router();
+
+const backupUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 200 * 1024 * 1024, files: 1 },
+});
+
+function uploadBackupFile(req, res, next) {
+  backupUpload.single('file')(req, res, (err) => {
+    if (!err) return next();
+    return res.status(400).json({
+      ok: false,
+      error: 'invalid_upload',
+      message: err.message,
+    });
+  });
+}
 
 // ═══════════════════════════════════════════════════════════
 //  Helpers
@@ -71,6 +89,24 @@ async function checkBackupAllowed(user) {
   return ['standard', 'standard_plus', 'premium', 'enterprise'].includes(plan);
 }
 
+async function requireBackupUploadAccess(req, res, next) {
+  try {
+    if (!requireAuth(req, res)) return;
+    const scope = getScope(req);
+    if (!authorizeBackupScope(req, res, scope.type)) return;
+    const allowed = await checkBackupAllowed(req.user);
+    if (!allowed) {
+      return res
+        .status(403)
+        .json({ ok: false, error: 'Backup requires Standard plan or higher' });
+    }
+    req.backupScope = scope;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+}
+
 // ═══════════════════════════════════════════════════════════
 //  POST /api/backup/create
 // ═══════════════════════════════════════════════════════════
@@ -106,6 +142,67 @@ router.post('/create', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════════════════
 //  GET /api/backup/list
 // ═══════════════════════════════════════════════════════════
+// ═══════════════════════════════════════════════════════════
+//  POST /api/backup/import
+//  multipart: file (.qbak), confirm=true
+// ═══════════════════════════════════════════════════════════
+router.post(
+  '/import',
+  optionalAuth,
+  requireBackupUploadAccess,
+  uploadBackupFile,
+  async (req, res) => {
+    try {
+      if (String(req.body?.confirm) !== 'true') {
+        return res.status(400).json({
+          ok: false,
+          error: 'confirmation_required',
+          message: 'Restore confirmation is required',
+        });
+      }
+      if (!req.file?.buffer) {
+        return res.status(400).json({
+          ok: false,
+          error: 'invalid_file',
+          message: 'A .qbak backup file is required',
+        });
+      }
+
+      const scope = req.backupScope;
+      const result = await withMaintenanceLock(() =>
+        backupService.importBackup(
+          req.user,
+          scope.id,
+          scope.type,
+          req.file.buffer
+        )
+      );
+
+      return res.json({ ok: true, ...result });
+    } catch (err) {
+      if (err.code === 'maintenance_in_progress') {
+        return res.status(409).json({
+          ok: false,
+          error: 'maintenance_in_progress',
+          message: 'Another maintenance operation is running',
+        });
+      }
+      if (/scope mismatch|invalid payload|backup file|decrypt|Unsupported backup/i.test(String(err.message || ''))) {
+        return res.status(400).json({
+          ok: false,
+          error: 'invalid_backup_file',
+          message: err.message,
+        });
+      }
+      console.error('POST /api/backup/import error:', err.message);
+      return res.status(500).json({
+        ok: false,
+        error: 'internal_server_error',
+      });
+    }
+  }
+);
+
 router.get('/list', optionalAuth, async (req, res) => {
   try {
     if (!requireAuth(req, res)) return;
@@ -196,22 +293,18 @@ router.get('/download/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
 
-    const exists = await backupStorage.exists(id);
-    if (!exists) {
-      return res.status(404).json({ ok: false, error: 'Backup not found' });
-    }
-
-    const { data, metadata } = await backupStorage.load(id);
-
+    const scope = await backupStorage.scopeOf(id);
     // ⭐ التحقق من الملكية: النسخة يجب أن تخص نطاق الطالب
-    if (!data || data.scope_id !== scopeId) {
+    if (!scope || scope.scope_type !== scopeType || scope.scope_id !== scopeId) {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
 
-    const fileName = `backup-${id}.json`;
-    res.set('Content-Type', 'application/json');
+    const file = await backupStorage.exportFile(id);
+    const fileName = `backup-${id}.qbak`;
+    res.set('Content-Type', 'application/octet-stream');
     res.set('Content-Disposition', `attachment; filename="${fileName}"`);
-    res.send(JSON.stringify(data, null, 2));
+    res.set('X-Backup-Format', 'qbak-aes-256-gcm-gzip');
+    res.send(file);
   } catch (err) {
     // ⭐ حوّل "not found" إلى 404
     if (err.message === 'Backup not found') {

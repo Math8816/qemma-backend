@@ -6,24 +6,23 @@
 const zlib = require('zlib');
 const { promisify } = require('util');
 const pool = require('../../../db');
+const servicePool = require('../../../db-service');
+const qbak = require('../qbak');
 
-const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 
 // ═══════════════════════════════════════════════════════════
 //  💾 Save
 // ═══════════════════════════════════════════════════════════
-async function save(id, scopeType, scopeId, data, metadata = {}) {
-  // 1. JSON stringify
+async function saveWithDb(db, id, scopeType, scopeId, data, metadata = {}) {
+  // 1. Build the encrypted .qbak container (gzip + AES-256-GCM).
   const jsonString = JSON.stringify(data);
   const sizeBytes = Buffer.byteLength(jsonString, 'utf8');
+  const fileBuffer = await qbak.encode(data);
+  const dataBase64 = fileBuffer.toString('base64');
 
-  // 2. Compress
-  const compressed = await gzip(jsonString, { level: 6 });
-  const dataBase64 = compressed.toString('base64');
-
-  // 3. Insert
-  const { rows } = await pool.query(
+  // 2. Insert
+  const { rows } = await db.query(
     `INSERT INTO backups 
      (id, scope_type, scope_id, tenant_id, organization_id,
       data_compressed, size_bytes, size_compressed_bytes,
@@ -39,7 +38,7 @@ async function save(id, scopeType, scopeId, data, metadata = {}) {
       metadata.organization_id || null,
       dataBase64,
       sizeBytes,
-      compressed.length,
+      fileBuffer.length,
       metadata.tables_count || 0,
       metadata.records_count || 0,
       metadata.created_by || null,
@@ -53,9 +52,19 @@ async function save(id, scopeType, scopeId, data, metadata = {}) {
     id: rows[0].id,
     createdAt: rows[0].created_at,
     sizeBytes,
-    sizeCompressed: compressed.length,
-    ratio: (compressed.length / sizeBytes).toFixed(2),
+    sizeCompressed: fileBuffer.length,
+    ratio: (fileBuffer.length / sizeBytes).toFixed(2),
   };
+}
+
+function save(...args) {
+  return saveWithDb(pool, ...args);
+}
+
+// Writes that must persist even if the HTTP client times out (for example
+// the mandatory pre-wipe snapshot).
+function savePrivileged(...args) {
+  return saveWithDb(servicePool, ...args);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -74,7 +83,7 @@ async function list(scopeType, scopeId) {
 
   return rows.map((r) => ({
     id: r.id,
-    name: `backup-${r.id}.json`,              // ⭐ name مُولَّد
+    name: `backup-${r.id}.qbak`,              // ⭐ name مُولَّد
     scopeType: r.scope_type,
     scopeId: r.scope_id,
     sizeBytes: r.size_bytes,
@@ -138,10 +147,16 @@ async function load(id) {
 
   const row = rows[0];
 
-  // ─── فك الضغط ───
-  const compressed = Buffer.from(row.data_compressed, 'base64');
-  const jsonBuffer = await gunzip(compressed);
-  const data = JSON.parse(jsonBuffer.toString('utf8'));
+  // ─── QBAK الحالي أو مخزن JSON المضغوط القديم ───
+  const stored = Buffer.from(row.data_compressed, 'base64');
+  let data;
+  if (qbak.isQbak(stored)) {
+    data = await qbak.decode(stored);
+  } else {
+    // Legacy backup written before AES-256-GCM support: gzip(JSON).
+    const jsonBuffer = await gunzip(stored);
+    data = JSON.parse(jsonBuffer.toString('utf8'));
+  }
 
   return {
     data,
@@ -152,8 +167,40 @@ async function load(id) {
       recordsCount: row.records_count,
       createdAt: row.created_at,
       version: row.version,
+      encrypted: qbak.isQbak(stored),
     },
   };
+}
+
+// ═══════════════════════════════════════════════════════════
+//  📤 Export — ملف .qbak مشفر ومنضغط
+// ═══════════════════════════════════════════════════════════
+async function exportFile(id) {
+  if (!id || id === 'undefined' || id === 'null') {
+    throw new Error('Backup not found');
+  }
+
+  let rows;
+  try {
+    const res = await pool.query(
+      'SELECT data_compressed FROM backups WHERE id = $1',
+      [id]
+    );
+    rows = res.rows;
+  } catch (err) {
+    if (err.code === '22P02') throw new Error('Backup not found');
+    throw err;
+  }
+
+  if (rows.length === 0) throw new Error('Backup not found');
+
+  const stored = Buffer.from(rows[0].data_compressed, 'base64');
+  if (qbak.isQbak(stored)) return stored;
+
+  // Legacy gzip(JSON) backup: upgrade it to .qbak at download time.
+  const jsonBuffer = await gunzip(stored);
+  const data = JSON.parse(jsonBuffer.toString('utf8'));
+  return qbak.encode(data);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -179,8 +226,8 @@ async function remove(id) {
 // ═══════════════════════════════════════════════════════════
 //  🧹 Cleanup (احتفظ بأحدث N)
 // ═══════════════════════════════════════════════════════════
-async function cleanup(scopeType, scopeId, keepCount = 10) {
-  const { rowCount } = await pool.query(
+async function cleanupWithDb(db, scopeType, scopeId, keepCount = 10) {
+  const { rowCount } = await db.query(
     `DELETE FROM backups
      WHERE id IN (
        SELECT id FROM backups
@@ -191,6 +238,50 @@ async function cleanup(scopeType, scopeId, keepCount = 10) {
     [scopeType, scopeId, keepCount]
   );
   return { deleted: rowCount };
+}
+
+function cleanup(...args) {
+  return cleanupWithDb(pool, ...args);
+}
+
+function cleanupPrivileged(...args) {
+  return cleanupWithDb(servicePool, ...args);
+}
+
+// One-time, idempotent upgrade of old gzip(JSON) rows to encrypted .qbak.
+async function encryptLegacyBackups() {
+  const { rows } = await servicePool.query(
+    'SELECT id, data_compressed FROM backups'
+  );
+  let migrated = 0;
+  let failed = 0;
+
+  for (const row of rows) {
+    const stored = Buffer.from(row.data_compressed, 'base64');
+    if (qbak.isQbak(stored)) continue;
+
+    try {
+      const jsonBuffer = await gunzip(stored);
+      const data = JSON.parse(jsonBuffer.toString('utf8'));
+      const file = await qbak.encode(data);
+      await servicePool.query(
+        `UPDATE backups
+            SET data_compressed = $1,
+                size_compressed_bytes = $2
+          WHERE id = $3`,
+        [file.toString('base64'), file.length, row.id]
+      );
+      migrated++;
+    } catch (err) {
+      failed++;
+      console.error(
+        `⚠️ Failed to encrypt legacy backup ${row.id}:`,
+        err.message
+      );
+    }
+  }
+
+  return { total: rows.length, migrated, failed };
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -212,10 +303,14 @@ async function scopeOf(id) {
 
 module.exports = {
   save,
+  savePrivileged,
   load,
   list,
+  exportFile,
   delete: remove,
   exists,
   scopeOf,
   cleanup,
+  cleanupPrivileged,
+  encryptLegacyBackups,
 };
