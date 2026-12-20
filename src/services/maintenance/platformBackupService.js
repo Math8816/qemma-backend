@@ -180,7 +180,7 @@ async function listPlatformBackups() {
 }
 
 async function loadPlatformBackup(id) {
-  const { data, metadata } = await backupStorage.load(id);
+  const { data, metadata } = await backupStorage.loadPrivileged(id);
   if (
     !data ||
     data.scope_type !== PLATFORM_SCOPE_TYPE ||
@@ -293,6 +293,13 @@ async function restoreDdl(client, sql, action) {
   }
 }
 
+// Send several independent DDL statements in one round trip. They still run
+// inside the restore transaction, so any failure aborts the whole restore.
+async function restoreDdlBatch(client, statements, action) {
+  if (!statements.length) return;
+  await restoreDdl(client, statements.join(';\n') + ';', action);
+}
+
 function qualifiedTable(schemaName, tableName) {
   return `${q(schemaName)}.${q(tableName)}`;
 }
@@ -340,14 +347,13 @@ async function readUserTriggers(client) {
 }
 
 async function disableUserTriggers(client, triggers) {
-  for (const tr of triggers) {
-    if (tr.tgenabled === 'D') continue;
-    await restoreDdl(
-      client,
-      `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} DISABLE TRIGGER ${q(tr.tgname)}`,
-      'disable trigger'
+  const statements = triggers
+    .filter((tr) => tr.tgenabled !== 'D')
+    .map(
+      (tr) =>
+        `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} DISABLE TRIGGER ${q(tr.tgname)}`
     );
-  }
+  await restoreDdlBatch(client, statements, 'disable trigger');
 }
 
 async function enableUserTriggers(client, triggers) {
@@ -356,14 +362,13 @@ async function enableUserTriggers(client, triggers) {
     A: 'ENABLE ALWAYS TRIGGER',
     R: 'ENABLE REPLICA TRIGGER',
   };
-  for (const tr of triggers) {
-    if (tr.tgenabled === 'D') continue;
-    await restoreDdl(
-      client,
-      `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} ${verbs[tr.tgenabled] || 'ENABLE TRIGGER'} ${q(tr.tgname)}`,
-      'enable trigger'
+  const statements = triggers
+    .filter((tr) => tr.tgenabled !== 'D')
+    .map(
+      (tr) =>
+        `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} ${verbs[tr.tgenabled] || 'ENABLE TRIGGER'} ${q(tr.tgname)}`
     );
-  }
+  await restoreDdlBatch(client, statements, 'enable trigger');
 }
 
 async function cleanupRestoreOrphans(client, foreignKeys) {
@@ -465,13 +470,14 @@ async function applyPlatformBackup(client, backupData, {
 
   if (useFallback) {
     userTriggers = await readUserTriggers(client);
-    for (const fk of foreignKeys) {
-      await restoreDdl(
-        client,
-        `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} DROP CONSTRAINT ${q(fk.conname)}`,
-        'drop foreign key'
-      );
-    }
+    await restoreDdlBatch(
+      client,
+      foreignKeys.map(
+        (fk) =>
+          `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} DROP CONSTRAINT ${q(fk.conname)}`
+      ),
+      'drop foreign key'
+    );
     await disableUserTriggers(client, userTriggers);
   }
 
@@ -566,13 +572,14 @@ async function applyPlatformBackup(client, backupData, {
 
   if (useFallback) {
     await enableUserTriggers(client, userTriggers);
-    for (const fk of foreignKeys) {
-      await restoreDdl(
-        client,
-        `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} ADD CONSTRAINT ${q(fk.conname)} ${fk.definition}`,
-        'recreate foreign key'
-      );
-    }
+    await restoreDdlBatch(
+      client,
+      foreignKeys.map(
+        (fk) =>
+          `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} ADD CONSTRAINT ${q(fk.conname)} ${fk.definition}`
+      ),
+      'recreate foreign key'
+    );
   }
 
   return { tables: currentTables.length };

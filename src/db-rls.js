@@ -21,6 +21,9 @@ const rlsPool = new Pool({
 });
 
 rlsPool.on('connect', (client) => {
+  client.on('error', (err) => {
+    console.error('❌ RLS DB client error:', err.message);
+  });
   client
     .query('SET search_path TO public, auth, storage')
     .catch((err) => console.error('❌ rls search_path:', err.message));

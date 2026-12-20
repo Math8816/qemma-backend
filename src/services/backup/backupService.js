@@ -201,7 +201,7 @@ async function importBackup(user, scopeId, scopeType, fileBuffer) {
 // ═══════════════════════════════════════════════════════════
 async function restoreBackup(user, backupId, scopeId, scopeType) {
   // 1. تحميل والتحقق قبل أي حذف
-  const { data: backupData, metadata } = await backupStorage.load(backupId);
+  const { data: backupData, metadata } = await backupStorage.loadPrivileged(backupId);
 
   if (!backupData || typeof backupData !== 'object') {
     throw new Error('Invalid backup payload');

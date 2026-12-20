@@ -32,6 +32,9 @@ servicePool.on('error', (err) => {
 });
 
 servicePool.on('connect', (client) => {
+  client.on('error', (err) => {
+    console.error('❌ Service DB client error:', err.message);
+  });
   client
     .query('SET search_path TO public, auth, storage')
     .catch((err) => console.error('❌ service search_path:', err.message));

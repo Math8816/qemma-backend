@@ -35,6 +35,12 @@ rawPool.on('error', (err) => {
 
 // بعض مُجمّعات الاتصال (مثل Neon pooler) تُرجع search_path فارغًا
 rawPool.on('connect', (client) => {
+  // A client checked out for a request transaction is no longer managed by
+  // the pool. Without this listener a backend termination (e.g. Neon
+  // idle-in-transaction timeout) raises an uncaught 'error' event.
+  client.on('error', (err) => {
+    console.error('❌ DB client error:', err.message);
+  });
   client
     .query('SET search_path TO public, auth, storage')
     .catch((err) => console.error('❌ search_path:', err.message));

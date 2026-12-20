@@ -122,14 +122,14 @@ async function exists(id) {
 // ═══════════════════════════════════════════════════════════
 //  📖 Load — آمن
 // ═══════════════════════════════════════════════════════════
-async function load(id) {
+async function loadWithDb(db, id) {
   if (!id || id === 'undefined' || id === 'null') {
     throw new Error('Backup not found');
   }
 
   let rows;
   try {
-    const res = await pool.query(
+    const res = await db.query(
       `SELECT data_compressed, size_bytes, tables_count, 
               records_count, created_at, version
        FROM backups WHERE id = $1`,
@@ -170,6 +170,16 @@ async function load(id) {
       encrypted: qbak.isQbak(stored),
     },
   };
+}
+
+function load(id) {
+  return loadWithDb(pool, id);
+}
+
+// Used by privileged restore paths so the backup is read without opening an
+// RLS request transaction that could block the restore's DDL.
+function loadPrivileged(id) {
+  return loadWithDb(servicePool, id);
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -305,6 +315,7 @@ module.exports = {
   save,
   savePrivileged,
   load,
+  loadPrivileged,
   list,
   exportFile,
   delete: remove,

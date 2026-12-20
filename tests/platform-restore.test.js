@@ -94,6 +94,8 @@ const same = (a, b, label) => {
     delete process.env.DATABASE_URL;
 
     servicePool = require('../src/db-service');
+    const backupStorage = require('../src/services/backup');
+    const { als } = require('../src/db');
     const svc = require('../src/services/maintenance/platformBackupService');
 
     fix = await connect(tempDb);
@@ -203,6 +205,25 @@ const same = (a, b, label) => {
       counts,
     };
 
+    const totalRecords = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    const savedBackupId = crypto.randomUUID();
+    await backupStorage.savePrivileged(
+      savedBackupId,
+      svc.PLATFORM_SCOPE_TYPE,
+      svc.PLATFORM_SCOPE_ID,
+      payload,
+      {
+        tenant_id: null,
+        organization_id: null,
+        tables_count: tableNames.length,
+        records_count: totalRecords,
+        created_by: dev.id,
+        created_by_email: dev.email,
+        notes: 'platform-load-test',
+        version: '3.0',
+      }
+    );
+
     const fksBefore = await readForeignKeys(fix);
     const triggersBefore = await readTriggers(fix);
 
@@ -268,23 +289,23 @@ const same = (a, b, label) => {
       "UPDATE tenants SET name = 'Mutated Before Restore' WHERE id = $1",
       [tenant]
     );
-    {
-      const client = await servicePool.connect();
-      try {
-        await client.query('BEGIN');
-        await svc.applyPlatformBackup(client, payload, {
-          backupId: 'test-normal',
-          developerId: dev.id,
-          developerEmail: dev.email,
-        });
-        await client.query('COMMIT');
-      } catch (e) {
-        await client.query('ROLLBACK').catch(() => {});
-        throw e;
-      } finally {
-        client.release();
-      }
-    }
+    const requestStore = {
+      user: { sub: dev.id, role: 'developer' },
+      tx: null,
+      txPromise: null,
+      finalized: false,
+    };
+    await als.run(requestStore, async () => {
+      await svc.restorePlatformBackup(savedBackupId, {
+        developerId: dev.id,
+        developerEmail: dev.email,
+      });
+    });
+    assert.strictEqual(
+      requestStore.tx,
+      null,
+      'restorePlatformBackup must not open an RLS transaction while loading/restoring'
+    );
     const tenantAfter = (
       await fix.query("SELECT name FROM tenants WHERE id = $1", [tenant])
     ).rows[0];

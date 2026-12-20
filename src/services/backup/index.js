@@ -29,6 +29,7 @@ module.exports = {
   save: (...args) => adapter.save(...args),
   savePrivileged: (...args) => adapter.savePrivileged(...args),
   load: (...args) => adapter.load(...args),
+  loadPrivileged: (...args) => adapter.loadPrivileged(...args),
   list: (...args) => adapter.list(...args),
   exportFile: (...args) => adapter.exportFile(...args),
   delete: (...args) => adapter.delete(...args),
