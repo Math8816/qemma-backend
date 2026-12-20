@@ -13,14 +13,15 @@ const {
   jsonColumnsFor,
   restoreValue,
 } = require('./columns');
-const { queryAsUser } = require('../../db-rls');
+const { withRlsTransaction } = require('../../db-rls');
 const servicePool = require('../../db-service');
 
 const TENANT_TABLES = [
   'users', 'branches', 'units', 'categories', 'companies', 'regions',
   'sales_reps', 'products', 'product_units', 'stock',
-  'inventory_log', 'customers', 'suppliers', 'ledger_entries',
-  'accounting_periods', 'period_closing_log', 'sales_invoices',
+  'inventory_log', 'customers', 'suppliers', 'accounting_periods',
+  'ledger_entries',
+  'period_closing_log', 'sales_invoices',
   'sales_invoice_items', 'purchase_invoices', 'purchase_invoice_items',
   'returns', 'return_items', 'treasury_accounts', 'treasury_transactions',
   'treasury_transfers', 'cash_shifts', 'cash_counts',
@@ -36,65 +37,63 @@ const ORG_SCOPED_TABLES = ['branches'];
 // ═══════════════════════════════════════════════════════════
 //  📥 Fetch a table
 // ═══════════════════════════════════════════════════════════
-async function fetchTable(user, table, scopeId, scopeType, tenantIds) {
-  try {
-    let sql, params;
+async function fetchTable(db, table, scopeId, scopeType, tenantIds) {
+  let sql, params;
 
-    if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
-      sql = `SELECT * FROM ${table} WHERE organization_id = $1`;
-      params = [scopeId];
-    } else if (scopeType === 'organization') {
-      if (tenantIds.length === 0) return [];
-      sql = `SELECT * FROM ${table} WHERE tenant_id = ANY($1::uuid[])`;
-      params = [tenantIds];
-    } else {
-      sql = `SELECT * FROM ${table} WHERE tenant_id = $1`;
-      params = [scopeId];
-    }
-
-    if (table === 'users') {
-      sql += ` AND role != 'developer'`;
-    }
-
-    const result = await queryAsUser(user, sql, params);
-    return result.rows || [];
-  } catch (err) {
-    console.warn(`⚠️ fetch ${table}:`, err.message);
-    return [];
+  if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
+    sql = `SELECT * FROM ${table} WHERE organization_id = $1`;
+    params = [scopeId];
+  } else if (scopeType === 'organization') {
+    if (tenantIds.length === 0) return [];
+    sql = `SELECT * FROM ${table} WHERE tenant_id = ANY($1::uuid[])`;
+    params = [tenantIds];
+  } else {
+    sql = `SELECT * FROM ${table} WHERE tenant_id = $1`;
+    params = [scopeId];
   }
+
+  if (table === 'users') {
+    sql += ` AND role != 'developer'`;
+  }
+
+  const result = await db.query(sql, params);
+  return result.rows || [];
 }
 
 // ═══════════════════════════════════════════════════════════
 //  💾 Create Backup
 // ═══════════════════════════════════════════════════════════
 async function createBackup(user, scopeId, scopeType, metadata = {}) {
-  // 1. Get tenantIds (للسلاسل)
-  let tenantIds = [scopeId];
-  if (scopeType === 'organization') {
-    const r = await queryAsUser(
-      user,
-      `SELECT id FROM tenants WHERE organization_id = $1`,
-      [scopeId]
-    );
-    tenantIds = (r.rows || []).map((t) => t.id);
-  }
-
-  // 2. Fetch all tables in parallel
-  const results = await Promise.all(
-    TENANT_TABLES.map(async (table) => {
-      const rows = await fetchTable(user, table, scopeId, scopeType, tenantIds);
-      return { table, rows };
-    })
-  );
-
-  // 3. Build backup data
+  // Read every table inside one REPEATABLE READ RLS transaction so the
+  // snapshot is internally consistent even while the store is in use.
   const tables = {};
   const counts = {};
-  for (const { table, rows } of results) {
-    tables[table] = rows;
-    counts[table] = rows.length;
-  }
+  await withRlsTransaction(user, async (client) => {
+    // 1. Get tenantIds (للسلاسل)
+    let tenantIds = [scopeId];
+    if (scopeType === 'organization') {
+      const r = await client.query(
+        `SELECT id FROM tenants WHERE organization_id = $1`,
+        [scopeId]
+      );
+      tenantIds = (r.rows || []).map((t) => t.id);
+    }
 
+    // 2. Fetch all tables sequentially on the same snapshot/client.
+    for (const table of TENANT_TABLES) {
+      const rows = await fetchTable(
+        client,
+        table,
+        scopeId,
+        scopeType,
+        tenantIds
+      );
+      tables[table] = rows;
+      counts[table] = rows.length;
+    }
+  });
+
+  // 3. Build backup data
   const totalRecords = Object.values(counts).reduce((s, c) => s + c, 0);
 
   const backupData = {

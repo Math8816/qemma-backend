@@ -96,6 +96,7 @@ const same = (a, b, label) => {
     servicePool = require('../src/db-service');
     const backupStorage = require('../src/services/backup');
     const backupService = require('../src/services/backup/backupService');
+    const wipeService = require('../src/services/maintenance/wipeService');
     const { als } = require('../src/db');
     const svc = require('../src/services/maintenance/platformBackupService');
 
@@ -313,6 +314,14 @@ const same = (a, b, label) => {
     assert.strictEqual(tenantAfter.name, 'Restore Tenant', 'normal restore did not restore tenant');
     await verifyInvariants('normal');
 
+    const platformCreated = await svc.createPlatformBackup({
+      createdBy: dev.id,
+      createdByEmail: dev.email,
+      notes: 'create-test',
+    });
+    assert(platformCreated.totalTables > 0, 'platform backup: no tables');
+    assert(platformCreated.totalRecords > 0, 'platform backup: empty snapshot');
+
     // ── 2) Fallback path + orphans + developer-conflict cleanup ──
     // Create rows not present in the snapshot: tenant/user + backups row
     // referencing them, and a conflicting developer-email user inside snapshot.
@@ -434,41 +443,43 @@ const same = (a, b, label) => {
       [idemKey, staff, tenant]
     );
 
-    const storeData = {};
-    const storeCounts = {};
-    for (const t of backupService.TENANT_TABLES) {
-      const { rows } = await fix.query(
-        `SELECT * FROM "${String(t).replace(/"/g, '""')}"
-          WHERE tenant_id = $1${t === 'users' ? " AND role <> 'developer'" : ''}`,
-        [tenant]
-      );
-      storeData[t] = rows;
-      storeCounts[t] = rows.length;
-    }
-    const storeBackupId = crypto.randomUUID();
-    await backupStorage.savePrivileged(
-      storeBackupId,
-      'tenant',
+    // FKs between tenant tables must be restored in dependency order:
+    // ledger_entries.period_id → accounting_periods.id.
+    const periodId = (
+      await fix.query(
+        `INSERT INTO accounting_periods (tenant_id, organization_id, period_start, period_end)
+         VALUES ($1,$2,'2026-12-01','2026-12-31') RETURNING id`,
+        [tenant, org]
+      )
+    ).rows[0].id;
+    const ledgerEntryId = (
+      await fix.query(
+        `INSERT INTO ledger_entries (tenant_id, organization_id, account_type, entry_type, period_id)
+         VALUES ($1,$2,'cash','test_entry',$3) RETURNING id`,
+        [tenant, org, periodId]
+      )
+    ).rows[0].id;
+
+    const staffUser = {
+      sub: staff,
+      email: 'restore-staff@example.test',
+      role: 'store_admin',
+      tenant_id: tenant,
+      organization_id: org,
+    };
+    const createdStoreBackup = await backupService.createBackup(
+      staffUser,
       tenant,
-      {
-        scope_type: 'tenant',
-        scope_id: tenant,
-        backup_date: new Date().toISOString(),
-        version: '3.0',
-        created_by: dev.id,
-        tables: storeData,
-        counts: storeCounts,
-      },
-      {
-        tenant_id: tenant,
-        organization_id: org,
-        tables_count: backupService.TENANT_TABLES.length,
-        records_count: Object.values(storeCounts).reduce((a, b) => a + b, 0),
-        created_by: dev.id,
-        created_by_email: dev.email,
-        notes: 'store-restore-test',
-        version: '3.0',
-      }
+      'tenant'
+    );
+    const storeBackupId = createdStoreBackup.id;
+    assert(
+      createdStoreBackup.counts.idempotency_keys >= 1,
+      'store backup: idempotency_keys missing from RLS snapshot'
+    );
+    assert(
+      createdStoreBackup.counts.sales_invoices >= 1,
+      'store backup: sales_invoices missing from RLS snapshot'
     );
 
     await fix.query('DELETE FROM idempotency_keys WHERE tenant_id = $1', [tenant]);
@@ -488,13 +499,97 @@ const same = (a, b, label) => {
     ).rows[0].n;
     assert(invCount >= 1, 'store restore: sales invoice missing');
 
+    const ledgerRestored = (
+      await fix.query(
+        `SELECT l.period_id, l.account_type
+           FROM ledger_entries l
+          WHERE l.id = $1`,
+        [ledgerEntryId]
+      )
+    ).rows[0];
+    assert(
+      ledgerRestored && ledgerRestored.period_id === periodId,
+      'store restore: ledger_entries/accounting_periods FK data not restored'
+    );
+
+    // ── 5) Wipe all data (including tables without tenant FKs) ──
+    await fix.query(
+      "INSERT INTO regions (name, tenant_id, organization_id) VALUES ('Wipe Audit Region',$1,$2)",
+      [tenant, org]
+    );
+    await fix.query('BEGIN');
+    try {
+      await wipeService.wipeAllData(fix, {
+        developerId: dev.id,
+        developerEmail: dev.email,
+      });
+      await fix.query('COMMIT');
+    } catch (e) {
+      await fix.query('ROLLBACK').catch(() => {});
+      throw e;
+    }
+
+    const wiped = (
+      await fix.query(
+        `SELECT
+           (SELECT count(*)::int FROM users) AS users,
+           (SELECT count(*)::int FROM users WHERE id = $1 AND role = 'developer') AS developer,
+           (SELECT count(*)::int FROM tenants) AS tenants,
+           (SELECT count(*)::int FROM organizations) AS organizations,
+           (SELECT count(*)::int FROM regions) AS regions,
+           (SELECT count(*)::int FROM audit_log) AS audit_log,
+           (SELECT count(*)::int FROM backups WHERE scope_type <> 'platform') AS non_platform_backups,
+           (SELECT count(*)::int FROM backups WHERE id = $2) AS platform_backup`,
+        [dev.id, savedBackupId]
+      )
+    ).rows[0];
+    assert.strictEqual(wiped.developer, 1, 'wipe: developer missing');
+    assert.strictEqual(wiped.users, 1, 'wipe: extra users remain');
+    assert.strictEqual(wiped.tenants, 0, 'wipe: tenants remain');
+    assert.strictEqual(wiped.organizations, 0, 'wipe: organizations remain');
+    assert.strictEqual(wiped.regions, 0, 'wipe: regions remain');
+    assert.strictEqual(wiped.audit_log, 1, 'wipe: audit log should contain one row');
+    assert.strictEqual(wiped.non_platform_backups, 0, 'wipe: store backups remain');
+    assert.strictEqual(wiped.platform_backup, 1, 'wipe: platform backup was removed');
+
+    const scopedCols = await fix.query(
+      `SELECT table_name, string_agg(column_name, ',') AS cols
+         FROM information_schema.columns
+        WHERE table_schema='public' AND column_name IN ('tenant_id','organization_id')
+        GROUP BY table_name`
+    );
+    for (const row of scopedCols.rows) {
+      const cols = row.cols
+        .split(',')
+        .map((c) => `"${c}" IS NOT NULL`)
+        .join(' OR ');
+      const n = (
+        await fix.query(
+          `SELECT count(*)::int AS n
+             FROM "${String(row.table_name).replace(/"/g, '""')}"
+            WHERE ${cols}`
+        )
+      ).rows[0].n;
+      assert.strictEqual(n, 0, `wipe: residual scoped rows in ${row.table_name}`);
+    }
+
+    const dev2fa = (
+      await fix.query('SELECT secret FROM two_factor_auth WHERE user_id = $1', [dev.id])
+    ).rows[0];
+    assert(dev2fa && dev2fa.secret === 'TESTSECRET', 'wipe: developer 2FA missing');
+    const devTokens = (
+      await fix.query('SELECT count(*)::int AS n FROM refresh_tokens WHERE user_id = $1', [dev.id])
+    ).rows[0].n;
+    assert.strictEqual(devTokens, 1, 'wipe: developer refresh token missing');
+
     await fix.end();
     fix = null;
 
     console.log('PASS 1: normal superuser restore (FKs 127 / triggers / data / JSON / generated)');
     console.log('PASS 2: fallback restore (FK drop+recreate / trigger states / orphan cleanup / dev conflict)');
     console.log('PASS 3: permission-denied error is clear and mapped');
-    console.log('PASS 4: store restore with idempotency_keys (no id column)');
+    console.log('PASS 4: store backup + restore (RLS snapshot + idempotency_keys)');
+    console.log('PASS 5: wipe all data (no tenant/org rows remain, developer/platform backup preserved)');
     console.log(`PASS: FKs before=${fksBefore.length}, triggers before=${triggersBefore.length}`);
   } finally {
     try {
@@ -505,6 +600,9 @@ const same = (a, b, label) => {
     } catch {}
     try {
       if (servicePool) await servicePool.end();
+    } catch {}
+    try {
+      await require('../src/db-rls').rlsPool.end();
     } catch {}
     try {
       const a = await connect('postgres');

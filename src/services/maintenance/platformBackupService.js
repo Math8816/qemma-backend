@@ -68,7 +68,21 @@ function metadataForBackup({ createdBy = null, createdByEmail = null, notes = 'm
 }
 
 async function createPlatformBackup({ createdBy = null, createdByEmail = null, notes = 'manual' } = {}) {
-  const { tables, counts, totalRecords, tableNames } = await readPlatformTables();
+  // Read every table inside one REPEATABLE READ transaction so the snapshot
+  // is internally consistent even while the platform is being used.
+  const client = await servicePool.connect();
+  let snapshot;
+  try {
+    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    snapshot = await readPlatformTables(client);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  const { tables, counts, totalRecords, tableNames } = snapshot;
   const id = crypto.randomUUID();
   const backupDate = new Date().toISOString();
 

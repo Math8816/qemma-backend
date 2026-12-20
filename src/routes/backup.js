@@ -126,14 +126,19 @@ router.post('/create', optionalAuth, async (req, res) => {
     const { id: scopeId, type: scopeType } = getScope(req);
     if (!authorizeBackupScope(req, res, scopeType)) return;
 
-    const result = await backupService.createBackup(
-      req.user,
-      scopeId,
-      scopeType
+    const result = await withMaintenanceLock(() =>
+      backupService.createBackup(req.user, scopeId, scopeType)
     );
 
     res.json({ ok: true, ...result });
   } catch (err) {
+    if (err.code === 'maintenance_in_progress') {
+      return res.status(409).json({
+        ok: false,
+        error: 'maintenance_in_progress',
+        message: 'Another maintenance operation is running',
+      });
+    }
     console.error('POST /api/backup/create error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
@@ -248,21 +253,21 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'Backup ID required' });
     }
 
-    const exists = await backupStorage.exists(id);
-    if (!exists) {
-      return res.status(404).json({ ok: false, error: 'Backup not found' });
-    }
+    const result = await withMaintenanceLock(async () => {
+      const exists = await backupStorage.exists(id);
+      if (!exists) throw new Error('Backup not found');
 
-    const backupScope = await backupStorage.scopeOf(id);
-    if (
-      !backupScope ||
-      backupScope.scope_type !== scopeType ||
-      backupScope.scope_id !== scopeId
-    ) {
-      return res.status(404).json({ ok: false, error: 'Backup not found' });
-    }
+      const backupScope = await backupStorage.scopeOf(id);
+      if (
+        !backupScope ||
+        backupScope.scope_type !== scopeType ||
+        backupScope.scope_id !== scopeId
+      ) {
+        throw new Error('Backup scope mismatch');
+      }
 
-    const result = await backupService.restoreBackup(req.user, id, scopeId, scopeType);
+      return backupService.restoreBackup(req.user, id, scopeId, scopeType);
+    });
 
     res.json({
       ok: true,
@@ -272,6 +277,13 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     // ⭐ حوّل "not found" إلى 404
+    if (err.code === 'maintenance_in_progress') {
+      return res.status(409).json({
+        ok: false,
+        error: 'maintenance_in_progress',
+        message: 'Another maintenance operation is running',
+      });
+    }
     if (err.message === 'Backup not found' || err.message === 'Backup scope mismatch') {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }

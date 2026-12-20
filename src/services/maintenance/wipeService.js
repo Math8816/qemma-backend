@@ -32,6 +32,7 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
 
   // Rows that are not fully removed by the cascades above.
   await client.query('DELETE FROM trial_signups');
+  await client.query('DELETE FROM regions');
   await client.query('DELETE FROM settings');
   await client.query("DELETE FROM backups WHERE scope_type <> 'platform'");
   await client.query('DELETE FROM notifications');
@@ -70,6 +71,7 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
        (SELECT COUNT(*)::int FROM tenants) AS tenants,
        (SELECT COUNT(*)::int FROM organizations) AS organizations,
        (SELECT COUNT(*)::int FROM trial_signups) AS trial_signups,
+       (SELECT COUNT(*)::int FROM regions) AS regions,
        (SELECT COUNT(*)::int FROM settings) AS settings,
        (SELECT COUNT(*)::int FROM audit_log) AS audit_log`,
     [developerId]
@@ -81,6 +83,7 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
     c.tenants !== 0 ||
     c.organizations !== 0 ||
     c.trial_signups !== 0 ||
+    c.regions !== 0 ||
     c.settings !== 0 ||
     c.audit_log !== 1
   ) {

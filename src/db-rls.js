@@ -20,6 +20,10 @@ const rlsPool = new Pool({
     : false,
 });
 
+rlsPool.on('error', (err) => {
+  console.error('❌ RLS DB Pool Error:', err.message);
+});
+
 rlsPool.on('connect', (client) => {
   client.on('error', (err) => {
     console.error('❌ RLS DB client error:', err.message);
@@ -28,6 +32,39 @@ rlsPool.on('connect', (client) => {
     .query('SET search_path TO public, auth, storage')
     .catch((err) => console.error('❌ rls search_path:', err.message));
 });
+
+async function applyUserContext(client, user) {
+  // ─── ضبط دور authenticated (فقط عند الاتصال المالك) ───
+  if (!useAppRole) {
+    await client.query('SET LOCAL role TO authenticated');
+    await client.query(
+      "SELECT set_config('request.jwt.claim.role', $1, true)",
+      ['authenticated']
+    );
+  }
+
+  // ─── ضبط هوية المستخدم ───
+  if (user && user.sub) {
+    await client.query(
+      "SELECT set_config('request.jwt.claim.sub', $1, true)",
+      [user.sub]
+    );
+  }
+
+  if (user && user.tenant_id) {
+    await client.query(
+      "SELECT set_config('request.jwt.claim.tenant_id', $1, true)",
+      [user.tenant_id]
+    );
+  }
+
+  if (user && user.organization_id) {
+    await client.query(
+      "SELECT set_config('request.jwt.claim.organization_id', $1, true)",
+      [user.organization_id]
+    );
+  }
+}
 
 /**
  * تنفيذ استعلام في جلسة RLS مُعدّة
@@ -42,37 +79,7 @@ async function queryAsUser(user, sql, params = []) {
   try {
     // ─── بدء Transaction ───
     await client.query('BEGIN');
-
-    // ─── ضبط دور authenticated (فقط عند الاتصال المالك) ───
-    if (!useAppRole) {
-      await client.query('SET LOCAL role TO authenticated');
-      await client.query(
-        "SELECT set_config('request.jwt.claim.role', $1, true)",
-        ['authenticated']
-      );
-    }
-
-    // ─── ضبط هوية المستخدم ───
-    if (user && user.sub) {
-      await client.query(
-        "SELECT set_config('request.jwt.claim.sub', $1, true)",
-        [user.sub]
-      );
-    }
-
-    if (user && user.tenant_id) {
-      await client.query(
-        "SELECT set_config('request.jwt.claim.tenant_id', $1, true)",
-        [user.tenant_id]
-      );
-    }
-
-    if (user && user.organization_id) {
-      await client.query(
-        "SELECT set_config('request.jwt.claim.organization_id', $1, true)",
-        [user.organization_id]
-      );
-    }
+    await applyUserContext(client, user);
 
     // ─── تنفيذ الاستعلام ───
     const result = await client.query(sql, params);
@@ -89,4 +96,24 @@ async function queryAsUser(user, sql, params = []) {
   }
 }
 
-module.exports = { rlsPool, queryAsUser };
+/**
+ * معاملة RLS واحدة بعزل REPEATABLE READ — لقراءة لقطة متسقة من عدة جداول
+ * (مثل النسخ الاحتياطي) بدل معاملة منفصلة لكل جدول.
+ */
+async function withRlsTransaction(user, fn) {
+  const client = await rlsPool.connect();
+  try {
+    await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+    await applyUserContext(client, user);
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+module.exports = { rlsPool, queryAsUser, withRlsTransaction };
