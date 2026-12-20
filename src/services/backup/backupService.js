@@ -6,7 +6,13 @@
 
 const crypto = require('crypto');
 const backupStorage = require('./index');
-const { getGeneratedColumns, generatedColumnsFor } = require('./columns');
+const {
+  getGeneratedColumns,
+  generatedColumnsFor,
+  getJsonColumns,
+  jsonColumnsFor,
+  restoreValue,
+} = require('./columns');
 const { queryAsUser } = require('../../db-rls');
 const servicePool = require('../../db-service');
 
@@ -217,6 +223,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
     await client.query('BEGIN');
 
     const generatedByTable = await getGeneratedColumns(client);
+    const jsonByTable = await getJsonColumns(client);
 
     // 2. Get tenantIds
     let tenantIds = [scopeId];
@@ -265,7 +272,10 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
             (f) => !generatedColumnsFor(generatedByTable, table).has(f)
           );
           if (fields.length === 0) continue;
-          const values = fields.map((f) => row[f]);
+          const jsonFields = jsonColumnsFor(jsonByTable, table);
+          const values = fields.map((f) =>
+            restoreValue(row[f], jsonFields.has(f))
+          );
           const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
           const updates = fields
             .filter((f) => f !== 'id')
@@ -285,6 +295,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
 
       // ─── جداول أخرى: Bulk INSERT ───
       const CHUNK_SIZE = 100;
+      const jsonFields = jsonColumnsFor(jsonByTable, table);
       for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
         const chunk = rows.slice(i, i + CHUNK_SIZE);
         const fields = Object.keys(chunk[0]).filter(
@@ -296,7 +307,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
 
         for (const row of chunk) {
           const rowPlaceholders = fields.map((f) => {
-            allValues.push(row[f]);
+            allValues.push(restoreValue(row[f], jsonFields.has(f)));
             return `$${allValues.length}`;
           });
           valueGroups.push(`(${rowPlaceholders.join(', ')})`);

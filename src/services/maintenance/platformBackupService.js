@@ -6,7 +6,13 @@
 const crypto = require('crypto');
 const servicePool = require('../../db-service');
 const backupStorage = require('../backup');
-const { getGeneratedColumns, generatedColumnsFor } = require('../backup/columns');
+const {
+  getGeneratedColumns,
+  generatedColumnsFor,
+  getJsonColumns,
+  jsonColumnsFor,
+  restoreValue,
+} = require('../backup/columns');
 const { getPlatformSettings } = require('../platformSettings');
 const { withMaintenanceLock } = require('./maintenanceLock');
 
@@ -205,18 +211,24 @@ async function deletePlatformBackup(id) {
   return backupStorage.delete(id);
 }
 
-function buildInsert(table, row, generatedSet = new Set()) {
+function buildInsert(table, row, generatedSet = new Set(), jsonSet = new Set()) {
   const fields = Object.keys(row).filter((f) => !generatedSet.has(f));
   const columns = fields.map((f) => q(f)).join(', ');
   const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
-  const values = fields.map((f) => row[f]);
+  const values = fields.map((f) => restoreValue(row[f], jsonSet.has(f)));
   return {
     sql: `INSERT INTO ${q(table)} (${columns}) VALUES (${placeholders})`,
     values,
   };
 }
 
-function buildUpsert(table, row, conflictColumn, generatedSet = new Set()) {
+function buildUpsert(
+  table,
+  row,
+  conflictColumn,
+  generatedSet = new Set(),
+  jsonSet = new Set()
+) {
   const fields = Object.keys(row).filter((f) => !generatedSet.has(f));
   const columns = fields.map((f) => q(f)).join(', ');
   const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
@@ -227,11 +239,17 @@ function buildUpsert(table, row, conflictColumn, generatedSet = new Set()) {
   return {
     sql: `INSERT INTO ${q(table)} (${columns}) VALUES (${placeholders})
           ON CONFLICT (${q(conflictColumn)}) DO UPDATE SET ${updates}`,
-    values: fields.map((f) => row[f]),
+    values: fields.map((f) => restoreValue(row[f], jsonSet.has(f))),
   };
 }
 
-async function insertRows(client, table, rows, generatedSet = new Set()) {
+async function insertRows(
+  client,
+  table,
+  rows,
+  generatedSet = new Set(),
+  jsonSet = new Set()
+) {
   if (!rows || rows.length === 0) return;
   const chunkSize = 100;
   for (let i = 0; i < rows.length; i += chunkSize) {
@@ -243,7 +261,7 @@ async function insertRows(client, table, rows, generatedSet = new Set()) {
     const groups = [];
     for (const row of chunk) {
       const placeholders = fields.map((f) => {
-        values.push(row[f]);
+        values.push(restoreValue(row[f], jsonSet.has(f)));
         return `$${values.length}`;
       });
       groups.push(`(${placeholders.join(', ')})`);
@@ -281,6 +299,7 @@ async function applyPlatformBackup(client, backupData, {
 
   const currentTables = await getPlatformTables(client);
   const generatedByTable = await getGeneratedColumns(client);
+  const jsonByTable = await getJsonColumns(client);
 
   // Clear all backed-up data. Current developer auth/session rows are
   // restored separately below to avoid locking the developer out.
@@ -297,7 +316,8 @@ async function applyPlatformBackup(client, backupData, {
       client,
       table,
       backupData.tables[table] || [],
-      generatedColumnsFor(generatedByTable, table)
+      generatedColumnsFor(generatedByTable, table),
+      jsonColumnsFor(jsonByTable, table)
     );
   }
 
@@ -311,7 +331,8 @@ async function applyPlatformBackup(client, backupData, {
       'users',
       dev,
       'id',
-      generatedColumnsFor(generatedByTable, 'users')
+      generatedColumnsFor(generatedByTable, 'users'),
+      jsonColumnsFor(jsonByTable, 'users')
     );
     await client.query(upsert.sql, upsert.values);
   }
@@ -324,7 +345,8 @@ async function applyPlatformBackup(client, backupData, {
     const insert = buildInsert(
       'two_factor_auth',
       row,
-      generatedColumnsFor(generatedByTable, 'two_factor_auth')
+      generatedColumnsFor(generatedByTable, 'two_factor_auth'),
+      jsonColumnsFor(jsonByTable, 'two_factor_auth')
     );
     await client.query(insert.sql, insert.values);
   }
