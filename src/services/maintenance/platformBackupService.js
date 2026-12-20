@@ -273,12 +273,177 @@ async function insertRows(
   }
 }
 
+function restorePermissionError(err, action) {
+  const e = new Error(
+    `Platform restore requires ALTER TABLE / DISABLE/ENABLE TRIGGER privileges (${action}). ` +
+    `${err?.message || ''}`.trim()
+  );
+  e.code = 'restore_permission_denied';
+  e.statusCode = 403;
+  e.cause = err;
+  return e;
+}
+
+async function restoreDdl(client, sql, action) {
+  try {
+    await client.query(sql);
+  } catch (err) {
+    if (err.code === '42501') throw restorePermissionError(err, action);
+    throw err;
+  }
+}
+
+function qualifiedTable(schemaName, tableName) {
+  return `${q(schemaName)}.${q(tableName)}`;
+}
+
+async function readRestoreForeignKeys(client) {
+  const { rows } = await client.query(`
+    SELECT n.nspname AS schema_name,
+           c.relname AS table_name,
+           con.conname,
+           con.confdeltype AS on_delete,
+           (con.confrelid = 'public.users'::regclass) AS references_users,
+           ARRAY(
+             SELECT a.attname::text
+               FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+               JOIN pg_attribute a
+                 ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+              ORDER BY k.ord
+           ) AS column_names,
+           (SELECT a.attnotnull
+              FROM pg_attribute a
+             WHERE a.attrelid = con.conrelid AND a.attnum = con.conkey[1]) AS column_not_null,
+           pg_get_constraintdef(con.oid) AS definition
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE con.contype = 'f' AND n.nspname = 'public'
+     ORDER BY n.nspname, c.relname, con.conname`
+  );
+  return rows;
+}
+
+async function readUserTriggers(client) {
+  const { rows } = await client.query(`
+    SELECT n.nspname AS schema_name,
+           c.relname AS table_name,
+           t.tgname,
+           t.tgenabled
+      FROM pg_trigger t
+      JOIN pg_class c ON c.oid = t.tgrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE NOT t.tgisinternal AND n.nspname = 'public'
+     ORDER BY n.nspname, c.relname, t.tgname`
+  );
+  return rows;
+}
+
+async function disableUserTriggers(client, triggers) {
+  for (const tr of triggers) {
+    if (tr.tgenabled === 'D') continue;
+    await restoreDdl(
+      client,
+      `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} DISABLE TRIGGER ${q(tr.tgname)}`,
+      'disable trigger'
+    );
+  }
+}
+
+async function enableUserTriggers(client, triggers) {
+  const verbs = {
+    O: 'ENABLE TRIGGER',
+    A: 'ENABLE ALWAYS TRIGGER',
+    R: 'ENABLE REPLICA TRIGGER',
+  };
+  for (const tr of triggers) {
+    if (tr.tgenabled === 'D') continue;
+    await restoreDdl(
+      client,
+      `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} ${verbs[tr.tgenabled] || 'ENABLE TRIGGER'} ${q(tr.tgname)}`,
+      'enable trigger'
+    );
+  }
+}
+
+async function cleanupRestoreOrphans(client, foreignKeys) {
+  // The backups table is not part of the snapshot, so its tenant/organization
+  // references may point at rows that the restore replaced.
+  await client.query(
+    `UPDATE ${q('backups')} AS b
+        SET tenant_id = NULL
+      WHERE b.tenant_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM ${q('tenants')} t WHERE t.id = b.tenant_id)`
+  );
+  await client.query(
+    `UPDATE ${q('backups')} AS b
+        SET organization_id = NULL
+      WHERE b.organization_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM ${q('organizations')} o WHERE o.id = b.organization_id)`
+  );
+  await client.query(
+    `UPDATE ${q('backups')} AS b
+        SET created_by = NULL
+      WHERE b.created_by IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM ${q('users')} u WHERE u.id = b.created_by)`
+  );
+
+  // When the snapshot contains a different account with the developer's email,
+  // that account is removed to keep the live developer identity. Clean up the
+  // rows that referenced it (with FK checks disabled during the restore).
+  for (const fk of foreignKeys) {
+    if (
+      !fk.references_users ||
+      !Array.isArray(fk.column_names) ||
+      fk.column_names.length !== 1
+    ) {
+      continue;
+    }
+    const table = qualifiedTable(fk.schema_name, fk.table_name);
+    const col = q(fk.column_names[0]);
+    const orphan = `t.${col} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${q('users')} u WHERE u.id = t.${col})`;
+
+    if (fk.on_delete === 'c' || fk.column_not_null) {
+      await client.query(`DELETE FROM ${table} AS t WHERE ${orphan}`);
+    } else {
+      await client.query(
+        `UPDATE ${table} AS t SET ${col} = NULL WHERE ${orphan}`
+      );
+    }
+  }
+}
+
+// Try session_replication_role inside a savepoint; if the role is not allowed
+// to set it (e.g. Neon owner), revert the savepoint and use the FK/trigger
+// fallback in the same transaction. forceFallback is for tests only.
+async function enterBulkRestoreMode(client, forceFallback = false) {
+  if (forceFallback) return true;
+
+  await client.query('SAVEPOINT restore_replica_mode');
+  try {
+    await client.query("SET LOCAL session_replication_role = 'replica'");
+    await client.query('RELEASE SAVEPOINT restore_replica_mode');
+    return false;
+  } catch (err) {
+    await client.query('ROLLBACK TO SAVEPOINT restore_replica_mode').catch(() => {});
+    await client.query('RELEASE SAVEPOINT restore_replica_mode').catch(() => {});
+    if (err.code === '42501') {
+      console.warn(
+        '⚠️ session_replication_role not permitted; using FK/trigger fallback for platform restore'
+      );
+      return true;
+    }
+    throw err;
+  }
+}
+
 async function applyPlatformBackup(client, backupData, {
   backupId = null,
   developerId,
   developerEmail,
   ipAddress,
   userAgent,
+  forceFallback = false,
 }) {
   if (!backupData?.tables || typeof backupData.tables !== 'object') {
     throw new Error('Invalid backup payload');
@@ -294,8 +459,21 @@ async function applyPlatformBackup(client, backupData, {
     [developerIds]
   );
 
-  // Keep trigger/FK noise out while restoring raw rows in any order.
-  await client.query("SET LOCAL session_replication_role = 'replica'");
+  const foreignKeys = await readRestoreForeignKeys(client);
+  const useFallback = await enterBulkRestoreMode(client, forceFallback);
+  let userTriggers = [];
+
+  if (useFallback) {
+    userTriggers = await readUserTriggers(client);
+    for (const fk of foreignKeys) {
+      await restoreDdl(
+        client,
+        `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} DROP CONSTRAINT ${q(fk.conname)}`,
+        'drop foreign key'
+      );
+    }
+    await disableUserTriggers(client, userTriggers);
+  }
 
   const currentTables = await getPlatformTables(client);
   const generatedByTable = await getGeneratedColumns(client);
@@ -351,6 +529,9 @@ async function applyPlatformBackup(client, backupData, {
     await client.query(insert.sql, insert.values);
   }
 
+  // Clean orphans before FKs/triggers are put back.
+  await cleanupRestoreOrphans(client, foreignKeys);
+
   await client.query(
     `INSERT INTO audit_log
        (user_id, user_email, tenant_id, action, table_name, record_id,
@@ -383,6 +564,17 @@ async function applyPlatformBackup(client, backupData, {
     throw new Error('restore_developer_verification_failed');
   }
 
+  if (useFallback) {
+    await enableUserTriggers(client, userTriggers);
+    for (const fk of foreignKeys) {
+      await restoreDdl(
+        client,
+        `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} ADD CONSTRAINT ${q(fk.conname)} ${fk.definition}`,
+        'recreate foreign key'
+      );
+    }
+  }
+
   return { tables: currentTables.length };
 }
 
@@ -391,6 +583,7 @@ async function restorePlatformBackup(backupId, {
   developerEmail,
   ipAddress,
   userAgent,
+  forceFallback = false,
 }) {
   const { data: backupData } = await loadPlatformBackup(backupId);
 
@@ -406,6 +599,7 @@ async function restorePlatformBackup(backupId, {
       developerEmail,
       ipAddress,
       userAgent,
+      forceFallback,
     });
 
     await client.query('COMMIT');

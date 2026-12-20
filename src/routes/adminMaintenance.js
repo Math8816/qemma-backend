@@ -404,6 +404,13 @@ router.post(
       return res.json({ ok: true, data: result });
     } catch (err) {
       if (err.code === 'maintenance_in_progress') return maintenanceBusy(res);
+      if (err.code === 'restore_permission_denied') {
+        return res.status(403).json({
+          ok: false,
+          error: 'restore_permission_denied',
+          message: err.message,
+        });
+      }
       if (
         err.code === 'invalid_backup_file' ||
         /backup file|decrypt|Unsupported backup/i.test(String(err.message || ''))
@@ -501,6 +508,13 @@ router.post('/backups/:id/restore', async (req, res) => {
     });
   } catch (err) {
     if (err.code === 'maintenance_in_progress') return maintenanceBusy(res);
+    if (err.code === 'restore_permission_denied') {
+      return res.status(403).json({
+        ok: false,
+        error: 'restore_permission_denied',
+        message: err.message,
+      });
+    }
     if (err.message === 'Backup not found' || err.message === 'Backup scope mismatch') {
       return res.status(404).json({ ok: false, error: 'backup_not_found' });
     }
