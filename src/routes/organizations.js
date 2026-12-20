@@ -638,6 +638,15 @@ router.delete('/:id', optionalAuth, async (req, res) => {
 
     await client.query('BEGIN');
 
+    await client.query(
+      `DELETE FROM analytics_visits
+        WHERE organization_id = $1::text
+           OR tenant_id IN (
+             SELECT id::text FROM tenants WHERE organization_id = $1::uuid
+           )`,
+      [req.params.id]
+    );
+
     const branchesRes = await client.query(
       `SELECT id, tenant_id FROM branches WHERE organization_id = $1`,
       [req.params.id]

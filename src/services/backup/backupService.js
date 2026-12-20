@@ -15,6 +15,7 @@ const {
 } = require('./columns');
 const { withRlsTransaction } = require('../../db-rls');
 const servicePool = require('../../db-service');
+const { resetAnalyticsVisitsSequence } = require('./sequences');
 
 const TENANT_TABLES = [
   'users', 'branches', 'units', 'categories', 'companies', 'regions',
@@ -29,7 +30,7 @@ const TENANT_TABLES = [
   'loyalty_tiers', 'loyalty_points', 'loyalty_transactions',
   'employee_achievements', 'employee_activity', 'settings', 'notifications',
   'audit_log', 'idempotency_keys', 'trial_signups', 'password_resets',
-  'email_verifications',
+  'email_verifications', 'analytics_visits',
 ];
 
 const ORG_SCOPED_TABLES = ['branches'];
@@ -40,7 +41,16 @@ const ORG_SCOPED_TABLES = ['branches'];
 async function fetchTable(db, table, scopeId, scopeType, tenantIds) {
   let sql, params;
 
-  if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
+  if (table === 'analytics_visits' && scopeType === 'organization') {
+    if (tenantIds.length === 0) {
+      sql = `SELECT * FROM analytics_visits WHERE organization_id = $1`;
+      params = [scopeId];
+    } else {
+      sql = `SELECT * FROM analytics_visits
+             WHERE organization_id = $1 OR tenant_id = ANY($2::text[])`;
+      params = [scopeId, tenantIds];
+    }
+  } else if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
     sql = `SELECT * FROM ${table} WHERE organization_id = $1`;
     params = [scopeId];
   } else if (scopeType === 'organization') {
@@ -245,7 +255,16 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
      }
 
       let sql, params;
-      if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
+      if (table === 'analytics_visits' && scopeType === 'organization') {
+        if (tenantIds.length === 0) {
+          sql = `DELETE FROM analytics_visits WHERE organization_id = $1`;
+          params = [scopeId];
+        } else {
+          sql = `DELETE FROM analytics_visits
+                 WHERE organization_id = $1 OR tenant_id = ANY($2::text[])`;
+          params = [scopeId, tenantIds];
+        }
+      } else if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
         sql = `DELETE FROM ${table} WHERE organization_id = $1`;
         params = [scopeId];
       } else if (scopeType === 'organization') {
@@ -321,6 +340,8 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
         totalInserted += chunk.length;
       }
     }
+
+    await resetAnalyticsVisitsSequence(client);
 
     await client.query('COMMIT');
   } catch (err) {

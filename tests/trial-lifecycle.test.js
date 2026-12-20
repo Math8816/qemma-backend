@@ -420,10 +420,20 @@ async function waitForHealth(api) {
     console.log('PASS 6: extending trial does not alter users row and login works again');
 
     // ── 8) Convert-trial promotes mirror row and deletes trial_signups ──
-    const convert = await req('/api/trials/convert', {
+    const rejectedConversion = await req('/api/trials/convert', {
       method: 'POST',
       headers: jsonHeaders(devToken),
       body: JSON.stringify({ email: trialEmail, subscriptionPlan: 'premium' }),
+    });
+    assert.strictEqual(
+      rejectedConversion.status,
+      400,
+      `premium conversion should be rejected: ${JSON.stringify(rejectedConversion.body)}`
+    );
+    const convert = await req('/api/trials/convert', {
+      method: 'POST',
+      headers: jsonHeaders(devToken),
+      body: JSON.stringify({ email: trialEmail, subscriptionPlan: 'standard_plus' }),
     });
     assert.strictEqual(convert.status, 200, `convert failed: ${JSON.stringify(convert.body)}`);
     assert.strictEqual(convert.body.userId, trialId, 'convert must reuse mirror user id');
@@ -437,7 +447,7 @@ async function waitForHealth(api) {
     const tenantPlan = (
       await db.query('SELECT subscription_plan FROM tenants WHERE id = $1', [tenantId])
     ).rows[0].subscription_plan;
-    assert.strictEqual(tenantPlan, 'premium', 'tenant plan was not updated');
+    assert.strictEqual(tenantPlan, 'standard_plus', 'tenant plan was not updated');
     const salesStill = (
       await db.query('SELECT count(*)::int AS n FROM sales_invoices WHERE tenant_id = $1', [tenantId])
     ).rows[0].n;

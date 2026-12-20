@@ -25,6 +25,7 @@ const PRESERVED_TABLES = new Set([
   'password_resets',
   'email_verifications',
   'settings',
+  'analytics_visits',
 ]);
 const CLEAR_TABLES = [...TENANT_TABLES].reverse().filter((table) => !PRESERVED_TABLES.has(table));
 

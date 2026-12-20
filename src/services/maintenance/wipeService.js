@@ -15,6 +15,7 @@ async function getWipePreview(db, developerId) {
        (SELECT COUNT(*)::int FROM organizations) AS organizations,
        (SELECT COUNT(*)::int FROM users WHERE id <> $1) AS users,
        (SELECT COUNT(*)::int FROM trial_signups) AS trial_signups,
+       (SELECT COUNT(*)::int FROM analytics_visits) AS analytics_visits,
        (SELECT COUNT(*)::int FROM sales_invoices) AS invoices,
        (SELECT COUNT(*)::int FROM products) AS products`,
     [developerId]
@@ -32,6 +33,7 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
 
   // Rows that are not fully removed by the cascades above.
   await client.query('DELETE FROM trial_signups');
+  await client.query('DELETE FROM analytics_visits');
   await client.query('DELETE FROM regions');
   await client.query('DELETE FROM settings');
   await client.query("DELETE FROM backups WHERE scope_type <> 'platform'");
@@ -71,6 +73,7 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
        (SELECT COUNT(*)::int FROM tenants) AS tenants,
        (SELECT COUNT(*)::int FROM organizations) AS organizations,
        (SELECT COUNT(*)::int FROM trial_signups) AS trial_signups,
+       (SELECT COUNT(*)::int FROM analytics_visits) AS analytics_visits,
        (SELECT COUNT(*)::int FROM regions) AS regions,
        (SELECT COUNT(*)::int FROM settings) AS settings,
        (SELECT COUNT(*)::int FROM audit_log) AS audit_log`,
@@ -83,6 +86,7 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
     c.tenants !== 0 ||
     c.organizations !== 0 ||
     c.trial_signups !== 0 ||
+    c.analytics_visits !== 0 ||
     c.regions !== 0 ||
     c.settings !== 0 ||
     c.audit_log !== 1

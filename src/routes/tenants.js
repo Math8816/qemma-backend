@@ -578,6 +578,11 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
         [req.params.id]
       );
 
+      // 1c) إحصاءات صفحات المتجر — ليست مرتبطة بـ FK
+      await client.query('DELETE FROM analytics_visits WHERE tenant_id = $1', [
+        req.params.id,
+      ]);
+
       // 2) المتجر — CASCADE لكل بياناته (فواتير/خزينة/مخزون/ورديات…)
       const { rows } = await client.query(
         'DELETE FROM tenants WHERE id = $1 RETURNING id',

@@ -18,7 +18,7 @@ const {
 const router = express.Router();
 router.use(auditMiddleware);
 
-const ALLOWED_PLANS = ['standard', 'premium', 'enterprise'];
+const ALLOWED_PLANS = ['standard', 'standard_plus'];
 
 function requireRole(user, roles) {
   if (!user?.sub) return { ok: false, code: 401, error: 'Authentication required' };
@@ -63,18 +63,15 @@ router.post('/convert', optionalAuth, async (req, res) => {
   try {
     const check = requireRole(req.user, ['developer', 'org_admin', 'dev_assistant']);
     if (!check.ok) {
-      client.release();
       return res.status(check.code).json({ ok: false, error: check.error });
     }
 
     const { email, subscriptionPlan = 'standard' } = req.body;
 
     if (!email) {
-      client.release();
       return res.status(400).json({ ok: false, error: 'email is required' });
     }
     if (!ALLOWED_PLANS.includes(subscriptionPlan)) {
-      client.release();
       return res.status(400).json({
         ok: false,
         error: `Invalid plan. Allowed: ${ALLOWED_PLANS.join(', ')}`,

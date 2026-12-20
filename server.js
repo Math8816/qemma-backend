@@ -169,6 +169,7 @@ const adminMaintenanceRouter = loadRouter('adminMaintenance', './src/routes/admi
 const genericRouter = loadRouter('generic', './src/routes/generic', { required: true });
 const storageRouter = loadRouter('storage', './src/routes/storage');
 const reportsRouter = loadRouter('reports', './src/routes/reports');
+const analyticsRouter = loadRouter('analytics', './src/routes/analytics');
 
 const PORT = Number(process.env.PORT) || 4000;
 
@@ -344,6 +345,7 @@ app.use('/api/tenants', tenantsRouter);
 app.use('/api/notifications', notificationsRouter);
 app.use('/api/dashboard', dashboardRouter);
 app.use('/api/reports', reportsRouter);
+app.use('/api/analytics', analyticsRouter);
 app.use('/api/organizations', organizationsRouter);
 app.use('/api/products', productsRouter);
 app.use('/api/categories', categoriesRouter);

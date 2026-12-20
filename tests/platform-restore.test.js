@@ -197,6 +197,16 @@ const same = (a, b, label) => {
       [dev.id, staff]
     );
 
+    // Aggregate page visits for a store and for its owner organization.
+    await fix.query(
+      `INSERT INTO analytics_visits
+         (tenant_id, organization_id, screen_key, day_date, open_count, total_seconds)
+       VALUES
+         ($1, $2, 'store.sales', CURRENT_DATE, 4, 95),
+         (NULL, $2, 'owner.dashboard', CURRENT_DATE, 2, 40)`,
+      [tenant, org]
+    );
+
     // A backup row that must survive the restore (backups is excluded from data).
     await fix.query(
       `INSERT INTO backups (id, scope_type, scope_id, tenant_id, data_compressed, created_by, created_by_email, notes)
@@ -343,6 +353,49 @@ const same = (a, b, label) => {
       await fix.query("SELECT name FROM tenants WHERE id = $1", [tenant])
     ).rows[0];
     assert.strictEqual(tenantAfter.name, 'Restore Tenant', 'normal restore did not restore tenant');
+
+    const visitsAfterRestore = (
+      await fix.query(
+        `SELECT screen_key, tenant_id, organization_id, open_count, total_seconds
+           FROM analytics_visits
+          ORDER BY screen_key`
+      )
+    ).rows;
+    assert.deepStrictEqual(
+      visitsAfterRestore.map((row) => ({
+        screen_key: row.screen_key,
+        tenant_id: row.tenant_id,
+        organization_id: row.organization_id,
+        open_count: row.open_count,
+        total_seconds: row.total_seconds,
+      })),
+      [
+        {
+          screen_key: 'owner.dashboard',
+          tenant_id: null,
+          organization_id: org,
+          open_count: 2,
+          total_seconds: 40,
+        },
+        {
+          screen_key: 'store.sales',
+          tenant_id: tenant,
+          organization_id: org,
+          open_count: 4,
+          total_seconds: 95,
+        },
+      ],
+      'normal restore did not restore analytics_visits'
+    );
+
+    const analyticsSequence = (
+      await fix.query('SELECT last_value FROM analytics_visits_id_seq')
+    ).rows[0];
+    assert(
+      Number(analyticsSequence.last_value) >= 3,
+      'platform restore did not advance the analytics_visits sequence'
+    );
+
     await verifyInvariants('normal');
 
     const platformCreated = await svc.createPlatformBackup({
@@ -512,6 +565,10 @@ const same = (a, b, label) => {
       createdStoreBackup.counts.sales_invoices >= 1,
       'store backup: sales_invoices missing from RLS snapshot'
     );
+    assert(
+      createdStoreBackup.counts.analytics_visits >= 1,
+      'store backup: analytics_visits missing from RLS snapshot'
+    );
 
     await fix.query('DELETE FROM idempotency_keys WHERE tenant_id = $1', [tenant]);
     await backupService.restoreBackup({ sub: dev.id }, storeBackupId, tenant, 'tenant');
@@ -543,9 +600,23 @@ const same = (a, b, label) => {
       'store restore: ledger_entries/accounting_periods FK data not restored'
     );
 
+    const storeAnalyticsSequence = (
+      await fix.query('SELECT last_value FROM analytics_visits_id_seq')
+    ).rows[0];
+    assert(
+      Number(storeAnalyticsSequence.last_value) >= 3,
+      'store restore did not advance the analytics_visits sequence'
+    );
+
     // ── 5) Wipe all data (including tables without tenant FKs) ──
     await fix.query(
       "INSERT INTO regions (name, tenant_id, organization_id) VALUES ('Wipe Audit Region',$1,$2)",
+      [tenant, org]
+    );
+    await fix.query(
+      `INSERT INTO analytics_visits
+         (tenant_id, organization_id, screen_key, day_date, open_count, total_seconds)
+       VALUES ($1, $2, 'store.wipe_check', CURRENT_DATE, 1, 1)`,
       [tenant, org]
     );
     await fix.query('BEGIN');
@@ -567,6 +638,7 @@ const same = (a, b, label) => {
            (SELECT count(*)::int FROM users WHERE id = $1 AND role = 'developer') AS developer,
            (SELECT count(*)::int FROM tenants) AS tenants,
            (SELECT count(*)::int FROM organizations) AS organizations,
+           (SELECT count(*)::int FROM analytics_visits) AS analytics_visits,
            (SELECT count(*)::int FROM regions) AS regions,
            (SELECT count(*)::int FROM audit_log) AS audit_log,
            (SELECT count(*)::int FROM backups WHERE scope_type <> 'platform') AS non_platform_backups,
@@ -578,6 +650,7 @@ const same = (a, b, label) => {
     assert.strictEqual(wiped.users, 1, 'wipe: extra users remain');
     assert.strictEqual(wiped.tenants, 0, 'wipe: tenants remain');
     assert.strictEqual(wiped.organizations, 0, 'wipe: organizations remain');
+    assert.strictEqual(wiped.analytics_visits, 0, 'wipe: analytics_visits remain');
     assert.strictEqual(wiped.regions, 0, 'wipe: regions remain');
     assert.strictEqual(wiped.audit_log, 1, 'wipe: audit log should contain one row');
     assert.strictEqual(wiped.non_platform_backups, 0, 'wipe: store backups remain');

@@ -14,6 +14,7 @@ const {
   restoreValue,
 } = require('../backup/columns');
 const { getPlatformSettings } = require('../platformSettings');
+const { resetAnalyticsVisitsSequence } = require('../backup/sequences');
 const { withMaintenanceLock } = require('./maintenanceLock');
 
 const PLATFORM_SCOPE_TYPE = 'platform';
@@ -518,6 +519,8 @@ async function applyPlatformBackup(client, backupData, {
       jsonColumnsFor(jsonByTable, table)
     );
   }
+
+  await resetAnalyticsVisitsSequence(client);
 
   // Restore the live developer account on top of the restored snapshot.
   for (const dev of developerUsers.rows) {
