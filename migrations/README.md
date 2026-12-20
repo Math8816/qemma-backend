@@ -21,6 +21,7 @@ migrations/
 ├── 009_backup_scope_platform.sql # السماح بنطاق platform في backups.scope_type
 ├── 011_trial_user_mirror.sql    # صف users مرآة لكل trial_signups قديم + backfill
 ├── 012_analytics_visits.sql     # جدول analytics_visits (إحصاءات فتح الشاشات/الوقت)
+├── 013_analytics_visits_grants.sql # صلاحيات qemma_app/service_role على الجدول والتسلسل
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -41,6 +42,7 @@ migrations/
 | `009_backup_scope_platform.sql` | تحديث `backups_scope_type_check` ليشمل `platform` |
 | `011_trial_user_mirror.sql` | إنشاء صف `users` مرآة (`role = trial_store_admin`) لكل صف `trial_signups` قديم لا يملك صفًا مطابقًا (مع تجنّب التكرار حسب id/email) |
 | `012_analytics_visits.sql` | إنشاء `analytics_visits` (إحصاءات يومية للشاشات) + قيد النطاق + فريد `NULLS NOT DISTINCT` + فهرس التاريخ |
+| `013_analytics_visits_grants.sql` | منح `SELECT/INSERT/UPDATE/DELETE` على `analytics_visits` واستخدام التسلسل لـ`qemma_app` و`service_role` |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
