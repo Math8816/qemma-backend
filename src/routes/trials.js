@@ -99,32 +99,67 @@ router.post('/convert', optionalAuth, async (req, res) => {
 
     const trialUser = trialRes.rows[0];
 
-    // ─── 2. تحقق من عدم وجود المستخدم في users ───
-    const existingRes = await client.query(
-      `SELECT id FROM users WHERE email = $1 LIMIT 1`,
-      [trialUser.email]
+    // ─── 2. ابحث عن صف المرآة (id أولًا ثم email) ───
+    let existingRes = await client.query(
+      `SELECT id, role FROM users WHERE id = $1 LIMIT 1`,
+      [trialUser.id]
     );
+    if (existingRes.rows.length === 0) {
+      existingRes = await client.query(
+        `SELECT id, role FROM users WHERE email = $1 LIMIT 1`,
+        [trialUser.email]
+      );
+    }
 
     let userId;
 
     if (existingRes.rows.length > 0) {
-      // موجود بالفعل
+      // صف المرآة موجود — رقّه إلى store_admin واحتفظ ببياناته وكلمة مروره.
       userId = existingRes.rows[0].id;
-      console.warn('⚠️ المستخدم موجود بالفعل في users');
+      await client.query(
+        `UPDATE users
+            SET role = 'store_admin',
+                is_active = true,
+                invite_status = 'accepted',
+                full_name = COALESCE(full_name, $2),
+                phone = COALESCE(phone, $3),
+                tenant_id = COALESCE(tenant_id, $4),
+                updated_at = NOW()
+          WHERE id = $1`,
+        [
+          userId,
+          trialUser.full_name || null,
+          trialUser.phone || null,
+          trialUser.tenant_id || null,
+        ]
+      );
+
+      // كلمة مرور التجربة هي المصدر قبل الترقية؛ زامِنها مع الصف المرآة.
+      if (
+        existingRes.rows[0].role === 'trial_store_admin' &&
+        trialUser.password_hash
+      ) {
+        await client.query(
+          `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+          [trialUser.password_hash, userId]
+        );
+      }
     } else {
       // ─── 3. إنشاء مستخدم جديد ───
       userId = trialUser.id || crypto.randomUUID();
-      const passwordHash = await bcrypt.hash('Trial123!', 10);
+      const passwordHash =
+        trialUser.password_hash || (await bcrypt.hash('Trial123!', 10));
 
       await client.query(
         `INSERT INTO users
-          (id, email, full_name, role, password_hash, tenant_id,
+          (id, email, full_name, phone, role, password_hash, tenant_id,
            is_active, invite_status)
-         VALUES ($1, $2, $3, 'store_admin', $4, $5, true, 'accepted')`,
+         VALUES ($1, $2, $3, $4, 'store_admin', $5, $6, true, 'accepted')`,
         [
           userId,
           trialUser.email,
           trialUser.full_name || null,
+          trialUser.phone || null,
           passwordHash,
           trialUser.tenant_id || null,
         ]
@@ -149,8 +184,8 @@ router.post('/convert', optionalAuth, async (req, res) => {
     }
 
     // ─── 5. حذف من trial_signups ───
-    await client.query(`DELETE FROM trial_signups WHERE email = $1`, [
-      trialUser.email,
+    await client.query(`DELETE FROM trial_signups WHERE id = $1`, [
+      trialUser.id,
     ]);
 
     await client.query('COMMIT');

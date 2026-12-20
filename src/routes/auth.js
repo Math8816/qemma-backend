@@ -216,6 +216,13 @@ router.post('/token', validate(loginSchema), async (req, res) => {
   const normalizedEmail = email.toLowerCase().trim();
 
   try {
+    // trial_signups هو المصدر الوحيد لحسابات التجربة؛ افحصه قبل users.
+    const { rows: trialAccountRows } = await pool.query(
+      `SELECT id FROM trial_signups WHERE email = $1 LIMIT 1`,
+      [normalizedEmail]
+    );
+    const hasTrialAccount = trialAccountRows.length > 0;
+
     // ═══════════════════════════════════════════════════════
     //  1. محاولة users
     // ═══════════════════════════════════════════════════════
@@ -226,7 +233,7 @@ router.post('/token', validate(loginSchema), async (req, res) => {
       [normalizedEmail]
     );
 
-    if (userRows.length > 0) {
+    if (userRows.length > 0 && !hasTrialAccount) {
       const user = userRows[0];
 
       // ─── فحص is_active ───
@@ -440,6 +447,13 @@ router.get('/session', async (req, res) => {
   try {
     const payload = jwt.verify(token, JWT_SECRET);
 
+    // trial_signups أولًا: وجود صف trial يمنع الدخول عبر users وإن انتهت التجربة.
+    const { rows: trialAccountRows } = await pool.query(
+      `SELECT id FROM trial_signups WHERE id = $1 LIMIT 1`,
+      [payload.sub]
+    );
+    const hasTrialAccount = trialAccountRows.length > 0;
+
     // ─── 1. users ───
     const { rows: userRows } = await pool.query(
       `SELECT id, email, full_name, role, tenant_id, organization_id,
@@ -448,7 +462,7 @@ router.get('/session', async (req, res) => {
       [payload.sub]
     );
 
-    if (userRows.length > 0) {
+    if (userRows.length > 0 && !hasTrialAccount) {
       const user = userRows[0];
       if (user.is_active === false) {
         return res.status(403).json({ error: 'account_disabled' });
@@ -541,7 +555,14 @@ router.get('/user', async (req, res) => {
        WHERE u.id = $1`,
       [payload.sub]
     );
+    const { rows: trialRows } = await pool.query(
+      `SELECT id, trial_ends_at FROM trial_signups WHERE id = $1 LIMIT 1`,
+      [payload.sub]
+    );
     if (!rows.length) return res.status(404).json({ error: 'user_not_found' });
+    if (trialRows.length > 0 && new Date() >= new Date(trialRows[0].trial_ends_at)) {
+      return res.status(403).json({ error: 'trial_expired' });
+    }
     res.json(buildUserObject(rows[0]));
   } catch (err) {
     res.status(401).json({ error: 'invalid_token', error_description: err.message });
@@ -586,6 +607,22 @@ router.post('/token/refresh', async (req, res) => {
       return res.status(403).json({ error: 'account_disabled', error_description: 'Account is disabled' });
     }
 
+    // حسابات التجربة تُتحقق من trial_signups أولًا (المصدر الوحيد للصلاحية).
+    const trialRes = await pool.query(
+      `SELECT id, trial_ends_at FROM trial_signups
+        WHERE id = $1 OR email = $2 LIMIT 1`,
+      [record.uid, record.email]
+    );
+    if (record.role === 'trial_store_admin' && !trialRes.rows.length) {
+      return res.status(401).json({ error: 'invalid_grant', error_description: 'Trial account not found' });
+    }
+    if (trialRes.rows.length && new Date() >= new Date(trialRes.rows[0].trial_ends_at)) {
+      return res.status(403).json({
+        error: 'trial_expired',
+        error_description: 'انتهت فترة التجربة. يرجى الترقية للاستمرار.',
+      });
+    }
+
     // Rotation
     await pool.query(`UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1`, [record.id]);
 
@@ -617,10 +654,18 @@ router.post('/recover', validate(recoverSchema), async (req, res) => {
     const { email } = req.body || {};
     const normalizedEmail = email.toLowerCase().trim();
 
-    const { rows } = await pool.query(
-      `SELECT id, email FROM users WHERE email = $1`,
+    const { rows: trialRows } = await pool.query(
+      `SELECT id, email FROM trial_signups WHERE email = $1 LIMIT 1`,
       [normalizedEmail]
     );
+    let rows = trialRows;
+    if (rows.length === 0) {
+      const userRows = await pool.query(
+        `SELECT id, email FROM users WHERE email = $1`,
+        [normalizedEmail]
+      );
+      rows = userRows.rows;
+    }
 
     if (rows.length > 0) {
       const user = rows[0];
@@ -734,12 +779,24 @@ router.put('/user', validate(updatePasswordSchema), async (req, res) => {
     const passwordHash = await bcrypt.hash(password, 10);
 
     const updateResult = await pool.query(
-      `UPDATE users SET password_hash = $1, updated_at = NOW()
-       WHERE id = $2 RETURNING id, email`,
+      `WITH updated_user AS (
+         UPDATE users
+            SET password_hash = $1, updated_at = NOW()
+          WHERE id = $2
+          RETURNING id, email, role
+       ),
+       updated_trial AS (
+         UPDATE trial_signups t
+            SET password_hash = $1, updated_at = NOW()
+           FROM updated_user u
+          WHERE t.id = u.id
+          RETURNING t.id
+       )
+       SELECT id, email, role FROM updated_user`,
       [passwordHash, payload.sub]
     );
 
-    if (updateResult.rowCount === 0) {
+    if (updateResult.rows.length === 0) {
       return res.status(404).json({ error: 'user_not_found' });
     }
 
@@ -1075,6 +1132,22 @@ router.post('/trial-signup', async (req, res) => {
         tenant.id,
         tenant.name,
         trialEndsAt,
+        passwordHash,
+      ]
+    );
+
+    // ═══ 3.1 صف users مرآة للعمليات (FK) — المصادقة تبقى من trial_signups ═══
+    await client.query(
+      `INSERT INTO users
+        (id, email, full_name, phone, role, tenant_id,
+         password_hash, is_active, invite_status)
+       VALUES ($1, $2, $3, $4, 'trial_store_admin', $5, $6, true, 'accepted')`,
+      [
+        trialId,
+        normalizedEmail,
+        full_name.trim(),
+        phone || null,
+        tenant.id,
         passwordHash,
       ]
     );

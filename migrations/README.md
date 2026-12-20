@@ -19,6 +19,7 @@ migrations/
 ├── 007_regions.sql              # جدول المناطق + customers.region_id + RLS/grants
 ├── 008_customer_credit_limit.sql # حد الائتمان للعميل + CHECK غير سالب
 ├── 009_backup_scope_platform.sql # السماح بنطاق platform في backups.scope_type
+├── 011_trial_user_mirror.sql    # صف users مرآة لكل trial_signups قديم + backfill
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -37,6 +38,7 @@ migrations/
 | `007_regions.sql` | جدول `regions` (نطاق tenant/organization) + `customers.region_id` (FK SET NULL) + فهارس + RLS + صلاحيات `qemma_app` |
 | `008_customer_credit_limit.sql` | `customers.credit_limit numeric` مع CHECK: إما NULL أو ≥ 0 |
 | `009_backup_scope_platform.sql` | تحديث `backups_scope_type_check` ليشمل `platform` |
+| `011_trial_user_mirror.sql` | إنشاء صف `users` مرآة (`role = trial_store_admin`) لكل صف `trial_signups` قديم لا يملك صفًا مطابقًا (مع تجنّب التكرار حسب id/email) |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.

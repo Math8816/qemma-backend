@@ -136,6 +136,24 @@ const same = (a, b, label) => {
       )
     ).rows[0].id;
 
+    // Trial pair: trial_signups + its mirror users row must both survive backup/restore.
+    const trialUserId = crypto.randomUUID();
+    const trialEmail = 'restore-trial@example.test';
+    await fix.query(
+      `INSERT INTO trial_signups
+         (id, email, full_name, phone, tenant_id, tenant_name,
+          trial_started_at, trial_ends_at, role, is_active, password_hash)
+       VALUES ($1, $2, 'Restore Trial', '01000000000', $3, 'Restore Tenant',
+               NOW(), NOW() + interval '3 days', 'trial_store_admin', true, 'trial-hash')`,
+      [trialUserId, trialEmail, tenant]
+    );
+    await fix.query(
+      `INSERT INTO users
+         (id, email, full_name, phone, role, tenant_id, password_hash, is_active, invite_status)
+       VALUES ($1, $2, 'Restore Trial', '01000000000', 'trial_store_admin', $3, 'trial-hash', true, 'accepted')`,
+      [trialUserId, trialEmail, tenant]
+    );
+
     const invoice = (
       await fix.query(
         `INSERT INTO sales_invoices
@@ -247,6 +265,19 @@ const same = (a, b, label) => {
         await fix.query("SELECT id, email, role FROM users WHERE id = $1", [dev.id])
       ).rows[0];
       assert(devRow && devRow.email === dev.email && devRow.role === 'developer', `${label}: developer missing`);
+
+      const trialPair = (
+        await fix.query(
+          `SELECT u.id, u.role, t.id AS trial_id
+             FROM users u JOIN trial_signups t ON t.id = u.id
+            WHERE u.email = $1`,
+          [trialEmail]
+        )
+      ).rows[0];
+      assert(
+        trialPair && trialPair.trial_id === trialUserId && trialPair.role === 'trial_store_admin',
+        `${label}: trial_signups/users mirror pair was not restored`
+      );
 
       const jsonRow = (
         await fix.query(

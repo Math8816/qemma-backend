@@ -6,6 +6,7 @@
 const express = require('express');
 const bcrypt = require('bcrypt'); // أو 'bcryptjs'
 const pool = require('../db');
+const servicePool = require('../db-service');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
@@ -284,6 +285,12 @@ router.put('/me/password', optionalAuth, async (req, res) => {
     await queryAsUser(
       user,
       `UPDATE users SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
+      [hash, user.sub]
+    );
+
+    // حساب التجربة: المصادقة من trial_signups، فيجب مزامنة كلمة المرور هناك أيضًا.
+    await servicePool.query(
+      `UPDATE trial_signups SET password_hash = $1, updated_at = NOW() WHERE id = $2`,
       [hash, user.sub]
     );
 
