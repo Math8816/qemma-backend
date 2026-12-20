@@ -95,6 +95,7 @@ const same = (a, b, label) => {
 
     servicePool = require('../src/db-service');
     const backupStorage = require('../src/services/backup');
+    const backupService = require('../src/services/backup/backupService');
     const { als } = require('../src/db');
     const svc = require('../src/services/maintenance/platformBackupService');
 
@@ -425,12 +426,75 @@ const same = (a, b, label) => {
       }
     }
 
+    // ── 4) Store restore (tenant scope), including idempotency_keys (no id column) ──
+    const idemKey = 'store-restore-test-key';
+    await fix.query(
+      `INSERT INTO idempotency_keys (key, user_id, tenant_id, endpoint)
+       VALUES ($1,$2,$3,'POST /api/test')`,
+      [idemKey, staff, tenant]
+    );
+
+    const storeData = {};
+    const storeCounts = {};
+    for (const t of backupService.TENANT_TABLES) {
+      const { rows } = await fix.query(
+        `SELECT * FROM "${String(t).replace(/"/g, '""')}"
+          WHERE tenant_id = $1${t === 'users' ? " AND role <> 'developer'" : ''}`,
+        [tenant]
+      );
+      storeData[t] = rows;
+      storeCounts[t] = rows.length;
+    }
+    const storeBackupId = crypto.randomUUID();
+    await backupStorage.savePrivileged(
+      storeBackupId,
+      'tenant',
+      tenant,
+      {
+        scope_type: 'tenant',
+        scope_id: tenant,
+        backup_date: new Date().toISOString(),
+        version: '3.0',
+        created_by: dev.id,
+        tables: storeData,
+        counts: storeCounts,
+      },
+      {
+        tenant_id: tenant,
+        organization_id: org,
+        tables_count: backupService.TENANT_TABLES.length,
+        records_count: Object.values(storeCounts).reduce((a, b) => a + b, 0),
+        created_by: dev.id,
+        created_by_email: dev.email,
+        notes: 'store-restore-test',
+        version: '3.0',
+      }
+    );
+
+    await fix.query('DELETE FROM idempotency_keys WHERE tenant_id = $1', [tenant]);
+    await backupService.restoreBackup({ sub: dev.id }, storeBackupId, tenant, 'tenant');
+
+    const idemRow = (
+      await fix.query(
+        'SELECT user_id FROM idempotency_keys WHERE tenant_id = $1 AND key = $2',
+        [tenant, idemKey]
+      )
+    ).rows[0];
+    assert(idemRow, 'store restore: idempotency_keys row was not restored');
+    assert.strictEqual(idemRow.user_id, staff, 'store restore: idempotency_keys.user_id mismatch');
+
+    const invCount = (
+      await fix.query('SELECT count(*)::int AS n FROM sales_invoices WHERE tenant_id = $1', [tenant])
+    ).rows[0].n;
+    assert(invCount >= 1, 'store restore: sales invoice missing');
+
     await fix.end();
     fix = null;
 
     console.log('PASS 1: normal superuser restore (FKs 127 / triggers / data / JSON / generated)');
     console.log('PASS 2: fallback restore (FK drop+recreate / trigger states / orphan cleanup / dev conflict)');
     console.log('PASS 3: permission-denied error is clear and mapped');
+    console.log('PASS 4: store restore with idempotency_keys (no id column)');
     console.log(`PASS: FKs before=${fksBefore.length}, triggers before=${triggersBefore.length}`);
   } finally {
     try {

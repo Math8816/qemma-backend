@@ -316,7 +316,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
         await client.query(
           `INSERT INTO ${table} (${fields.join(', ')})
            VALUES ${valueGroups.join(', ')}
-           ON CONFLICT (id) DO NOTHING`,
+           ON CONFLICT DO NOTHING`,
           allValues
         );
         totalInserted += chunk.length;
