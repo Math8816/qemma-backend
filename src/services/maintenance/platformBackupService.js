@@ -6,6 +6,7 @@
 const crypto = require('crypto');
 const servicePool = require('../../db-service');
 const backupStorage = require('../backup');
+const { getGeneratedColumns, generatedColumnsFor } = require('../backup/columns');
 const { getPlatformSettings } = require('../platformSettings');
 const { withMaintenanceLock } = require('./maintenanceLock');
 
@@ -204,8 +205,8 @@ async function deletePlatformBackup(id) {
   return backupStorage.delete(id);
 }
 
-function buildInsert(table, row) {
-  const fields = Object.keys(row);
+function buildInsert(table, row, generatedSet = new Set()) {
+  const fields = Object.keys(row).filter((f) => !generatedSet.has(f));
   const columns = fields.map((f) => q(f)).join(', ');
   const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
   const values = fields.map((f) => row[f]);
@@ -215,8 +216,8 @@ function buildInsert(table, row) {
   };
 }
 
-function buildUpsert(table, row, conflictColumn) {
-  const fields = Object.keys(row);
+function buildUpsert(table, row, conflictColumn, generatedSet = new Set()) {
+  const fields = Object.keys(row).filter((f) => !generatedSet.has(f));
   const columns = fields.map((f) => q(f)).join(', ');
   const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
   const updates = fields
@@ -230,12 +231,13 @@ function buildUpsert(table, row, conflictColumn) {
   };
 }
 
-async function insertRows(client, table, rows) {
+async function insertRows(client, table, rows, generatedSet = new Set()) {
   if (!rows || rows.length === 0) return;
   const chunkSize = 100;
   for (let i = 0; i < rows.length; i += chunkSize) {
     const chunk = rows.slice(i, i + chunkSize);
-    const fields = Object.keys(chunk[0]);
+    const fields = Object.keys(chunk[0]).filter((f) => !generatedSet.has(f));
+    if (fields.length === 0) continue;
     const columns = fields.map((f) => q(f)).join(', ');
     const values = [];
     const groups = [];
@@ -278,6 +280,7 @@ async function applyPlatformBackup(client, backupData, {
   await client.query("SET LOCAL session_replication_role = 'replica'");
 
   const currentTables = await getPlatformTables(client);
+  const generatedByTable = await getGeneratedColumns(client);
 
   // Clear all backed-up data. Current developer auth/session rows are
   // restored separately below to avoid locking the developer out.
@@ -290,7 +293,12 @@ async function applyPlatformBackup(client, backupData, {
   );
 
   for (const table of currentTables) {
-    await insertRows(client, table, backupData.tables[table] || []);
+    await insertRows(
+      client,
+      table,
+      backupData.tables[table] || [],
+      generatedColumnsFor(generatedByTable, table)
+    );
   }
 
   // Restore the live developer account on top of the restored snapshot.
@@ -299,7 +307,12 @@ async function applyPlatformBackup(client, backupData, {
       `DELETE FROM users WHERE email = $1 AND id <> $2`,
       [dev.email, dev.id]
     );
-    const upsert = buildUpsert('users', dev, 'id');
+    const upsert = buildUpsert(
+      'users',
+      dev,
+      'id',
+      generatedColumnsFor(generatedByTable, 'users')
+    );
     await client.query(upsert.sql, upsert.values);
   }
 
@@ -308,7 +321,11 @@ async function applyPlatformBackup(client, backupData, {
     [developerIds]
   );
   for (const row of developerTwoFactor.rows) {
-    const insert = buildInsert('two_factor_auth', row);
+    const insert = buildInsert(
+      'two_factor_auth',
+      row,
+      generatedColumnsFor(generatedByTable, 'two_factor_auth')
+    );
     await client.query(insert.sql, insert.values);
   }
 

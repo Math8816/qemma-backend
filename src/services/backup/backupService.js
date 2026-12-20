@@ -6,8 +6,9 @@
 
 const crypto = require('crypto');
 const backupStorage = require('./index');
+const { getGeneratedColumns, generatedColumnsFor } = require('./columns');
 const { queryAsUser } = require('../../db-rls');
-const pool = require('../../db');
+const servicePool = require('../../db-service');
 
 const TENANT_TABLES = [
   'users', 'branches', 'units', 'categories', 'companies', 'regions',
@@ -199,31 +200,23 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
   if (!backupData || typeof backupData !== 'object') {
     throw new Error('Invalid backup payload');
   }
-  if (backupData.scope_id !== scopeId) {
+  if (backupData.scope_type !== scopeType || backupData.scope_id !== scopeId) {
     throw new Error('Backup scope mismatch');
   }
   if (!backupData.tables || typeof backupData.tables !== 'object') {
     throw new Error('Invalid backup payload');
   }
 
-  const client = await pool.connect();
+  // Restore is a privileged, already-authorized operation. Running it through
+  // the limited app role could fail on RLS grants depending on the deployment.
+  // The backup scope was verified above, so use the service connection.
+  const client = await servicePool.connect();
   let totalInserted = 0;
 
   try {
     await client.query('BEGIN');
 
-    // ─── سياق RLS داخل نفس المعاملة ───
-    await client.query('SET LOCAL role TO authenticated');
-    await client.query("SELECT set_config('request.jwt.claim.role', $1, true)", ['authenticated']);
-    if (user?.sub) {
-      await client.query("SELECT set_config('request.jwt.claim.sub', $1, true)", [user.sub]);
-    }
-    if (user?.tenant_id) {
-      await client.query("SELECT set_config('request.jwt.claim.tenant_id', $1, true)", [user.tenant_id]);
-    }
-    if (user?.organization_id) {
-      await client.query("SELECT set_config('request.jwt.claim.organization_id', $1, true)", [user.organization_id]);
-    }
+    const generatedByTable = await getGeneratedColumns(client);
 
     // 2. Get tenantIds
     let tenantIds = [scopeId];
@@ -268,7 +261,10 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
       // ─── users: UPSERT ───
       if (table === 'users') {
         for (const row of rows) {
-          const fields = Object.keys(row);
+          const fields = Object.keys(row).filter(
+            (f) => !generatedColumnsFor(generatedByTable, table).has(f)
+          );
+          if (fields.length === 0) continue;
           const values = fields.map((f) => row[f]);
           const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
           const updates = fields
@@ -291,7 +287,10 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
       const CHUNK_SIZE = 100;
       for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
         const chunk = rows.slice(i, i + CHUNK_SIZE);
-        const fields = Object.keys(chunk[0]);
+        const fields = Object.keys(chunk[0]).filter(
+          (f) => !generatedColumnsFor(generatedByTable, table).has(f)
+        );
+        if (fields.length === 0) continue;
         const allValues = [];
         const valueGroups = [];
 

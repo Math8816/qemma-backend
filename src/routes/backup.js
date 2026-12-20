@@ -253,6 +253,15 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
 
+    const backupScope = await backupStorage.scopeOf(id);
+    if (
+      !backupScope ||
+      backupScope.scope_type !== scopeType ||
+      backupScope.scope_id !== scopeId
+    ) {
+      return res.status(404).json({ ok: false, error: 'Backup not found' });
+    }
+
     const result = await backupService.restoreBackup(req.user, id, scopeId, scopeType);
 
     res.json({
@@ -263,8 +272,20 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     // ⭐ حوّل "not found" إلى 404
-    if (err.message === 'Backup not found') {
+    if (err.message === 'Backup not found' || err.message === 'Backup scope mismatch') {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
+    }
+    if (
+      /Unable to decrypt backup file|Backup encryption key|Invalid backup file|Unsupported backup/i.test(
+        String(err.message || '')
+      )
+    ) {
+      return res.status(400).json({
+        ok: false,
+        error: 'invalid_backup_file',
+        message:
+          'تعذر فك تشفير النسخة الاحتياطية. تأكد من أن BACKUP_ENCRYPTION_KEY في السيرفر يطابق المفتاح الذي أُنشئت به النسخة.',
+      });
     }
     console.error('POST /api/backup/restore error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });

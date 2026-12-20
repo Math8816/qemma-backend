@@ -23,6 +23,7 @@ const TAG_LENGTH = 16;
 const FALLBACK_DOMAIN = 'qemma-backup-key-v1:';
 
 let warnedFallback = false;
+let warnedInvalidKey = false;
 
 function parseConfiguredKey(value) {
   const raw = String(value || '').trim();
@@ -57,7 +58,20 @@ function deriveFallbackKey() {
 
 function getPrimaryKey() {
   if (process.env.BACKUP_ENCRYPTION_KEY) {
-    return parseConfiguredKey(process.env.BACKUP_ENCRYPTION_KEY);
+    try {
+      return parseConfiguredKey(process.env.BACKUP_ENCRYPTION_KEY);
+    } catch (err) {
+      // A malformed dedicated key cannot have produced readable backups.
+      // Fall back to the existing JWT-derived key instead of making every
+      // backup operation fail.
+      if (!warnedInvalidKey) {
+        warnedInvalidKey = true;
+        console.warn(
+          '⚠️ BACKUP_ENCRYPTION_KEY is invalid; using the JWT_SECRET-derived fallback key: ' +
+            err.message
+        );
+      }
+    }
   }
 
   const fallback = deriveFallbackKey();
@@ -212,8 +226,12 @@ async function decode(buffer) {
 }
 
 function getKeySource() {
-  if (parseConfiguredKey(process.env.BACKUP_ENCRYPTION_KEY)) {
-    return 'dedicated';
+  try {
+    if (parseConfiguredKey(process.env.BACKUP_ENCRYPTION_KEY)) {
+      return 'dedicated';
+    }
+  } catch {
+    // Invalid dedicated key: getPrimaryKey() uses the JWT fallback.
   }
   if (process.env.JWT_SECRET) return 'jwt-fallback';
   return 'missing';
