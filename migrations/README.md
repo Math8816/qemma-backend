@@ -44,6 +44,7 @@ migrations/
 | `011_trial_user_mirror.sql` | إنشاء صف `users` مرآة (`role = trial_store_admin`) لكل صف `trial_signups` قديم لا يملك صفًا مطابقًا (مع تجنّب التكرار حسب id/email) |
 | `012_analytics_visits.sql` | إنشاء `analytics_visits` (إحصاءات يومية للشاشات) + قيد النطاق + فريد `NULLS NOT DISTINCT` + فهرس التاريخ |
 | `013_analytics_visits_grants.sql` | منح `SELECT/INSERT/UPDATE/DELETE` على `analytics_visits` واستخدام التسلسل لـ`qemma_app` و`service_role` |
+| `014_trial_cleanup_links.sql` | ربط `trial_signups` القديمة بالمتجر حسب تطابق البريد الفريد + ربط صف `users` المرآة + تغيير FK إلى `ON DELETE CASCADE` |
 | `014_trial_cleanup_links.sql` | ربط `trial_signups` وصفوف `users` المرآة القديمة بالمحل عبر البريد، وتحويل FK إلى `ON DELETE CASCADE` لضمان حذفها مع المحل |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
