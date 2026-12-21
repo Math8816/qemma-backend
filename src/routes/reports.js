@@ -7,6 +7,8 @@
 const express = require('express');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
+const { requirePermission } = require('../middleware/permissions');
+const { resolveReportRange } = require('../utils/reportDateRange');
 
 const router = express.Router();
 
@@ -755,6 +757,272 @@ router.get('/profit', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('GET /reports/profit error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/reports/advanced
+//  Real advanced report aggregates for Store:
+//  - Only non-cancelled sales invoices count as revenue/orders.
+//  - Cost comes from inventory_log sale movements joined to the invoice.
+//  - Returns count approved sales returns only.
+//  - Range is inclusive; previous range has the same length.
+// ═══════════════════════════════════════════════
+router.get('/advanced', optionalAuth, requirePermission('advanced_reports'), async (req, res) => {
+  const user = requireUser(req, res);
+  if (!user) return;
+
+  const range = resolveReportRange(req.query);
+  if (!range) {
+    return res.status(400).json({
+      ok: false,
+      error: 'invalid_date_range',
+      message: 'Provide start_date and end_date as YYYY-MM-DD (max 366 days), or days (1..365).',
+    });
+  }
+
+  const tenantId = user.tenant_id;
+  const {
+    startDate,
+    endDate,
+    previousStartDate,
+    previousEndDate,
+    days,
+  } = range;
+
+  try {
+    const [
+      salesRes,
+      costRes,
+      returnsRes,
+      customersRes,
+      stockRes,
+      dailyRes,
+    ] = await Promise.all([
+      queryAsUser(
+        user,
+        `SELECT
+           COALESCE(SUM(si.total) FILTER (
+             WHERE si.date BETWEEN $2::date AND $3::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           ), 0) AS current_revenue,
+           COUNT(*) FILTER (
+             WHERE si.date BETWEEN $2::date AND $3::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           )::int AS current_orders,
+           COUNT(DISTINCT si.customer_id) FILTER (
+             WHERE si.date BETWEEN $2::date AND $3::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           )::int AS current_active_customers,
+           COALESCE(SUM(si.total) FILTER (
+             WHERE si.date BETWEEN $4::date AND $5::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           ), 0) AS previous_revenue,
+           COUNT(*) FILTER (
+             WHERE si.date BETWEEN $4::date AND $5::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           )::int AS previous_orders,
+           COUNT(DISTINCT si.customer_id) FILTER (
+             WHERE si.date BETWEEN $4::date AND $5::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           )::int AS previous_active_customers
+         FROM sales_invoices si
+         WHERE si.tenant_id = $1
+           AND (
+             (si.date BETWEEN $2::date AND $3::date)
+             OR (si.date BETWEEN $4::date AND $5::date)
+           )`,
+        [tenantId, startDate, endDate, previousStartDate, previousEndDate]
+      ),
+      queryAsUser(
+        user,
+        `SELECT
+           COALESCE(SUM(ABS(il.change_amount) * COALESCE(il.unit_cost, 0)) FILTER (
+             WHERE il.date BETWEEN $2::date AND $3::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           ), 0) AS current_cost,
+           COALESCE(SUM(ABS(il.change_amount) * COALESCE(il.unit_cost, 0)) FILTER (
+             WHERE il.date BETWEEN $4::date AND $5::date
+               AND si.status IS DISTINCT FROM 'cancelled'
+           ), 0) AS previous_cost
+         FROM inventory_log il
+         JOIN sales_invoices si
+           ON si.id = il.reference_id
+          AND si.tenant_id = il.tenant_id
+         WHERE il.tenant_id = $1
+           AND il.entry_type = 'sale'
+           AND (
+             (il.date BETWEEN $2::date AND $3::date)
+             OR (il.date BETWEEN $4::date AND $5::date)
+           )`,
+        [tenantId, startDate, endDate, previousStartDate, previousEndDate]
+      ),
+      queryAsUser(
+        user,
+        `SELECT
+           COUNT(*) FILTER (
+             WHERE r.date BETWEEN $2::date AND $3::date
+               AND r.type = 'sales_return'
+               AND r.status = 'approved'
+           )::int AS current_returns,
+           COALESCE(SUM(r.total) FILTER (
+             WHERE r.date BETWEEN $2::date AND $3::date
+               AND r.type = 'sales_return'
+               AND r.status = 'approved'
+           ), 0) AS current_returns_value,
+           COUNT(*) FILTER (
+             WHERE r.date BETWEEN $4::date AND $5::date
+               AND r.type = 'sales_return'
+               AND r.status = 'approved'
+           )::int AS previous_returns,
+           COALESCE(SUM(r.total) FILTER (
+             WHERE r.date BETWEEN $4::date AND $5::date
+               AND r.type = 'sales_return'
+               AND r.status = 'approved'
+           ), 0) AS previous_returns_value
+         FROM returns r
+         WHERE r.tenant_id = $1
+           AND (
+             (r.date BETWEEN $2::date AND $3::date)
+             OR (r.date BETWEEN $4::date AND $5::date)
+           )`,
+        [tenantId, startDate, endDate, previousStartDate, previousEndDate]
+      ),
+      queryAsUser(
+        user,
+        `SELECT
+           (SELECT COUNT(*)::int
+              FROM customers c2
+             WHERE c2.tenant_id = $1
+               AND c2.deleted_at IS NULL
+               AND COALESCE(c2.is_active, true)) AS total_customers,
+           COUNT(*) FILTER (
+             WHERE c.deleted_at IS NULL
+               AND COALESCE(c.is_active, true)
+               AND c.created_at >= $2::date
+               AND c.created_at < ($3::date + INTERVAL '1 day')
+           )::int AS current_new_customers,
+           COUNT(*) FILTER (
+             WHERE c.deleted_at IS NULL
+               AND COALESCE(c.is_active, true)
+               AND c.created_at >= $4::date
+               AND c.created_at < ($5::date + INTERVAL '1 day')
+           )::int AS previous_new_customers
+         FROM customers c
+         WHERE c.tenant_id = $1`,
+        [tenantId, startDate, endDate, previousStartDate, previousEndDate]
+      ),
+      queryAsUser(
+        user,
+        `SELECT
+           COUNT(*)::int AS stock_lines,
+           COUNT(*) FILTER (
+             WHERE COALESCE(s.quantity, 0) > 0
+               AND (COALESCE(s.min_quantity, 0) <= 0
+                    OR COALESCE(s.quantity, 0) > COALESCE(s.min_quantity, 0))
+           )::int AS available_stock,
+           COUNT(*) FILTER (
+             WHERE COALESCE(s.quantity, 0) > 0
+               AND COALESCE(s.min_quantity, 0) > 0
+               AND COALESCE(s.quantity, 0) <= COALESCE(s.min_quantity, 0)
+           )::int AS low_stock,
+           COUNT(*) FILTER (
+             WHERE COALESCE(s.quantity, 0) <= 0
+           )::int AS out_of_stock
+         FROM stock s
+         WHERE s.tenant_id = $1`,
+        [tenantId]
+      ),
+      queryAsUser(
+        user,
+        `WITH days AS (
+           SELECT generate_series($2::date, $3::date, '1 day')::date AS date
+         )
+         SELECT
+           to_char(d.date, 'YYYY-MM-DD') AS date,
+           COALESCE(SUM(si.total) FILTER (
+             WHERE si.status IS DISTINCT FROM 'cancelled'
+           ), 0) AS revenue,
+           COUNT(si.id) FILTER (
+             WHERE si.status IS DISTINCT FROM 'cancelled'
+           )::int AS orders
+         FROM days d
+         LEFT JOIN sales_invoices si
+           ON si.tenant_id = $1
+          AND si.date = d.date
+         GROUP BY d.date
+         ORDER BY d.date`,
+        [tenantId, startDate, endDate]
+      ),
+    ]);
+
+    const s = salesRes.rows[0] || {};
+    const c = costRes.rows[0] || {};
+    const r = returnsRes.rows[0] || {};
+    const cust = customersRes.rows[0] || {};
+    const stock = stockRes.rows[0] || {};
+
+    const totalRevenue = num(s.current_revenue);
+    const previousRevenue = num(s.previous_revenue);
+    const totalCost = num(c.current_cost);
+    const previousCost = num(c.previous_cost);
+    const totalProfit = Number((totalRevenue - totalCost).toFixed(3));
+    const previousProfit = Number((previousRevenue - previousCost).toFixed(3));
+
+    res.json({
+      ok: true,
+      basis: {
+        revenue: 'non_cancelled_sales_invoices',
+        cost: 'inventory_log_sale_entries_excluding_cancelled_invoices',
+        returns: 'approved_sales_returns_only',
+        activeCustomers: 'distinct_customers_with_non_cancelled_invoices',
+        stock: 'stock_rows',
+      },
+      period: {
+        startDate,
+        endDate,
+        previousStartDate,
+        previousEndDate,
+        days,
+      },
+      stats: {
+        totalRevenue,
+        totalOrders: num(s.current_orders),
+        totalCustomers: num(cust.total_customers),
+        activeCustomers: num(s.current_active_customers),
+        newCustomers: num(cust.current_new_customers),
+        totalReturns: num(r.current_returns),
+        totalReturnsValue: num(r.current_returns_value),
+        totalCost,
+        totalProfit,
+        profitMargin:
+          totalRevenue > 0
+            ? Number(((totalProfit / totalRevenue) * 100).toFixed(2))
+            : 0,
+        availableStock: num(stock.available_stock),
+        lowStock: num(stock.low_stock),
+        outOfStock: num(stock.out_of_stock),
+        stockLines: num(stock.stock_lines),
+        previous: {
+          totalRevenue: previousRevenue,
+          totalOrders: num(s.previous_orders),
+          activeCustomers: num(s.previous_active_customers),
+          newCustomers: num(cust.previous_new_customers),
+          totalReturns: num(r.previous_returns),
+          totalReturnsValue: num(r.previous_returns_value),
+          totalCost: previousCost,
+          totalProfit: previousProfit,
+        },
+      },
+      sales: dailyRes.rows.map((row) => ({
+        date: row.date,
+        revenue: num(row.revenue),
+        orders: num(row.orders),
+      })),
+    });
+  } catch (err) {
+    console.error('GET /reports/advanced error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
