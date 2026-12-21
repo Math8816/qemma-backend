@@ -543,19 +543,55 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       }
     }
 
-    const client = await pool.connect();
+    const client = await servicePool.connect();
     try {
       await client.query('BEGIN');
 
-      // 1) التقاط trial_signups وصفوف users المرآة المحتملة قبل الحذف
-      const trialRows = await client.query(
-        `SELECT id, email FROM trial_signups
-          WHERE tenant_id = $1
-             OR email = (SELECT email FROM tenants WHERE id = $1)`,
+      const tenantRes = await client.query(
+        'SELECT id, email, name, phone FROM tenants WHERE id = $1',
         [req.params.id]
       );
-      const trialIds = trialRows.rows.map((r) => r.id);
-      const trialEmails = trialRows.rows.map((r) => r.email);
+      if (!tenantRes.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Tenant not found' });
+      }
+
+      const tenant = tenantRes.rows[0];
+      const tenantEmail = String(tenant.email || '').trim().toLowerCase();
+      const tenantName = String(tenant.name || '').trim().toLowerCase();
+      const tenantPhone = String(tenant.phone || '').replace(/\D/g, '');
+
+      // 1) التقاط trial_signups وصفوف users المرآة المحتملة قبل الحذف.
+      // نطابق أيضًا عبر بريد المستخدمين المرتبطين بالمحل وبالاسم/الهاتف
+      // لمعالجة السجلات التجريبية القديمة التي قد يكون tenant_id فيها فارغًا.
+      const trialRows = await client.query(
+        `SELECT DISTINCT t.id, t.email
+           FROM trial_signups t
+          WHERE t.tenant_id = $1
+             OR ($2 <> '' AND lower(trim(t.email)) = $2)
+             OR EXISTS (
+                  SELECT 1
+                    FROM users u
+                   WHERE u.tenant_id = $1
+                     AND lower(trim(u.email)) = lower(trim(t.email))
+                )
+             OR (
+                  t.tenant_id IS NULL
+                  AND $3 <> ''
+                  AND lower(trim(coalesce(t.tenant_name, ''))) = $3
+                  AND $4 <> ''
+                  AND regexp_replace(coalesce(t.phone, ''), '[^0-9]', '', 'g') = $4
+                )`,
+        [req.params.id, tenantEmail, tenantName, tenantPhone]
+      );
+      const trialIds = [...new Set(trialRows.rows.map((r) => r.id))];
+      const trialEmails = [
+        ...new Set(
+          trialRows.rows
+            .map((r) => String(r.email || '').trim().toLowerCase())
+            .filter(Boolean)
+        ),
+      ];
 
       // 1a) التقط موظفي المحل + صفوف trial_store_admin المرتبطة قبل حذف المتجر
       const { rows: staff } = await client.query(
@@ -564,9 +600,15 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
             AND (
               tenant_id = $1
               OR id = ANY($2::uuid[])
-              OR (role = 'trial_store_admin' AND email = ANY($3::text[]))
+              OR (
+                role = 'trial_store_admin'
+                AND (
+                  lower(trim(email)) = ANY($3::text[])
+                  OR ($4 <> '' AND lower(trim(email)) = $4)
+                )
+              )
             )`,
-        [req.params.id, trialIds, trialEmails]
+        [req.params.id, trialIds, trialEmails, tenantEmail]
       );
       const staffIds = staff.map((s) => s.id);
 
@@ -574,8 +616,9 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       await client.query(
         `DELETE FROM trial_signups
           WHERE tenant_id = $1
-             OR email = (SELECT email FROM tenants WHERE id = $1)`,
-        [req.params.id]
+             OR ($2 <> '' AND lower(trim(email)) = $2)
+             OR lower(trim(email)) = ANY($3::text[])`,
+        [req.params.id, tenantEmail, trialEmails]
       );
 
       // 1c) إحصاءات صفحات المتجر — ليست مرتبطة بـ FK
@@ -610,16 +653,17 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
         );
       }
 
-      if (trialIds.length > 0) {
-        const remaining = await client.query(
-          `SELECT
-             (SELECT COUNT(*)::int FROM trial_signups WHERE id = ANY($1::uuid[])) AS trials,
-             (SELECT COUNT(*)::int FROM users WHERE id = ANY($2::uuid[])) AS users`,
-          [trialIds, staffIds]
-        );
-        if (remaining.rows[0].trials !== 0 || remaining.rows[0].users !== 0) {
-          throw new Error('tenant_delete_verification_failed');
-        }
+      const remaining = await client.query(
+        `SELECT
+           (SELECT COUNT(*)::int FROM trial_signups
+             WHERE tenant_id = $1
+                OR ($2 <> '' AND lower(trim(email)) = $2)
+                OR lower(trim(email)) = ANY($3::text[])) AS trials,
+           (SELECT COUNT(*)::int FROM users WHERE id = ANY($4::uuid[])) AS users`,
+        [req.params.id, tenantEmail, trialEmails, staffIds]
+      );
+      if (remaining.rows[0].trials !== 0 || remaining.rows[0].users !== 0) {
+        throw new Error('tenant_delete_verification_failed');
       }
 
       await client.query('COMMIT');

@@ -363,6 +363,91 @@ router.post('/demo/reset', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
+//  DELETE /api/trials/:email
+//  حذف المستخدم التجريبي فقط — لتنظيف البقايا التي فقدت
+//  محلّها (مثل سجلات قديمة كان tenant_id فيها فارغًا).
+// ═══════════════════════════════════════════════
+router.delete('/:email', optionalAuth, async (req, res) => {
+  try {
+    const check = requireRole(req.user, [
+      'developer',
+      'org_admin',
+      'dev_assistant',
+    ]);
+    if (!check.ok) {
+      return res.status(check.code).json({ ok: false, error: check.error });
+    }
+
+    const email = String(req.params.email || '').trim().toLowerCase();
+    if (!email) {
+      return res.status(400).json({ ok: false, error: 'email is required' });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const trials = await client.query(
+        `SELECT id FROM trial_signups WHERE lower(trim(email)) = $1`,
+        [email]
+      );
+      if (!trials.rows.length) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ ok: false, error: 'Trial not found' });
+      }
+
+      const trialIds = trials.rows.map((r) => r.id);
+      const usersRes = await client.query(
+        `SELECT id FROM users
+          WHERE role <> 'developer'
+            AND (
+              id = ANY($1::uuid[])
+              OR (
+                role = 'trial_store_admin'
+                AND lower(trim(email)) = $2
+              )
+            )`,
+        [trialIds, email]
+      );
+      const userIds = usersRes.rows.map((r) => r.id);
+
+      await client.query(
+        `DELETE FROM trial_signups
+          WHERE lower(trim(email)) = $1
+             OR id = ANY($2::uuid[])`,
+        [email, trialIds]
+      );
+
+      if (userIds.length > 0) {
+        await client.query(
+          `DELETE FROM refresh_tokens WHERE user_id = ANY($1::uuid[])`,
+          [userIds]
+        );
+        await client.query(
+          `DELETE FROM password_resets WHERE user_id = ANY($1::uuid[])`,
+          [userIds]
+        );
+        await client.query(
+          `DELETE FROM users WHERE id = ANY($1::uuid[])`,
+          [userIds]
+        );
+      }
+
+      await client.query('COMMIT');
+      res.json({ ok: true, deletedUsers: userIds.length });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    console.error('DELETE /api/trials/:email error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
 //  GET /api/trials/:email
 //  جلب مستخدم تجريبي واحد
 // ═══════════════════════════════════════════════
@@ -372,8 +457,11 @@ router.get('/:email', optionalAuth, async (req, res) => {
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const result = await pool.query(
-      `SELECT * FROM trial_signups WHERE email = $1 LIMIT 1`,
-      [req.params.email.toLowerCase().trim()]
+      `SELECT * FROM trial_signups
+        WHERE lower(trim(email)) = lower(trim($1))
+        ORDER BY created_at DESC
+        LIMIT 1`,
+      [req.params.email]
     );
 
     if (result.rows.length === 0) {
