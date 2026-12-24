@@ -23,6 +23,8 @@ migrations/
 ├── 012_analytics_visits.sql     # جدول analytics_visits (إحصاءات فتح الشاشات/الوقت)
 ├── 013_analytics_visits_grants.sql # صلاحيات qemma_app/service_role على الجدول والتسلسل
 ├── 014_trial_cleanup_links.sql   # ربط سجلات التجربة القديمة + CASCADE لحذفها مع المحل
+├── 015_organization_contact_fields.sql # إضافة هاتف وعنوان للسلاسل
+├── 016_drop_tenant_subdomain.sql   # حذف عمود tenants.subdomain غير المستخدم
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -46,6 +48,8 @@ migrations/
 | `013_analytics_visits_grants.sql` | منح `SELECT/INSERT/UPDATE/DELETE` على `analytics_visits` واستخدام التسلسل لـ`qemma_app` و`service_role` |
 | `014_trial_cleanup_links.sql` | ربط `trial_signups` القديمة بالمتجر حسب تطابق البريد الفريد + ربط صف `users` المرآة + تغيير FK إلى `ON DELETE CASCADE` |
 | `014_trial_cleanup_links.sql` | ربط `trial_signups` وصفوف `users` المرآة القديمة بالمحل عبر البريد، وتحويل FK إلى `ON DELETE CASCADE` لضمان حذفها مع المحل |
+| `015_organization_contact_fields.sql` | إضافة عمودي `phone` و`address` إلى جدول `organizations` لدعم بيانات التواصل في إدارة السلاسل |
+| `016_drop_tenant_subdomain.sql` | حذف عمود `tenants.subdomain` القديم (لا مراجع له في الكود الحالي) |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
