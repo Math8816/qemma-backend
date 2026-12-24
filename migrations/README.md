@@ -25,6 +25,8 @@ migrations/
 ├── 014_trial_cleanup_links.sql   # ربط سجلات التجربة القديمة + CASCADE لحذفها مع المحل
 ├── 015_organization_contact_fields.sql # إضافة هاتف وعنوان للسلاسل
 ├── 016_drop_tenant_subdomain.sql   # حذف عمود tenants.subdomain غير المستخدم
+├── 017_pharmacy_foundation.sql     # تأسيس الصيدلية: التفعيل + الجداول + RLS
+├── 018_organization_pharmacy_flag.sql # تفعيل الصيدلية على مستوى السلسلة
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -50,6 +52,8 @@ migrations/
 | `014_trial_cleanup_links.sql` | ربط `trial_signups` وصفوف `users` المرآة القديمة بالمحل عبر البريد، وتحويل FK إلى `ON DELETE CASCADE` لضمان حذفها مع المحل |
 | `015_organization_contact_fields.sql` | إضافة عمودي `phone` و`address` إلى جدول `organizations` لدعم بيانات التواصل في إدارة السلاسل |
 | `016_drop_tenant_subdomain.sql` | حذف عمود `tenants.subdomain` القديم (لا مراجع له في الكود الحالي) |
+| `017_pharmacy_foundation.sql` | إضافة `tenants.pharmacy_enabled` وجداول `pharmacy_product_details` و`product_batches` و`active_ingredients` و`inventory_batch_allocations` و`inventory_log.batch_id` مع RLS والصلاحيات |
+| `018_organization_pharmacy_flag.sql` | إضافة `organizations.pharmacy_enabled` لتفعيل الصيدلية على مستوى سلسلة الصيدليات |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
