@@ -43,7 +43,9 @@ router.post('/', optionalAuth, async (req, res) => {
     const check = requireRole(req.user, ['developer']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
-    const { name, plan, createdBy = null, country } = req.body;
+    const { name, plan, createdBy = null, country, phone, address } = req.body;
+    const orgPhone = phone === undefined || phone === null ? null : String(phone).trim() || null;
+    const orgAddress = address === undefined || address === null ? null : String(address).trim() || null;
     if (!name?.trim()) return res.status(400).json({ ok: false, error: 'اسم السلسلة مطلوب' });
     if (!ORG_PLANS.includes(plan)) {
       return res.status(400).json({ ok: false, error: `الباقة يجب أن تكون: ${ORG_PLANS.join(', ')}` });
@@ -70,10 +72,11 @@ router.post('/', optionalAuth, async (req, res) => {
       const { rows } = await client.query(
         `INSERT INTO organizations
           (name, plan, max_branches, current_branches, owner_id, created_by,
-           is_active, subscription_status, subscription_started_at, subscription_expires_at)
-         VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days')
+           is_active, subscription_status, subscription_started_at, subscription_expires_at,
+           phone, address)
+         VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days', $5, $6)
          RETURNING *`,
-        [name.trim(), plan, getMaxBranches(plan), createdBy]
+        [name.trim(), plan, getMaxBranches(plan), createdBy, orgPhone, orgAddress]
       );
 
       const meta = await setOrganizationCountry(client, rows[0].id, countryCode, {
@@ -161,7 +164,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
     const check = requireRole(user, ['developer', 'dev_assistant']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
-    const { name, plan, is_active, subscription_status, country } = req.body;
+    const { name, plan, is_active, subscription_status, country, phone, address } = req.body;
     const updates = [];
     const values = [];
     let countryToApply = null;
@@ -190,6 +193,14 @@ router.put('/:id', optionalAuth, async (req, res) => {
     }
 
     if (name !== undefined) { values.push(name); updates.push(`name = $${values.length}`); }
+    if (phone !== undefined) {
+      values.push(phone === null ? null : String(phone).trim() || null);
+      updates.push(`phone = $${values.length}`);
+    }
+    if (address !== undefined) {
+      values.push(address === null ? null : String(address).trim() || null);
+      updates.push(`address = $${values.length}`);
+    }
     // الباقة/حالة الاشتراك: للمطوّر فقط (تُتجاهل بصمت لمساعد المطوّر)
     if (user.role === 'developer' && plan !== undefined) {
       if (!ORG_PLANS.includes(plan)) return res.status(400).json({ ok: false, error: 'invalid plan' });
@@ -745,6 +756,8 @@ router.get('/', optionalAuth, async (req, res) => {
         o.subscription_expires_at,
         o.created_at,
         o.updated_at,
+        o.phone,
+        o.address,
         u.full_name AS owner_name,
         u.email AS owner_email,
         (SELECT s.value FROM settings s

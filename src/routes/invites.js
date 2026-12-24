@@ -10,6 +10,7 @@ const pool = require('../db');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { sendEmail } = require('../utils/mailer');
+const { getPlatformSettings } = require('../services/platformSettings');
 
 const router = express.Router();
 
@@ -79,6 +80,24 @@ const ORG_SCOPED_ROLES = ['owner', 'org_admin', 'org_accountant'];
 function canInvite(inviterRole, targetRole) {
   const allowed = INVITE_PERMISSIONS[inviterRole] || [];
   return allowed.includes(targetRole);
+}
+
+function requireDeveloper(user) {
+  if (!user?.sub) {
+    return {
+      ok: false,
+      code: 401,
+      error: 'Authentication required',
+    };
+  }
+  if (user.role !== 'developer') {
+    return {
+      ok: false,
+      code: 403,
+      error: 'Access denied',
+    };
+  }
+  return { ok: true };
 }
 
 function requireInvitePermission(user, targetRole) {
@@ -296,6 +315,7 @@ router.post('/', optionalAuth, async (req, res) => {
     const {
       email,
       fullName,
+      phone,
       role: targetRole,
       tenantId = null,
       organizationId = null,
@@ -310,6 +330,14 @@ router.post('/', optionalAuth, async (req, res) => {
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(email)) {
       return res.status(400).json({ ok: false, error: 'Invalid email format' });
+    }
+
+    const normalizedPhone = phone === undefined || phone === null ? '' : String(phone).trim();
+    if (!normalizedPhone) {
+      return res.status(400).json({ ok: false, error: 'phone required' });
+    }
+    if (normalizedPhone.replace(/\D/g, '').length < 8) {
+      return res.status(400).json({ ok: false, error: 'Invalid phone format' });
     }
 
     if (!targetRole || typeof targetRole !== 'string' || targetRole.trim() === '') {
@@ -360,8 +388,10 @@ router.post('/', optionalAuth, async (req, res) => {
       if (existing.invite_status === 'pending') {
         const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
         await pool.query(
-          `UPDATE users SET invite_sent_at = NOW(), invite_expires_at = $1 WHERE id = $2`,
-          [expiresAt, existing.id]
+          `UPDATE users
+              SET invite_sent_at = NOW(), invite_expires_at = $1, phone = $3, updated_at = NOW()
+            WHERE id = $2`,
+          [expiresAt, existing.id, normalizedPhone]
         );
         return res.json({
           ok: true,
@@ -383,13 +413,14 @@ router.post('/', optionalAuth, async (req, res) => {
 
     await pool.query(
       `INSERT INTO users
-        (id, email, full_name, role, password_hash, tenant_id, organization_id,
+        (id, email, full_name, phone, role, password_hash, tenant_id, organization_id,
          is_active, invite_status, invite_sent_at, invite_expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, true, 'pending', NOW(), $8)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, 'pending', NOW(), $9)`,
       [
         userId,
         normalizedEmail,
         fullName || null,
+        normalizedPhone,
         targetRole,
         passwordHash,
         finalTenantId,
@@ -464,6 +495,7 @@ router.post('/', optionalAuth, async (req, res) => {
       recordId: userId,
       newData: {
         email: normalizedEmail,
+        phone: normalizedPhone,
         role: targetRole,
         organizationId: finalOrgId,
         tenantId: finalTenantId,
@@ -476,6 +508,7 @@ router.post('/', optionalAuth, async (req, res) => {
       success: true,
       userId,
       email: normalizedEmail,
+      phone: normalizedPhone,
       role: targetRole,
       organizationId: finalOrgId,
       tenantId: finalTenantId,
@@ -483,6 +516,215 @@ router.post('/', optionalAuth, async (req, res) => {
     });
   } catch (err) {
     console.error('POST /api/invites error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  GET /api/invites/pending
+//  قائمة الدعوات المعلقة — للمطور فقط
+// ═══════════════════════════════════════════════
+router.get('/pending', optionalAuth, async (req, res) => {
+  try {
+    const check = requireDeveloper(req.user);
+    if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
+
+    const { rows } = await pool.query(`
+      SELECT
+        u.id,
+        u.full_name,
+        u.email,
+        u.phone,
+        u.role,
+        u.tenant_id,
+        u.organization_id,
+        u.invite_status,
+        u.invite_sent_at,
+        u.invite_expires_at,
+        u.created_at,
+        t.name AS tenant_name,
+        o.name AS organization_name,
+        COALESCE(
+          (SELECT s.value FROM settings s
+            WHERE s.tenant_id = u.tenant_id AND s.key = 'country' LIMIT 1),
+          (SELECT s.value FROM settings s
+            WHERE s.organization_id = u.organization_id AND s.key = 'country' LIMIT 1),
+          ''
+        ) AS country,
+        COALESCE(
+          (SELECT s.value FROM settings s
+            WHERE s.tenant_id = u.tenant_id AND s.key = 'currency' LIMIT 1),
+          (SELECT s.value FROM settings s
+            WHERE s.organization_id = u.organization_id AND s.key = 'currency' LIMIT 1),
+          ''
+        ) AS currency
+      FROM users u
+      LEFT JOIN tenants t ON t.id = u.tenant_id
+      LEFT JOIN organizations o ON o.id = u.organization_id
+      WHERE u.invite_status = 'pending'
+        AND u.invite_sent_at IS NOT NULL
+      ORDER BY u.invite_sent_at DESC
+    `);
+
+    let platformCurrency = '';
+    try {
+      const platform = await getPlatformSettings();
+      platformCurrency = platform?.currency || '';
+    } catch (e) {
+      console.warn('⚠️ Pending invites platform settings fallback failed:', e.message);
+    }
+
+    const data = rows.map((row) => ({
+      ...row,
+      currency: row.currency || (row.tenant_id || row.organization_id ? '' : platformCurrency),
+    }));
+
+    res.json({ ok: true, count: data.length, data });
+  } catch (err) {
+    console.error('GET /api/invites/pending error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  POST /api/invites/:userId/activate
+//  تفعيل الدعوة يدويًا — للمطور فقط
+//  لا يسجّل دخولًا، ولا يرسل بريدًا، ولا يغيّر كلمة المرور
+// ═══════════════════════════════════════════════
+router.post('/:userId/activate', optionalAuth, async (req, res) => {
+  try {
+    const check = requireDeveloper(req.user);
+    if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
+
+    const targetRes = await pool.query(
+      `SELECT id, email, full_name, invite_status
+         FROM users WHERE id = $1`,
+      [req.params.userId]
+    );
+    if (!targetRes.rows.length) {
+      return res.status(404).json({ ok: false, error: 'User not found' });
+    }
+
+    const target = targetRes.rows[0];
+    if (target.invite_status !== 'pending') {
+      return res.status(409).json({
+        ok: false,
+        error: 'INVITE_NOT_PENDING',
+        error_description: 'Invitation is not pending',
+      });
+    }
+
+    const { rows } = await pool.query(
+      `UPDATE users
+          SET invite_status = 'accepted', updated_at = NOW()
+        WHERE id = $1 AND invite_status = 'pending'
+        RETURNING id, email, full_name, invite_status`,
+      [req.params.userId]
+    );
+
+    if (!rows.length) {
+      return res.status(409).json({
+        ok: false,
+        error: 'INVITE_NOT_PENDING',
+        error_description: 'Invitation is not pending',
+      });
+    }
+
+    await req.audit({
+      action: 'activate-invite',
+      tableName: 'users',
+      recordId: req.params.userId,
+      newData: {
+        email: target.email,
+        manuallyActivatedBy: req.user.sub,
+      },
+    });
+
+    res.json({
+      ok: true,
+      success: true,
+      user: {
+        id: rows[0].id,
+        email: rows[0].email,
+        fullName: rows[0].full_name,
+        inviteStatus: rows[0].invite_status,
+      },
+    });
+  } catch (err) {
+    console.error('POST /api/invites/:id/activate error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  POST /api/invites/:userId/temp-password
+//  توليد كلمة مرور مؤقتة جديدة عند الطلب
+//  لا يرسل بريدًا، ولا يخزّن كلمة المرور، ويعيدها مرة واحدة
+// ═══════════════════════════════════════════════
+router.post('/:userId/temp-password', optionalAuth, async (req, res) => {
+  try {
+    const check = requireDeveloper(req.user);
+    if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
+
+    const targetRes = await pool.query(
+      `SELECT id, email, full_name, invite_status
+         FROM users WHERE id = $1`,
+      [req.params.userId]
+    );
+    if (!targetRes.rows.length) {
+      return res.status(404).json({ ok: false, error: 'User not found' });
+    }
+
+    const target = targetRes.rows[0];
+    if (target.invite_status !== 'pending') {
+      return res.status(409).json({
+        ok: false,
+        error: 'INVITE_NOT_PENDING',
+        error_description: 'Invitation is not pending',
+      });
+    }
+
+    const tempPassword = generateInvitePassword();
+    const passwordHash = await bcrypt.hash(tempPassword, 10);
+
+    const { rows } = await pool.query(
+      `UPDATE users
+          SET password_hash = $1, updated_at = NOW()
+        WHERE id = $2 AND invite_status = 'pending'
+        RETURNING id, email, full_name`,
+      [passwordHash, req.params.userId]
+    );
+
+    if (!rows.length) {
+      return res.status(409).json({
+        ok: false,
+        error: 'INVITE_NOT_PENDING',
+        error_description: 'Invitation is not pending',
+      });
+    }
+
+    await req.audit({
+      action: 'generate-temp-password',
+      tableName: 'users',
+      recordId: req.params.userId,
+      newData: {
+        email: target.email,
+        generatedBy: req.user.sub,
+      },
+    });
+
+    res.json({
+      ok: true,
+      success: true,
+      user: {
+        id: rows[0].id,
+        email: rows[0].email,
+        fullName: rows[0].full_name,
+      },
+      tempPassword,
+    });
+  } catch (err) {
+    console.error('POST /api/invites/:id/temp-password error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });

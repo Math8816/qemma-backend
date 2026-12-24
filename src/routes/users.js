@@ -92,7 +92,7 @@ router.get('/', optionalAuth, requirePermission('employees'), async (req, res) =
     // ─── 3. جلب البيانات ───
     const result = await queryAsUser(
       user,
-      `SELECT id, email, full_name, role, tenant_id, organization_id,
+      `SELECT id, email, full_name, phone, role, tenant_id, organization_id,
               is_active, invite_status, created_at
        FROM users
        ${whereClause}

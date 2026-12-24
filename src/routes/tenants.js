@@ -52,7 +52,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     let query = `
       SELECT 
-        id, name, email, is_active,
+        id, name, email, phone, address, is_active,
         subscription_plan, subscription_status, organization_id, created_at,
         COALESCE(
           (SELECT value FROM settings
@@ -119,7 +119,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         id, name, email, phone, address, logo, subdomain,
+         id, name, email, phone, address, logo,
          is_active, subscription_plan, subscription_status,
          subscription_started_at, subscription_expires_at,
          organization_id, created_at, updated_at,
@@ -187,7 +187,6 @@ router.post('/rls', optionalAuth, async (req, res) => {
   }
 
   if (!name) return res.status(400).json({ ok: false, error: 'name_required' });
-  if (!email) return res.status(400).json({ ok: false, error: 'email_required' });
 
   let countryCode = null;
   try {
@@ -235,16 +234,15 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
     const { rows } = await client.query(
       `INSERT INTO tenants
-         (name, email, phone, address, subdomain, is_active,
+         (name, email, phone, address, is_active,
           subscription_plan, subscription_status, subscription_started_at, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',NOW(),$8)
+       VALUES ($1,$2,$3,$4,$5,$6,'active',NOW(),$7)
        RETURNING *`,
       [
         name,
         email,
         body.phone ? String(body.phone).trim() : null,
         body.address ? String(body.address).trim() : null,
-        body.subdomain ? String(body.subdomain).trim() : null,
         body.is_active !== false,
         body.subscription_plan || 'trial',
         body.organization_id || null,
@@ -397,9 +395,6 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     };
 
     if (isPrivileged) {
-      if (body.subdomain !== undefined) {
-        pushField('subdomain', body.subdomain ? String(body.subdomain).trim() : null);
-      }
       if (body.is_active !== undefined) {
         pushField('is_active', Boolean(body.is_active));
       }
