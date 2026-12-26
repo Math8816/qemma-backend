@@ -27,6 +27,7 @@ migrations/
 ├── 016_drop_tenant_subdomain.sql   # حذف عمود tenants.subdomain غير المستخدم
 ├── 017_pharmacy_foundation.sql     # تأسيس الصيدلية: التفعيل + الجداول + RLS
 ├── 018_organization_pharmacy_flag.sql # تفعيل الصيدلية على مستوى السلسلة
+├── 019_return_batch_fields.sql      # batch_number/expiry_date لبنود المرتجعات + فهرس
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -54,6 +55,7 @@ migrations/
 | `016_drop_tenant_subdomain.sql` | حذف عمود `tenants.subdomain` القديم (لا مراجع له في الكود الحالي) |
 | `017_pharmacy_foundation.sql` | إضافة `tenants.pharmacy_enabled` وجداول `pharmacy_product_details` و`product_batches` و`active_ingredients` و`inventory_batch_allocations` و`inventory_log.batch_id` مع RLS والصلاحيات |
 | `018_organization_pharmacy_flag.sql` | إضافة `organizations.pharmacy_enabled` لتفعيل الصيدلية على مستوى سلسلة الصيدليات |
+| `019_return_batch_fields.sql` | إضافة `batch_number` و`expiry_date` إلى `return_items` + فهرس الـbatches |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
