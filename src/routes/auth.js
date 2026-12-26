@@ -15,6 +15,7 @@ const { getPlatformSettings } = require('../services/platformSettings');
 const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
 const { setTenantCountry } = require('../services/currency/currencyService');
 const { normalizeCountry } = require('../services/currency/countries');
+const { resolvePharmacyAccess } = require('../services/pharmacy/access');
 
 const {
   validate,
@@ -49,7 +50,16 @@ async function buildUserContext(user) {
     hq_tenant_id: null,
     organization: null,
     tenant: null,
+    pharmacy_enabled: false,
   };
+
+  const pharmacyAccess = await resolvePharmacyAccess({
+    sub: user.id,
+    role: user.role,
+    tenant_id: user.tenant_id || null,
+    organization_id: user.organization_id || null,
+  });
+  context.pharmacy_enabled = pharmacyAccess.allowed === true;
 
   const isOrgRole = ['owner', 'org_admin', 'org_accountant'].includes(user.role);
 
@@ -138,6 +148,7 @@ function buildUserObject(user) {
     is_active: user.is_active !== false,
     invite_status: user.invite_status || 'accepted',
     created_at: user.created_at || null,
+    pharmacy_enabled: user.pharmacy_enabled === true,
   };
 }
 
@@ -187,6 +198,8 @@ async function buildAuthResponse(user, req) {
   const accessToken = issueAccessToken(user);
   const { token: refreshToken } = await issueRefreshToken(user.id, req);
   const context = await buildUserContext(user);
+  const userObject = buildUserObject(user);
+  userObject.pharmacy_enabled = context.pharmacy_enabled === true;
 
   return {
     access_token: accessToken,
@@ -194,7 +207,7 @@ async function buildAuthResponse(user, req) {
     expires_in: 3600,
     expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
     refresh_token: refreshToken,
-    user: buildUserObject(user),
+    user: userObject,
     context,
   };
 }
@@ -385,6 +398,7 @@ if (trialRows.length > 0) {
     hq_tenant_id: null,
     organization: null,
     tenant: null,
+    pharmacy_enabled: false,
   };
 
   if (trial.tenant_id) {
@@ -401,6 +415,16 @@ if (trialRows.length > 0) {
     }
   }
 
+  const trialAccess = await resolvePharmacyAccess({
+    sub: trial.id,
+    role: 'trial_store_admin',
+    tenant_id: trial.tenant_id || null,
+    organization_id: null,
+  });
+  trialContext.pharmacy_enabled = trialAccess.allowed === true;
+  const trialUserObject = buildUserObject(trialUser);
+  trialUserObject.pharmacy_enabled = trialAccess.allowed === true;
+
   // ═══ 2.7 رد بدون 2FA (trial لا يدعم 2FA) ═══
   return res.json({
     access_token: accessToken,
@@ -408,7 +432,7 @@ if (trialRows.length > 0) {
     expires_in: 3600,
     expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
     refresh_token: null,
-    user: buildUserObject(trialUser),
+    user: trialUserObject,
     context: trialContext,
     is_trial: true,
     trial: {
@@ -469,8 +493,10 @@ router.get('/session', async (req, res) => {
       }
 
       const context = await buildUserContext(user);
+      const userObject = buildUserObject(user);
+      userObject.pharmacy_enabled = context.pharmacy_enabled === true;
       return res.json({
-        user: buildUserObject(user),
+        user: userObject,
         context,
       });
     }
@@ -508,6 +534,7 @@ router.get('/session', async (req, res) => {
         hq_tenant_id: null,
         organization: null,
         tenant: null,
+        pharmacy_enabled: false,
       };
 
       if (trial.tenant_id) {
@@ -524,7 +551,17 @@ router.get('/session', async (req, res) => {
         }
       }
 
-      return res.json({ user: buildUserObject(trialUser), context: trialContext });
+      const trialAccess = await resolvePharmacyAccess({
+        sub: trial.id,
+        role: 'trial_store_admin',
+        tenant_id: trial.tenant_id || null,
+        organization_id: null,
+      });
+      trialContext.pharmacy_enabled = trialAccess.allowed === true;
+      const trialUserObject = buildUserObject(trialUser);
+      trialUserObject.pharmacy_enabled = trialAccess.allowed === true;
+
+      return res.json({ user: trialUserObject, context: trialContext });
     }
 
     return res.status(404).json({ error: 'user_not_found' });
@@ -563,7 +600,15 @@ router.get('/user', async (req, res) => {
     if (trialRows.length > 0 && new Date() >= new Date(trialRows[0].trial_ends_at)) {
       return res.status(403).json({ error: 'trial_expired' });
     }
-    res.json(buildUserObject(rows[0]));
+    const userObject = buildUserObject(rows[0]);
+    const access = await resolvePharmacyAccess({
+      sub: rows[0].id,
+      role: rows[0].role,
+      tenant_id: rows[0].tenant_id || null,
+      organization_id: rows[0].organization_id || null,
+    });
+    userObject.pharmacy_enabled = access.allowed === true;
+    res.json(userObject);
   } catch (err) {
     res.status(401).json({ error: 'invalid_token', error_description: err.message });
   }

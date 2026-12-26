@@ -161,6 +161,7 @@ const inventoryValuationRouter = loadRouter('inventoryValuation', './src/routes/
 const ledgerReportsRouter = loadRouter('ledgerReports', './src/routes/ledgerReports');
 const stockRouter = loadRouter('stock', './src/routes/stock');
 const invitesRouter = loadRouter('invites', './src/routes/invites');
+const pharmacyRouter = loadRouter('pharmacy', './src/routes/pharmacy');
 const trialsRouter = loadRouter('trials', './src/routes/trials');
 const backupRouter = loadRouter('backup', './src/routes/backup');
 const usersRouter = loadRouter('users', './src/routes/users');
@@ -367,6 +368,7 @@ app.use('/api/ledger/reports', ledgerReportsRouter);
 app.use('/api/stock', stockRouter);
 app.use('/api/treasury', treasuryRouter);
 app.use('/api/invites', invitesRouter);
+app.use('/api/pharmacy', pharmacyRouter);
 app.use('/api/trials', trialsRouter);
 app.use('/api/backup', backupRouter);
 app.use('/api/users', usersRouter);

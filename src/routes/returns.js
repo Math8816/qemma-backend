@@ -22,8 +22,10 @@ const {
   requireAnyPermission,
 } = require('../middleware/permissions');
 const { recordMovement } = require('../services/inventorySync');
+const { factorOf } = require('../helpers/unitConversion');
+const { resolvePharmacyAccess } = require('../services/pharmacy/access');
 const { notifyAdmins } = require('../services/notificationService');
-const { computeTotals, money, badRequest } = require('../utils/money');
+const { computeTotals, money, badRequest, round } = require('../utils/money');
 const { sendDbError } = require('../utils/dbErrorResponse');
 const { postTreasuryEntry } = require('../services/treasuryPosting');
 const { deriveInvoicePercentages } = require('../utils/invoicePercent');
@@ -52,6 +54,12 @@ function pickDate(value) {
     throw e;
   }
   return value;
+}
+
+function isValidBatchExpiry(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
 const UUID_RE =
@@ -231,8 +239,471 @@ function normalizeItems(rawItems) {
       price,
       discount,
       reason: item.reason || null,
+      batch_number:
+        item.batch_number === undefined || item.batch_number === null
+          ? null
+          : String(item.batch_number).trim(),
+      expiry_date: item.expiry_date || null,
     };
   });
+}
+
+// ───────────────────────────────────────────────
+//  ↩️ إرجاع كميات المرتجع إلى الشحنات الأصلية (FEFO sale)
+// ───────────────────────────────────────────────
+async function restoreSaleBatchesForReturn(client, {
+  tenantId,
+  organizationId,
+  invoiceId,
+  returnId,
+  returnItemId,
+  productId,
+  productName,
+  baseQuantity,
+  createdBy,
+}) {
+  let remaining = Number(baseQuantity) || 0;
+  if (!invoiceId || remaining <= 0) return [];
+
+  const consumed = await client.query(
+    `SELECT a.batch_id,
+            pb.expiry_date,
+            pb.created_at,
+            SUM(a.quantity_base)::numeric AS consumed_base
+       FROM inventory_batch_allocations a
+       JOIN product_batches pb ON pb.id = a.batch_id
+      WHERE a.tenant_id = $1
+        AND a.source_type = 'sale'
+        AND a.source_id = $2
+        AND a.direction = 'consume'
+        AND a.product_id = $3
+      GROUP BY a.batch_id, pb.expiry_date, pb.created_at
+      ORDER BY pb.expiry_date DESC, pb.created_at DESC`,
+    [tenantId, invoiceId, productId]
+  );
+
+  if (consumed.rows.length === 0) return [];
+
+  const restored = await client.query(
+    `SELECT a.batch_id, SUM(a.quantity_base)::numeric AS restored_base
+       FROM inventory_batch_allocations a
+       JOIN returns r ON r.id = a.source_id
+      WHERE a.tenant_id = $1
+        AND a.source_type = 'sale_return'
+        AND a.direction = 'restore'
+        AND r.type = 'sales_return'
+        AND r.invoice_id = $2
+        AND a.product_id = $3
+        AND (r.status = 'approved' OR r.id = $4)
+      GROUP BY a.batch_id`,
+    [tenantId, invoiceId, productId, returnId]
+  );
+
+  const restoredMap = new Map(
+    restored.rows.map((row) => [row.batch_id, Number(row.restored_base) || 0])
+  );
+
+  const allocations = [];
+
+  for (const batch of consumed.rows) {
+    if (remaining <= 1e-9) break;
+    const consumedBase = Number(batch.consumed_base) || 0;
+    const alreadyRestored = restoredMap.get(batch.batch_id) || 0;
+    const available = consumedBase - alreadyRestored;
+    if (available <= 1e-9) continue;
+
+    const take = Math.min(available, remaining);
+
+    await client.query(
+      `UPDATE product_batches
+          SET quantity_base = quantity_base + $1, updated_at = NOW()
+        WHERE id = $2 AND tenant_id = $3`,
+      [take, batch.batch_id, tenantId]
+    );
+
+    await client.query(
+      `INSERT INTO inventory_batch_allocations
+        (tenant_id, organization_id, product_id, batch_id,
+         source_type, source_id, source_item_id, direction, quantity_base, created_by)
+       VALUES ($1, $2, $3, $4, 'sale_return', $5, $6, 'restore', $7, $8)`,
+      [
+        tenantId,
+        organizationId,
+        productId,
+        batch.batch_id,
+        returnId,
+        returnItemId,
+        take,
+        createdBy,
+      ]
+    );
+
+    allocations.push({ batch_id: batch.batch_id, quantity_base: take });
+    remaining = round(remaining - take);
+  }
+
+  if (remaining > 1e-6) {
+    const err = new Error(
+      `لا توجد كميات مبيعة كافية لإرجاعها إلى شحنات الدواء "${productName || 'الدواء'}"`
+    );
+    err.statusCode = 409;
+    err.code = 'return_batch_stock_unavailable';
+    err.details = [
+      {
+        product_id: productId,
+        product_name: productName,
+        remaining_base: remaining,
+      },
+    ];
+    throw err;
+  }
+
+  return allocations;
+}
+
+async function consumePurchaseBatchesForReturn(client, {
+  tenantId,
+  organizationId,
+  purchaseInvoiceId,
+  returnId,
+  returnItemId,
+  productId,
+  productName,
+  baseQuantity,
+  createdBy,
+}) {
+  let remaining = Number(baseQuantity) || 0;
+  if (!purchaseInvoiceId || remaining <= 0) return [];
+
+  const received = await client.query(
+    `SELECT a.batch_id,
+            pb.expiry_date,
+            pb.created_at,
+            pb.quantity_base AS stock_base,
+            SUM(a.quantity_base)::numeric AS received_base
+       FROM inventory_batch_allocations a
+       JOIN product_batches pb ON pb.id = a.batch_id
+      WHERE a.tenant_id = $1
+        AND a.source_type = 'purchase'
+        AND a.source_id = $2
+        AND a.direction = 'receive'
+        AND a.product_id = $3
+      GROUP BY a.batch_id, pb.expiry_date, pb.created_at, pb.quantity_base
+      ORDER BY pb.created_at ASC, pb.expiry_date ASC`,
+    [tenantId, purchaseInvoiceId, productId]
+  );
+
+  if (received.rows.length === 0) return [];
+
+  const returned = await client.query(
+    `SELECT a.batch_id, SUM(a.quantity_base)::numeric AS returned_base
+       FROM inventory_batch_allocations a
+       JOIN returns r ON r.id = a.source_id
+      WHERE a.tenant_id = $1
+        AND a.source_type = 'purchase_return'
+        AND a.direction = 'consume'
+        AND r.type = 'purchase_return'
+        AND r.purchase_invoice_id = $2
+        AND a.product_id = $3
+        AND (r.status = 'approved' OR r.id = $4)
+      GROUP BY a.batch_id`,
+    [tenantId, purchaseInvoiceId, productId, returnId]
+  );
+
+  const returnedMap = new Map(
+    returned.rows.map((row) => [row.batch_id, Number(row.returned_base) || 0])
+  );
+
+  const allocations = [];
+
+  for (const batch of received.rows) {
+    if (remaining <= 1e-9) break;
+
+    const receivedBase = Number(batch.received_base) || 0;
+    const alreadyReturned = returnedMap.get(batch.batch_id) || 0;
+    const availableToReturn = receivedBase - alreadyReturned;
+    const stockBase = Number(batch.stock_base) || 0;
+    const available = Math.min(availableToReturn, stockBase);
+
+    if (available <= 1e-9) continue;
+
+    const take = Math.min(available, remaining);
+
+    await client.query(
+      `UPDATE product_batches
+          SET quantity_base = quantity_base - $1, updated_at = NOW()
+        WHERE id = $2 AND tenant_id = $3`,
+      [take, batch.batch_id, tenantId]
+    );
+
+    await client.query(
+      `INSERT INTO inventory_batch_allocations
+        (tenant_id, organization_id, product_id, batch_id,
+         source_type, source_id, source_item_id, direction, quantity_base, created_by)
+       VALUES ($1, $2, $3, $4, 'purchase_return', $5, $6, 'consume', $7, $8)`,
+      [
+        tenantId,
+        organizationId,
+        productId,
+        batch.batch_id,
+        returnId,
+        returnItemId,
+        take,
+        createdBy,
+      ]
+    );
+
+    allocations.push({ batch_id: batch.batch_id, quantity_base: take });
+    remaining = round(remaining - take);
+  }
+
+  if (remaining > 1e-6) {
+    const err = new Error(
+      `لا توجد كميات متاحة في شحنات الدواء "${productName || 'الدواء'}" لإرجاعها للمورد`
+    );
+    err.statusCode = 409;
+    err.code = 'purchase_return_batch_unavailable';
+    err.details = [
+      {
+        product_id: productId,
+        product_name: productName,
+        remaining_base: remaining,
+      },
+    ];
+    throw err;
+  }
+
+  return allocations;
+}
+
+async function reverseReturnBatchRestorations(client, {
+  tenantId,
+  returnId,
+}) {
+  const saleAllocations = await client.query(
+    `SELECT batch_id, SUM(quantity_base)::numeric AS quantity_base
+       FROM inventory_batch_allocations
+      WHERE tenant_id = $1
+        AND source_type = 'sale_return'
+        AND source_id = $2
+        AND direction = 'restore'
+      GROUP BY batch_id`,
+    [tenantId, returnId]
+  );
+
+  const purchaseAllocations = await client.query(
+    `SELECT batch_id, SUM(quantity_base)::numeric AS quantity_base
+       FROM inventory_batch_allocations
+      WHERE tenant_id = $1
+        AND source_type = 'purchase_return'
+        AND source_id = $2
+        AND direction = 'consume'
+      GROUP BY batch_id`,
+    [tenantId, returnId]
+  );
+
+  for (const allocation of saleAllocations.rows) {
+    const batch = await client.query(
+      `SELECT quantity_base
+         FROM product_batches
+        WHERE id = $1 AND tenant_id = $2
+        FOR UPDATE`,
+      [allocation.batch_id, tenantId]
+    );
+    const available = Number(batch.rows[0]?.quantity_base || 0);
+    if (
+      !batch.rows.length ||
+      available < Number(allocation.quantity_base || 0)
+    ) {
+      const err = new Error(
+        'لا يمكن إلغاء اعتماد المرتجع لأن الكمية المرتجعة تم استخدامها في شحنة'
+      );
+      err.statusCode = 409;
+      err.code = 'returned_batch_consumed';
+      throw err;
+    }
+  }
+
+  for (const allocation of saleAllocations.rows) {
+    await client.query(
+      `UPDATE product_batches
+          SET quantity_base = quantity_base - $1, updated_at = NOW()
+        WHERE id = $2 AND tenant_id = $3`,
+      [allocation.quantity_base, allocation.batch_id, tenantId]
+    );
+  }
+
+  for (const allocation of purchaseAllocations.rows) {
+    await client.query(
+      `UPDATE product_batches
+          SET quantity_base = quantity_base + $1, updated_at = NOW()
+        WHERE id = $2 AND tenant_id = $3`,
+      [allocation.quantity_base, allocation.batch_id, tenantId]
+    );
+  }
+
+  if (saleAllocations.rows.length > 0 || purchaseAllocations.rows.length > 0) {
+    await client.query(
+      `DELETE FROM inventory_batch_allocations
+        WHERE tenant_id = $1
+          AND source_id = $2
+          AND (
+            (source_type = 'sale_return' AND direction = 'restore')
+            OR (source_type = 'purchase_return' AND direction = 'consume')
+          )`,
+      [tenantId, returnId]
+    );
+  }
+}
+
+async function restoreFreeSaleBatchForReturn(client, {
+  tenantId,
+  organizationId,
+  returnId,
+  returnItemId,
+  productId,
+  productName,
+  batchNumber,
+  expiryDate,
+  baseQuantity,
+  createdBy,
+}) {
+  if (!batchNumber || !expiryDate || baseQuantity <= 0) return [];
+
+  const existing = await client.query(
+    `SELECT id, expiry_date::text AS expiry_date
+       FROM product_batches
+      WHERE tenant_id = $1 AND product_id = $2 AND batch_number = $3
+      FOR UPDATE`,
+    [tenantId, productId, batchNumber]
+  );
+
+  let batchId = existing.rows[0]?.id || null;
+
+  if (batchId) {
+    const storedExpiry = String(existing.rows[0].expiry_date).slice(0, 10);
+    if (storedExpiry !== expiryDate) {
+      const err = new Error(
+        `تاريخ انتهاء الشحنة لا يطابق الشحنة "${batchNumber}" للدواء "${productName || ''}"`
+      );
+      err.statusCode = 409;
+      err.code = 'batch_expiry_mismatch';
+      throw err;
+    }
+  } else {
+    const created = await client.query(
+      `INSERT INTO product_batches
+         (tenant_id, organization_id, product_id, batch_number, expiry_date, quantity_base, created_by)
+       VALUES ($1, $2, $3, $4, $5, 0, $6)
+       RETURNING id`,
+      [tenantId, organizationId, productId, batchNumber, expiryDate, createdBy]
+    );
+    batchId = created.rows[0].id;
+  }
+
+  await client.query(
+    `UPDATE product_batches
+        SET quantity_base = quantity_base + $1, updated_at = NOW()
+      WHERE id = $2 AND tenant_id = $3`,
+    [baseQuantity, batchId, tenantId]
+  );
+
+  await client.query(
+    `INSERT INTO inventory_batch_allocations
+      (tenant_id, organization_id, product_id, batch_id,
+       source_type, source_id, source_item_id, direction, quantity_base, created_by)
+     VALUES ($1, $2, $3, $4, 'sale_return', $5, $6, 'restore', $7, $8)`,
+    [
+      tenantId,
+      organizationId,
+      productId,
+      batchId,
+      returnId,
+      returnItemId,
+      baseQuantity,
+      createdBy,
+    ]
+  );
+
+  return [{ batch_id: batchId, quantity_base: baseQuantity }];
+}
+
+async function consumeFreePurchaseBatchForReturn(client, {
+  tenantId,
+  organizationId,
+  returnId,
+  returnItemId,
+  productId,
+  productName,
+  batchNumber,
+  expiryDate,
+  baseQuantity,
+  createdBy,
+}) {
+  if (!batchNumber || !expiryDate || baseQuantity <= 0) return [];
+
+  const batch = await client.query(
+    `SELECT id, expiry_date::text AS expiry_date, quantity_base
+       FROM product_batches
+      WHERE tenant_id = $1 AND product_id = $2 AND batch_number = $3
+      FOR UPDATE`,
+    [tenantId, productId, batchNumber]
+  );
+
+  if (!batch.rows.length) {
+    const err = new Error(
+      `الشحنة "${batchNumber}" غير موجودة للدواء "${productName || ''}"`
+    );
+    err.statusCode = 409;
+    err.code = 'batch_not_found';
+    throw err;
+  }
+
+  const storedExpiry = String(batch.rows[0].expiry_date).slice(0, 10);
+  if (storedExpiry !== expiryDate) {
+    const err = new Error(
+      `تاريخ انتهاء الشحنة لا يطابق الشحنة "${batchNumber}"`
+    );
+    err.statusCode = 409;
+    err.code = 'batch_expiry_mismatch';
+    throw err;
+  }
+
+  const available = Number(batch.rows[0].quantity_base) || 0;
+  if (available < baseQuantity) {
+    const err = new Error(
+      `الكمية غير كافية في الشحنة "${batchNumber}" للدواء "${productName || ''}"`
+    );
+    err.statusCode = 409;
+    err.code = 'insufficient_batch_stock';
+    throw err;
+  }
+
+  await client.query(
+    `UPDATE product_batches
+        SET quantity_base = quantity_base - $1, updated_at = NOW()
+      WHERE id = $2 AND tenant_id = $3`,
+    [baseQuantity, batch.rows[0].id, tenantId]
+  );
+
+  await client.query(
+    `INSERT INTO inventory_batch_allocations
+      (tenant_id, organization_id, product_id, batch_id,
+       source_type, source_id, source_item_id, direction, quantity_base, created_by)
+     VALUES ($1, $2, $3, $4, 'purchase_return', $5, $6, 'consume', $7, $8)`,
+    [
+      tenantId,
+      organizationId,
+      productId,
+      batch.rows[0].id,
+      returnId,
+      returnItemId,
+      baseQuantity,
+      createdBy,
+    ]
+  );
+
+  return [{ batch_id: batch.rows[0].id, quantity_base: baseQuantity }];
 }
 
 // ───────────────────────────────────────────────
@@ -247,15 +718,108 @@ async function applyReturnEffects(client, user, {
   total,
   date,
   items,
+  invoiceId,
+  purchaseInvoiceId,
+  isPharmacy = false,
 }) {
   const tenantId = user.tenant_id;
   const organizationId = user.organization_id || null;
   const finalDate = pickDate(date);
   const isSalesReturn = returnType === 'sales_return';
 
-  // 1) المخزون
+  // 1) المخزون + إرجاع كميات الشحنات
   for (const item of items) {
     if (!item.product_id || !item.unit_id) continue;
+
+    let batchId = null;
+
+    if (isSalesReturn && invoiceId) {
+      const factor = await factorOf(client, item.product_id, item.unit_id);
+      const baseQuantity = round(
+        Math.abs(Number(item.quantity || 0)) * factor
+      );
+      const allocations = await restoreSaleBatchesForReturn(client, {
+        tenantId,
+        organizationId,
+        invoiceId,
+        returnId,
+        returnItemId: item.id,
+        productId: item.product_id,
+        productName: item.product_name,
+        baseQuantity,
+        createdBy: user.sub,
+      });
+      if (allocations.length === 1) {
+        batchId = allocations[0].batch_id;
+      }
+    } else if (!isSalesReturn && purchaseInvoiceId) {
+      const factor = await factorOf(client, item.product_id, item.unit_id);
+      const baseQuantity = round(
+        Math.abs(Number(item.quantity || 0)) * factor
+      );
+      const allocations = await consumePurchaseBatchesForReturn(client, {
+        tenantId,
+        organizationId,
+        purchaseInvoiceId,
+        returnId,
+        returnItemId: item.id,
+        productId: item.product_id,
+        productName: item.product_name,
+        baseQuantity,
+        createdBy: user.sub,
+      });
+      if (allocations.length === 1) {
+        batchId = allocations[0].batch_id;
+      }
+    } else if (
+      isSalesReturn &&
+      item.batch_number &&
+      item.expiry_date
+    ) {
+      const factor = await factorOf(client, item.product_id, item.unit_id);
+      const baseQuantity = round(
+        Math.abs(Number(item.quantity || 0)) * factor
+      );
+      const allocations = await restoreFreeSaleBatchForReturn(client, {
+        tenantId,
+        organizationId,
+        returnId,
+        returnItemId: item.id,
+        productId: item.product_id,
+        productName: item.product_name,
+        batchNumber: item.batch_number,
+        expiryDate: String(item.expiry_date).slice(0, 10),
+        baseQuantity,
+        createdBy: user.sub,
+      });
+      if (allocations.length === 1) {
+        batchId = allocations[0].batch_id;
+      }
+    } else if (
+      !isSalesReturn &&
+      item.batch_number &&
+      item.expiry_date
+    ) {
+      const factor = await factorOf(client, item.product_id, item.unit_id);
+      const baseQuantity = round(
+        Math.abs(Number(item.quantity || 0)) * factor
+      );
+      const allocations = await consumeFreePurchaseBatchForReturn(client, {
+        tenantId,
+        organizationId,
+        returnId,
+        returnItemId: item.id,
+        productId: item.product_id,
+        productName: item.product_name,
+        batchNumber: item.batch_number,
+        expiryDate: String(item.expiry_date).slice(0, 10),
+        baseQuantity,
+        createdBy: user.sub,
+      });
+      if (allocations.length === 1) {
+        batchId = allocations[0].batch_id;
+      }
+    }
 
     await recordMovement(client, {
       tenantId,
@@ -274,6 +838,12 @@ async function applyReturnEffects(client, user, {
       createdBy: user.sub,
       createdByName: user.email,
       date: finalDate,
+      batchId,
+      notificationLink: isPharmacy
+        ? isSalesReturn
+          ? '/pharmacy/returns'
+          : '/pharmacy/purchase-returns'
+        : '/store/returns',
     });
   }
 
@@ -520,6 +1090,9 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
       return res.status(400).json({ ok: false, error: 'tenant_id required' });
     }
 
+    const pharmacyAccess = await resolvePharmacyAccess(user);
+    const isPharmacy = pharmacyAccess.allowed === true;
+
     const {
       return_number,
       type = 'sales_return',
@@ -560,6 +1133,26 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
     const accountId = isSales ? customer_id : supplier_id;
 
     const items = normalizeItems(rawItems);
+    const isFreeReturn = isSales ? !invoice_id : !purchase_invoice_id;
+
+    // Free pharmacy returns have no source invoice; require explicit batch data
+    // so the returned stock remains traceable.
+    if (isPharmacy && isFreeReturn) {
+      for (const item of items) {
+        if (!item.batch_number) {
+          throw badRequest(
+            'batch_number_required',
+            'رقم التشغيلة مطلوب في المرتجع الحر'
+          );
+        }
+        if (!isValidBatchExpiry(item.expiry_date)) {
+          throw badRequest(
+            'invalid_batch_expiry',
+            'تاريخ انتهاء الشحنة غير صالح في المرتجع الحر'
+          );
+        }
+      }
+    }
 
     // ✅ الإجماليات من الخادم فقط
     const missingDiscountPercent =
@@ -655,8 +1248,8 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
       await client.query(
         `INSERT INTO return_items
           (return_id, product_id, product_name, quantity, price, total, reason,
-           unit_id, tenant_id, organization_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+           unit_id, tenant_id, organization_id, batch_number, expiry_date)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [
           returnRow.id,
           item.product_id,
@@ -668,6 +1261,8 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
           item.unit_id,
           tenantId,
           user.organization_id || null,
+          item.batch_number || null,
+          item.expiry_date || null,
         ]
       );
     }
@@ -688,7 +1283,11 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
         title: isSales ? '↩️ مرتجع مبيعات جديد' : '↩️ مرتجع مشتريات جديد',
         message: `${return_number} — ${Number(totals.total).toFixed(2)} ج.م — pending`,
         type: 'info',
-        link: '/store/returns',
+        link: isPharmacy
+          ? isSales
+            ? '/pharmacy/returns'
+            : '/pharmacy/purchase-returns'
+          : '/store/returns',
       });
     } catch (notifErr) {
       console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
@@ -928,6 +1527,9 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
       return res.status(400).json({ ok: false, error: 'tenant_id required' });
     }
 
+    const pharmacyAccess = await resolvePharmacyAccess(user);
+    const isPharmacy = pharmacyAccess.allowed === true;
+
     const { status } = req.body;
     if (!STATUSES.includes(status)) {
       client.release();
@@ -987,7 +1589,22 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
     const accountId = isSalesReturn ? returnData.customer_id : returnData.supplier_id;
     const accountType = isSalesReturn ? 'customer' : 'supplier';
 
-    if (status === 'approved' && (!accountId || Number(returnData.total) <= 0)) {
+    if (status === 'approved' && Number(returnData.total) <= 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        ok: false,
+        error: 'missing_account_or_total',
+        message: 'المرتجع بحاجة إلى إجمالي أكبر من صفر للاعتماد',
+      });
+    }
+
+    // Pharmacy walk-in sales may have no customer account. The stock and batch
+    // effect is still valid, while the customer ledger entry is skipped.
+    if (
+      status === 'approved' &&
+      !accountId &&
+      !(isPharmacy && isSalesReturn)
+    ) {
       await client.query('ROLLBACK');
       return res.status(400).json({
         ok: false,
@@ -1016,6 +1633,9 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
         total: returnData.total,
         date: returnData.date,
         items,
+        invoiceId: returnData.invoice_id,
+        purchaseInvoiceId: returnData.purchase_invoice_id,
+        isPharmacy,
       });
     }
 
@@ -1044,6 +1664,11 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           allowNegative: false,
         });
       }
+
+      await reverseReturnBatchRestorations(client, {
+        tenantId,
+        returnId: returnData.id,
+      });
 
       if (accountId && Number(returnData.total) > 0) {
         const debit = isSalesReturn ? Number(returnData.total) : 0;
@@ -1137,7 +1762,11 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           : `📝 إعادة ${returnTypeLabel} إلى المسودة`,
         message: `${returnData.return_number} — ${Number(returnData.total || 0).toFixed(2)} ج.م`,
         type: isApproved ? 'success' : isRejected ? 'error' : 'info',
-        link: '/store/returns',
+        link: isPharmacy
+          ? isSalesReturn
+            ? '/pharmacy/returns'
+            : '/pharmacy/purchase-returns'
+          : '/store/returns',
       });
     } catch (notifErr) {
       console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);

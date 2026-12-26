@@ -43,7 +43,7 @@ router.post('/', optionalAuth, async (req, res) => {
     const check = requireRole(req.user, ['developer']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
-    const { name, plan, createdBy = null, country, phone, address } = req.body;
+    const { name, plan, createdBy = null, country, phone, address, pharmacy_enabled } = req.body;
     const orgPhone = phone === undefined || phone === null ? null : String(phone).trim() || null;
     const orgAddress = address === undefined || address === null ? null : String(address).trim() || null;
     if (!name?.trim()) return res.status(400).json({ ok: false, error: 'اسم السلسلة مطلوب' });
@@ -73,10 +73,18 @@ router.post('/', optionalAuth, async (req, res) => {
         `INSERT INTO organizations
           (name, plan, max_branches, current_branches, owner_id, created_by,
            is_active, subscription_status, subscription_started_at, subscription_expires_at,
-           phone, address)
-         VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days', $5, $6)
+           phone, address, pharmacy_enabled)
+         VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days', $5, $6, $7)
          RETURNING *`,
-        [name.trim(), plan, getMaxBranches(plan), createdBy, orgPhone, orgAddress]
+        [
+          name.trim(),
+          plan,
+          getMaxBranches(plan),
+          createdBy,
+          orgPhone,
+          orgAddress,
+          pharmacy_enabled === true,
+        ]
       );
 
       const meta = await setOrganizationCountry(client, rows[0].id, countryCode, {
@@ -164,17 +172,33 @@ router.put('/:id', optionalAuth, async (req, res) => {
     const check = requireRole(user, ['developer', 'dev_assistant']);
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
-    const { name, plan, is_active, subscription_status, country, phone, address } = req.body;
+    const { name, plan, is_active, subscription_status, country, phone, address, pharmacy_enabled } = req.body;
     const updates = [];
     const values = [];
     let countryToApply = null;
 
     const orgRes = await servicePool.query(
-      `SELECT id FROM organizations WHERE id = $1 LIMIT 1`,
+      `SELECT id, pharmacy_enabled FROM organizations WHERE id = $1 LIMIT 1`,
       [req.params.id]
     );
     if (orgRes.rows.length === 0) {
       return res.status(404).json({ ok: false, error: 'Not found' });
+    }
+
+    // Like the country lock: pharmacy mode cannot change after business data exists.
+    if (user.role === 'developer' && pharmacy_enabled !== undefined) {
+      const nextPharmacyEnabled = pharmacy_enabled === true;
+      const currentPharmacyEnabled = orgRes.rows[0].pharmacy_enabled === true;
+      if (
+        nextPharmacyEnabled !== currentPharmacyEnabled &&
+        (await organizationHasBusinessData(servicePool, req.params.id))
+      ) {
+        return res.status(409).json({
+          ok: false,
+          error: 'pharmacy_activation_locked_has_data',
+          message: 'لا يمكن تغيير تفعيل الصيدلية للسلسلة بعد وجود بيانات في الفروع',
+        });
+      }
     }
 
     if (country !== undefined) {
@@ -210,6 +234,10 @@ router.put('/:id', optionalAuth, async (req, res) => {
     if (is_active !== undefined) { values.push(is_active); updates.push(`is_active = $${values.length}`); }
     if (user.role === 'developer' && subscription_status !== undefined) {
       values.push(subscription_status); updates.push(`subscription_status = $${values.length}`);
+    }
+    if (user.role === 'developer' && pharmacy_enabled !== undefined) {
+      values.push(pharmacy_enabled === true);
+      updates.push(`pharmacy_enabled = $${values.length}`);
     }
 
     if (updates.length === 0 && country === undefined) {
@@ -758,6 +786,7 @@ router.get('/', optionalAuth, async (req, res) => {
         o.updated_at,
         o.phone,
         o.address,
+        o.pharmacy_enabled,
         u.full_name AS owner_name,
         u.email AS owner_email,
         (SELECT s.value FROM settings s

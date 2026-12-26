@@ -35,6 +35,8 @@ async function recordMovement(client, params) {
     createdByName = null,
     date = new Date().toISOString().split('T')[0],
     allowNegative = false,
+    batchId = null,
+    notificationLink = '/store/inventory',
   } = params;
 
   // ═══ اسم الوحدة المدخلة ═══
@@ -92,8 +94,8 @@ async function recordMovement(client, params) {
       (tenant_id, organization_id, product_id, product_name, unit_id, unit_name,
        change_amount, previous_qty, new_qty, entry_type, reason,
        reference_id, reference_number, unit_cost, total_value,
-       created_by, created_by_name, date, base_quantity, conversion_factor)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+       created_by, created_by_name, date, base_quantity, conversion_factor, batch_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
     [
       tenantId,
       organizationId,
@@ -115,6 +117,7 @@ async function recordMovement(client, params) {
       date,
       baseDelta,
       conversionFactor,
+      batchId,
     ]
   );
 
@@ -193,7 +196,7 @@ async function recordMovement(client, params) {
         title: '❌ نفد المخزون',
         message: `${productName || 'منتج'} — نفد تماماً`,
         type: 'error',
-        link: '/store/inventory',
+        link: notificationLink,
       });
     } else if (alert === 'low') {
       await notifyAdmins({
@@ -202,7 +205,7 @@ async function recordMovement(client, params) {
         title: '⚠️ مخزون منخفض',
         message: `${productName || 'منتج'} — تبقى ${newQty} (بوحدة الأساس، الحد الأدنى: ${minQuantity})`,
         type: 'warning',
-        link: '/store/inventory',
+        link: notificationLink,
       });
     }
 
@@ -219,6 +222,7 @@ async function recordMovement(client, params) {
     baseQuantity: baseDelta,
     conversionFactor,
     baseUnitId,
+    batchId,
   };
 }
 

@@ -19,7 +19,9 @@ const { resetAnalyticsVisitsSequence } = require('./sequences');
 
 const TENANT_TABLES = [
   'users', 'branches', 'units', 'categories', 'companies', 'regions',
-  'sales_reps', 'products', 'product_units', 'stock',
+  'sales_reps', 'products', 'product_units',
+  'pharmacy_product_details', 'product_batches', 'active_ingredients',
+  'inventory_batch_allocations', 'stock',
   'inventory_log', 'customers', 'suppliers', 'accounting_periods',
   'ledger_entries',
   'period_closing_log', 'sales_invoices',

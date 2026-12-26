@@ -53,6 +53,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     let query = `
       SELECT 
         id, name, email, phone, address, is_active,
+        pharmacy_enabled,
         subscription_plan, subscription_status, organization_id, created_at,
         COALESCE(
           (SELECT value FROM settings
@@ -120,7 +121,7 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
       user,
       `SELECT 
          id, name, email, phone, address, logo,
-         is_active, subscription_plan, subscription_status,
+         is_active, pharmacy_enabled, subscription_plan, subscription_status,
          subscription_started_at, subscription_expires_at,
          organization_id, created_at, updated_at,
          COALESCE(
@@ -232,11 +233,16 @@ router.post('/rls', optionalAuth, async (req, res) => {
   try {
     await client.query('BEGIN');
 
+    const pharmacyEnabled =
+      user.role === 'developer' &&
+      body.pharmacy_enabled === true &&
+      !body.organization_id;
+
     const { rows } = await client.query(
       `INSERT INTO tenants
-         (name, email, phone, address, is_active,
+         (name, email, phone, address, is_active, pharmacy_enabled,
           subscription_plan, subscription_status, subscription_started_at, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,'active',NOW(),$7)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',NOW(),$8)
        RETURNING *`,
       [
         name,
@@ -244,6 +250,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
         body.phone ? String(body.phone).trim() : null,
         body.address ? String(body.address).trim() : null,
         body.is_active !== false,
+        pharmacyEnabled,
         body.subscription_plan || 'trial',
         body.organization_id || null,
       ]
@@ -416,6 +423,37 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       }
       if (body.organization_id !== undefined) {
         pushField('organization_id', body.organization_id || null);
+      }
+      if (body.pharmacy_enabled !== undefined) {
+        const currentOrg = await servicePool.query(
+          'SELECT organization_id, pharmacy_enabled FROM tenants WHERE id = $1 LIMIT 1',
+          [req.params.id]
+        );
+        const effectiveOrgId =
+          body.organization_id !== undefined
+            ? body.organization_id || null
+            : currentOrg.rows[0]?.organization_id || null;
+        if (effectiveOrgId) {
+          return res.status(400).json({
+            ok: false,
+            error: 'pharmacy_managed_by_organization',
+            message: 'تفعيل الصيدلية لهذا الفرع يُدار من السلسلة',
+          });
+        }
+        const nextPharmacyEnabled = body.pharmacy_enabled === true;
+        const currentPharmacyEnabled =
+          currentOrg.rows[0]?.pharmacy_enabled === true;
+        if (
+          nextPharmacyEnabled !== currentPharmacyEnabled &&
+          (await tenantHasBusinessData(servicePool, req.params.id))
+        ) {
+          return res.status(409).json({
+            ok: false,
+            error: 'pharmacy_activation_locked_has_data',
+            message: 'لا يمكن تغيير تفعيل الصيدلية للمحل بعد وجود بيانات',
+          });
+        }
+        pushField('pharmacy_enabled', nextPharmacyEnabled);
       }
     }
 

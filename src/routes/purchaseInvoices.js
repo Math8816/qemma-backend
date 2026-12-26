@@ -24,6 +24,7 @@ const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = re
 const { computeTotals, money, badRequest } = require('../utils/money');
 const { sendDbError } = require('../utils/dbErrorResponse');
 const { deriveInvoicePercentages } = require('../utils/invoicePercent');
+const { resolvePharmacyAccess } = require('../services/pharmacy/access');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -72,6 +73,30 @@ function pickDate(value) {
     throw e;
   }
   return value;
+}
+
+function isValidIsoDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function validatePharmacyPurchaseBatches(items) {
+  for (const item of items) {
+    if (!item.product_id || !item.unit_id) continue;
+
+    if (!item.batch_number || !String(item.batch_number).trim()) {
+      throw badRequest(
+        'batch_number_required',
+        'رقم التشغيلة مطلوب لكل دواء في فاتورة الشراء'
+      );
+    }
+    if (!isValidIsoDate(item.expiry_date)) {
+      throw badRequest('invalid_batch_expiry', 'تاريخ انتهاء الشحنة غير صالح');
+    }
+
+    item.batch_number = String(item.batch_number).trim();
+  }
 }
 
 const UUID_RE =
@@ -173,6 +198,11 @@ function prepareItems(rawItems, unitMeta) {
       price,
       discount: Number(item.discount ?? 0) || 0,
       cost: price,
+      batch_number:
+        item.batch_number === undefined || item.batch_number === null
+          ? null
+          : String(item.batch_number).trim(),
+      expiry_date: item.expiry_date || null,
     };
   });
 }
@@ -206,6 +236,42 @@ async function refreshSupplierBalance(client, tenantId, supplierId) {
 async function reverseInvoiceEffects(client, user, invoice, items, reason) {
   const tenantId = user.tenant_id;
 
+  // Pharmacy purchase invoices have received batch quantities. Reverse them
+  // only if every batch still holds the full received quantity.
+  const allocationResult = await client.query(
+    `SELECT batch_id, SUM(quantity_base)::numeric AS quantity_base
+       FROM inventory_batch_allocations
+      WHERE tenant_id = $1
+        AND source_type = 'purchase'
+        AND source_id = $2
+        AND direction = 'receive'
+      GROUP BY batch_id`,
+    [tenantId, invoice.id]
+  );
+  const batchAllocations = allocationResult.rows;
+
+  for (const allocation of batchAllocations) {
+    const batchResult = await client.query(
+      `SELECT id, quantity_base
+         FROM product_batches
+        WHERE id = $1 AND tenant_id = $2
+        FOR UPDATE`,
+      [allocation.batch_id, tenantId]
+    );
+    const available = Number(batchResult.rows[0]?.quantity_base || 0);
+    if (
+      !batchResult.rows.length ||
+      available < Number(allocation.quantity_base || 0)
+    ) {
+      const err = new Error(
+        'لا يمكن إلغاء أو حذف فاتورة الشراء لأن شحنة مرتبطة بها تم استخدامها'
+      );
+      err.statusCode = 409;
+      err.code = 'batch_consumed';
+      throw err;
+    }
+  }
+
   for (const item of items) {
     if (!item.product_id || !item.unit_id) continue;
     await recordMovement(client, {
@@ -225,6 +291,23 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
       date: todayLocal(),
       allowNegative: false,
     });
+  }
+
+  for (const allocation of batchAllocations) {
+    await client.query(
+      `UPDATE product_batches
+          SET quantity_base = quantity_base - $1, updated_at = NOW()
+        WHERE id = $2 AND tenant_id = $3`,
+      [allocation.quantity_base, allocation.batch_id, tenantId]
+    );
+  }
+
+  if (batchAllocations.length > 0) {
+    await client.query(
+      `DELETE FROM inventory_batch_allocations
+        WHERE tenant_id = $1 AND source_type = 'purchase' AND source_id = $2`,
+      [tenantId, invoice.id]
+    );
   }
 
   if (invoice.supplier_id) {
@@ -335,6 +418,9 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
       return res.status(400).json({ ok: false, error: 'tenant_id required' });
     }
 
+    const pharmacyAccess = await resolvePharmacyAccess(user);
+    const isPharmacy = pharmacyAccess.allowed === true;
+
     const {
       invoice_number,
       supplier_id, supplier_name, supplier_phone,
@@ -365,6 +451,10 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
         message: calcErr.message,
         ...(calcErr.details && { details: calcErr.details }),
       });
+    }
+
+    if (isPharmacy) {
+      validatePharmacyPurchaseBatches(totals.items);
     }
 
     let previousBalance = 0;
@@ -408,39 +498,109 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
     );
     const invoice = invResult.rows[0];
 
-    // البنود (bulk)
-    const values = [];
-    const placeholders = totals.items.map((item, i) => {
-      const base = i * 11;
-      values.push(
-        invoice.id,
-        item.product_id,
-        item.product_name,
-        item.quantity,
-        money(item.price),
-        money(item.discount || 0),
-        money(item.line_total),
-        item.unit_id,
-        item.unit_name,
-        tenantId,
-        user.organization_id || null
-      );
-      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`;
-    });
+    // البنود: نحتاج معرّف البند عند تسجيل استلام الشحنة.
+    if (isPharmacy) {
+      for (const item of totals.items) {
+        const itemResult = await client.query(
+          `INSERT INTO purchase_invoice_items
+            (invoice_id, product_id, product_name, quantity, cost, discount, total,
+             unit_id, unit_name, tenant_id, organization_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+           RETURNING id`,
+          [
+            invoice.id,
+            item.product_id,
+            item.product_name,
+            item.quantity,
+            money(item.price),
+            money(item.discount || 0),
+            money(item.line_total),
+            item.unit_id,
+            item.unit_name,
+            tenantId,
+            user.organization_id || null,
+          ]
+        );
+        item.item_id = itemResult.rows[0].id;
+      }
+    } else {
+      // Store behavior remains one bulk insert.
+      const values = [];
+      const placeholders = totals.items.map((item, i) => {
+        const base = i * 11;
+        values.push(
+          invoice.id,
+          item.product_id,
+          item.product_name,
+          item.quantity,
+          money(item.price),
+          money(item.discount || 0),
+          money(item.line_total),
+          item.unit_id,
+          item.unit_name,
+          tenantId,
+          user.organization_id || null
+        );
+        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`;
+      });
 
-    await client.query(
-      `INSERT INTO purchase_invoice_items
-        (invoice_id, product_id, product_name, quantity, cost, discount, total,
-         unit_id, unit_name, tenant_id, organization_id)
-       VALUES ${placeholders.join(',')}`,
-      values
-    );
+      await client.query(
+        `INSERT INTO purchase_invoice_items
+          (invoice_id, product_id, product_name, quantity, cost, discount, total,
+           unit_id, unit_name, tenant_id, organization_id)
+         VALUES ${placeholders.join(',')}`,
+        values
+      );
+    }
 
     // المخزون + تحديث آخر تكلفة
     for (const item of totals.items) {
       if (!item.product_id || !item.unit_id) continue;
 
-      await recordMovement(client, {
+      let batchId = null;
+
+      if (isPharmacy) {
+        const existingBatch = await client.query(
+          `SELECT id, expiry_date::text AS expiry_date
+             FROM product_batches
+            WHERE tenant_id = $1
+              AND product_id = $2
+              AND batch_number = $3
+            FOR UPDATE`,
+          [tenantId, item.product_id, item.batch_number]
+        );
+
+        if (existingBatch.rows.length > 0) {
+          const storedExpiry = String(existingBatch.rows[0].expiry_date).slice(0, 10);
+          if (storedExpiry !== item.expiry_date) {
+            const err = new Error(
+              'تاريخ الانتهاء لا يطابق شحنة مسجلة بنفس رقم التشغيلة'
+            );
+            err.statusCode = 409;
+            err.code = 'batch_expiry_mismatch';
+            throw err;
+          }
+          batchId = existingBatch.rows[0].id;
+        } else {
+          const createdBatch = await client.query(
+            `INSERT INTO product_batches
+              (tenant_id, organization_id, product_id, batch_number, expiry_date, quantity_base, created_by)
+             VALUES ($1, $2, $3, $4, $5, 0, $6)
+             RETURNING id`,
+            [
+              tenantId,
+              user.organization_id || null,
+              item.product_id,
+              item.batch_number,
+              item.expiry_date,
+              user.sub,
+            ]
+          );
+          batchId = createdBatch.rows[0].id;
+        }
+      }
+
+      const movement = await recordMovement(client, {
         tenantId,
         organizationId: user.organization_id || null,
         productId: item.product_id,
@@ -455,7 +615,39 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
         createdBy: user.sub,
         createdByName: user.email,
         date: pickDate(date),
+        batchId,
+        notificationLink: isPharmacy ? '/pharmacy/purchases' : '/store/inventory',
       });
+
+      if (isPharmacy) {
+        const baseQuantity = Number(movement.baseQuantity) || 0;
+
+        await client.query(
+          `UPDATE product_batches
+              SET quantity_base = quantity_base + $1, updated_at = NOW()
+            WHERE id = $2 AND tenant_id = $3`,
+          [baseQuantity, batchId, tenantId]
+        );
+
+        await client.query(
+          `INSERT INTO inventory_batch_allocations
+            (tenant_id, organization_id, product_id, batch_id,
+             source_type, source_id, source_item_id, direction, quantity_base, created_by)
+           VALUES ($1, $2, $3, $4, 'purchase', $5, $6, 'receive', $7, $8)`,
+          [
+            tenantId,
+            user.organization_id || null,
+            item.product_id,
+            batchId,
+            invoice.id,
+            item.item_id,
+            baseQuantity,
+            user.sub,
+          ]
+        );
+
+        item.base_quantity = baseQuantity;
+      }
 
       if (item.cost > 0) {
         await client.query(
@@ -541,7 +733,7 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
       title: '📦 فاتورة شراء جديدة',
       message: `${invoice_number} — ${Number(totals.total).toFixed(2)} ج.م${supplier_name ? ` — من ${supplier_name}` : ''}`,
       type: 'info',
-      link: '/store/purchase',
+      link: isPharmacy ? '/pharmacy/purchases' : '/store/purchase',
     });
 
     res.status(201).json({
@@ -557,6 +749,9 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
           cost: money(item.price),
           discount: money(item.discount || 0),
           total: money(item.line_total),
+          batch_number: item.batch_number || null,
+          expiry_date: item.expiry_date || null,
+          base_quantity: item.base_quantity ?? null,
         })),
         supplier_balance_after: supplierBalanceAfter,
         totals: {
@@ -604,6 +799,8 @@ router.put('/rls/:id', optionalAuth, requirePermission('purchases'), async (req,
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
     const tenantId = user.tenant_id;
+    const pharmacyAccess = await resolvePharmacyAccess(user);
+    const isPharmacy = pharmacyAccess.allowed === true;
 
     const allowed = ['status', 'paid', 'notes'];
     const updates = {};
@@ -753,7 +950,7 @@ router.put('/rls/:id', optionalAuth, requirePermission('purchases'), async (req,
       title: '📝 تحديث فاتورة مشتريات',
       message: `${result.rows[0].invoice_number} — ${result.rows[0].status || 'updated'}`,
       type: 'info',
-      link: '/store/purchase',
+      link: isPharmacy ? '/pharmacy/purchases' : '/store/purchase',
     });
 
     res.json({

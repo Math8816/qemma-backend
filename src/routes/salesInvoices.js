@@ -24,10 +24,11 @@ const { recordMovement } = require('../services/inventorySync');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { requirePermission } = require('../middleware/permissions');
 const { notifyAdmins } = require('../services/notificationService');
-const { computeTotals, money, badRequest } = require('../utils/money');
+const { computeTotals, money, badRequest, round } = require('../utils/money');
 const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
 const { sendDbError } = require('../utils/dbErrorResponse');
 const { deriveInvoicePercentages } = require('../utils/invoicePercent');
+const { resolvePharmacyAccess } = require('../services/pharmacy/access');
 const { getSettings } = require('../services/settings/settingsService');
 
 const router = express.Router();
@@ -290,6 +291,7 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
       price,
       discount: Number(item.discount ?? 0) || 0,
       cost: meta.cost || 0,
+      factor: Math.max(1, Number(meta.factor) || 1),
     };
   });
 
@@ -342,10 +344,114 @@ async function refreshCustomerBalance(client, tenantId, customerId) {
 }
 
 // ───────────────────────────────────────────────
+//  📦 خصم الشحنات بنظام FEFO (الأقرب انتهاءً أولًا)
+// ───────────────────────────────────────────────
+async function consumeFefoBatches(client, {
+  tenantId,
+  organizationId,
+  productId,
+  productName,
+  invoiceId,
+  sourceItemId,
+  baseQuantity,
+  saleDate,
+  createdBy,
+}) {
+  let remaining = Number(baseQuantity) || 0;
+  if (remaining <= 0) return [];
+
+  const batches = await client.query(
+    `SELECT id, batch_number, expiry_date, quantity_base
+       FROM product_batches
+      WHERE tenant_id = $1
+        AND product_id = $2
+        AND quantity_base > 0
+        AND expiry_date >= $3
+      ORDER BY expiry_date ASC, created_at ASC, id ASC
+      FOR UPDATE`,
+    [tenantId, productId, saleDate]
+  );
+
+  const allocations = [];
+
+  for (const batch of batches.rows) {
+    if (remaining <= 1e-9) break;
+    const available = Number(batch.quantity_base) || 0;
+    if (available <= 0) continue;
+
+    const take = Math.min(available, remaining);
+    if (take <= 1e-9) continue;
+
+    await client.query(
+      `UPDATE product_batches
+          SET quantity_base = quantity_base - $1, updated_at = NOW()
+        WHERE id = $2`,
+      [take, batch.id]
+    );
+
+    await client.query(
+      `INSERT INTO inventory_batch_allocations
+        (tenant_id, organization_id, product_id, batch_id,
+         source_type, source_id, source_item_id, direction, quantity_base, created_by)
+       VALUES ($1, $2, $3, $4, 'sale', $5, $6, 'consume', $7, $8)`,
+      [
+        tenantId,
+        organizationId,
+        productId,
+        batch.id,
+        invoiceId,
+        sourceItemId,
+        take,
+        createdBy,
+      ]
+    );
+
+    allocations.push({
+      batch_id: batch.id,
+      batch_number: batch.batch_number,
+      expiry_date: batch.expiry_date,
+      quantity_base: take,
+    });
+
+    remaining = round(remaining - take);
+  }
+
+  if (remaining > 1e-6) {
+    const err = new Error(
+      `لا توجد شحنات صالحة كافية للدواء "${productName || 'الدواء'}" — المتبقي ${remaining} بالوحدة الأساسية`
+    );
+    err.statusCode = 409;
+    err.code = 'insufficient_batch_stock';
+    err.details = [
+      {
+        product_id: productId,
+        product_name: productName,
+        remaining_base: remaining,
+      },
+    ];
+    throw err;
+  }
+
+  return allocations;
+}
+
+// ───────────────────────────────────────────────
 //  ↩️ عكس أثر الفاتورة (مخزون + ledger)
 // ───────────────────────────────────────────────
 async function reverseInvoiceEffects(client, user, invoice, items, reason) {
   const tenantId = user.tenant_id;
+
+  const allocationResult = await client.query(
+    `SELECT batch_id, SUM(quantity_base)::numeric AS quantity_base
+       FROM inventory_batch_allocations
+      WHERE tenant_id = $1
+        AND source_type = 'sale'
+        AND source_id = $2
+        AND direction = 'consume'
+      GROUP BY batch_id`,
+    [tenantId, invoice.id]
+  );
+  const batchAllocations = allocationResult.rows;
 
   for (const item of items) {
     if (!item.product_id || !item.unit_id) continue;
@@ -366,6 +472,26 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
       date: todayLocal(),
       allowNegative: false,
     });
+  }
+
+  for (const allocation of batchAllocations) {
+    await client.query(
+      `UPDATE product_batches
+          SET quantity_base = quantity_base + $1, updated_at = NOW()
+        WHERE id = $2 AND tenant_id = $3`,
+      [allocation.quantity_base, allocation.batch_id, tenantId]
+    );
+  }
+
+  if (batchAllocations.length > 0) {
+    await client.query(
+      `DELETE FROM inventory_batch_allocations
+        WHERE tenant_id = $1
+          AND source_type = 'sale'
+          AND source_id = $2
+          AND direction = 'consume'`,
+      [tenantId, invoice.id]
+    );
   }
 
   if (invoice.customer_id) {
@@ -605,6 +731,9 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       return res.status(400).json({ ok: false, error: 'tenant_id required' });
     }
 
+    const pharmacyAccess = await resolvePharmacyAccess(user);
+    const isPharmacy = pharmacyAccess.allowed === true;
+
     const {
       invoice_number,
       customer_id, customer_name, customer_phone, sales_rep_id,
@@ -614,6 +743,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       date, notes,
       items: rawItems = [],
     } = req.body;
+
+    const saleDate = pickDate(date);
 
     requireUuid(customer_id, 'customer_id');
     requireUuid(sales_rep_id, 'sales_rep_id');
@@ -723,39 +854,91 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     );
     const invoice = invResult.rows[0];
 
-    // 6) البنود (bulk insert)
+    // 6) البنود
     step = 'items';
-    const values = [];
-    const placeholders = totals.items.map((item, i) => {
-      const base = i * 11;
-      values.push(
-        invoice.id,
-        item.product_id,
-        item.product_name,
-        item.quantity,
-        money(item.price),
-        money(item.discount || 0),
-        money(item.line_total),
-        item.unit_id,
-        item.unit_name,
-        tenantId,
-        user.organization_id || null
+    if (isPharmacy) {
+      for (const item of totals.items) {
+        const itemResult = await client.query(
+          `INSERT INTO sales_invoice_items
+            (invoice_id, product_id, product_name, quantity, price, discount, total,
+             unit_id, unit_name, tenant_id, organization_id)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+           RETURNING id`,
+          [
+            invoice.id,
+            item.product_id,
+            item.product_name,
+            item.quantity,
+            money(item.price),
+            money(item.discount || 0),
+            money(item.line_total),
+            item.unit_id,
+            item.unit_name,
+            tenantId,
+            user.organization_id || null,
+          ]
+        );
+        item.item_id = itemResult.rows[0].id;
+      }
+    } else {
+      const values = [];
+      const placeholders = totals.items.map((item, i) => {
+        const base = i * 11;
+        values.push(
+          invoice.id,
+          item.product_id,
+          item.product_name,
+          item.quantity,
+          money(item.price),
+          money(item.discount || 0),
+          money(item.line_total),
+          item.unit_id,
+          item.unit_name,
+          tenantId,
+          user.organization_id || null
+        );
+        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`;
+      });
+
+      await client.query(
+        `INSERT INTO sales_invoice_items
+          (invoice_id, product_id, product_name, quantity, price, discount, total,
+           unit_id, unit_name, tenant_id, organization_id)
+         VALUES ${placeholders.join(',')}`,
+        values
       );
-      return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`;
-    });
+    }
 
-    await client.query(
-      `INSERT INTO sales_invoice_items
-        (invoice_id, product_id, product_name, quantity, price, discount, total,
-         unit_id, unit_name, tenant_id, organization_id)
-       VALUES ${placeholders.join(',')}`,
-      values
-    );
-
-    // 7) المخزون
+    // 7) المخزون + خصم شحنات FEFO للصيدلية
     step = 'stock_movement';
     for (const item of totals.items) {
       if (!item.product_id || !item.unit_id) continue;
+
+      let batchId = null;
+
+      if (isPharmacy) {
+        const baseQuantity = round(
+          Number(item.quantity || 0) * (Number(item.factor) || 1)
+        );
+        const batchAllocations = await consumeFefoBatches(client, {
+          tenantId,
+          organizationId: user.organization_id || null,
+          productId: item.product_id,
+          productName: item.product_name,
+          invoiceId: invoice.id,
+          sourceItemId: item.item_id,
+          baseQuantity,
+          saleDate,
+          createdBy: user.sub,
+        });
+
+        item.base_quantity = baseQuantity;
+        item.batch_allocations = batchAllocations;
+        if (batchAllocations.length === 1) {
+          batchId = batchAllocations[0].batch_id;
+        }
+      }
+
       await recordMovement(client, {
         tenantId,
         organizationId: user.organization_id || null,
@@ -770,8 +953,10 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         unitCost: item.cost,
         createdBy: user.sub,
         createdByName: user.email,
-        date: pickDate(date),
+        date: saleDate,
         allowNegative: false,
+        batchId,
+        notificationLink: isPharmacy ? '/pharmacy/sales' : '/store/sales',
       });
     }
 
@@ -854,7 +1039,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       title: '✅ فاتورة مبيعات جديدة',
       message: `${invoice_number} — ${Number(totals.total).toFixed(2)} ج.م${customer_name ? ` — ${customer_name}` : ''}`,
       type: 'success',
-      link: '/store/sales',
+      link: isPharmacy ? '/pharmacy/sales' : '/store/sales',
     });
 
     res.status(201).json({
@@ -870,6 +1055,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
           price: money(item.price),
           discount: money(item.discount || 0),
           total: money(item.line_total),
+          base_quantity: item.base_quantity ?? null,
+          batch_allocations: item.batch_allocations || [],
         })),
         customer_balance_after: customerBalanceAfter,
         cost_total: costTotal,
@@ -940,6 +1127,8 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
     const tenantId = user.tenant_id;
+    const pharmacyAccess = await resolvePharmacyAccess(user);
+    const isPharmacy = pharmacyAccess.allowed === true;
 
     const allowed = ['status', 'paid', 'notes'];
     const updates = {};
@@ -1091,7 +1280,7 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
       title: '📝 تحديث فاتورة مبيعات',
       message: `${result.rows[0].invoice_number} — ${result.rows[0].status || 'updated'}`,
       type: 'info',
-      link: '/store/sales',
+      link: isPharmacy ? '/pharmacy/sales' : '/store/sales',
     });
 
     res.json({
