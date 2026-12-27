@@ -10,6 +10,7 @@ const { resolvePharmacyAccess } = require('../services/pharmacy/access');
 const dashboardRouter = require('./pharmacy/dashboard');
 const medicinesRouter = require('./pharmacy/medicines');
 const ingredientsRouter = require('./pharmacy/ingredients');
+const drugCatalogRouter = require('./pharmacy/drugCatalog');
 const batchesRouter = require('./pharmacy/batches');
 
 const router = express.Router();
@@ -35,6 +36,7 @@ router.use(optionalAuth, requirePharmacy, auditMiddleware);
 router.use('/dashboard', dashboardRouter);
 router.use('/medicines', medicinesRouter);
 router.use('/ingredients', ingredientsRouter);
+router.use('/drug-catalog', drugCatalogRouter);
 router.use('/batches', batchesRouter);
 
 module.exports = router;

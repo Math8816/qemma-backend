@@ -36,6 +36,8 @@ const MEDICINE_SELECT = `
   c.color AS category_color,
   co.name AS company_name,
   d.id AS details_id,
+  d.english_name,
+  d.catalog_class,
   d.dosage_form,
   d.strength,
   d.route,
