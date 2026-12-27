@@ -28,6 +28,9 @@ migrations/
 ├── 017_pharmacy_foundation.sql     # تأسيس الصيدلية: التفعيل + الجداول + RLS
 ├── 018_organization_pharmacy_flag.sql # تفعيل الصيدلية على مستوى السلسلة
 ├── 019_return_batch_fields.sql      # batch_number/expiry_date لبنود المرتجعات + فهرس
+├── 020_drug_catalog.sql             # كتالوج الأدوية المصري (eg-drugs) للقراءة فقط
+├── 021_drug_catalog_readonly.sql    # إبقاء الكتالوج للقراءة فقط لأدوار التطبيق
+├── 022_drug_catalog_product_fields.sql # ربط الدواء بالكتالوج + عربي/إنجليزي/فئة/استخدامات
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -56,6 +59,9 @@ migrations/
 | `017_pharmacy_foundation.sql` | إضافة `tenants.pharmacy_enabled` وجداول `pharmacy_product_details` و`product_batches` و`active_ingredients` و`inventory_batch_allocations` و`inventory_log.batch_id` مع RLS والصلاحيات |
 | `018_organization_pharmacy_flag.sql` | إضافة `organizations.pharmacy_enabled` لتفعيل الصيدلية على مستوى سلسلة الصيدليات |
 | `019_return_batch_fields.sql` | إضافة `batch_number` و`expiry_date` إلى `return_items` + فهرس الـbatches |
+| `020_drug_catalog.sql` | إنشاء `drug_catalog` (بيانات eg-drugs — رخصة CC BY 4.0) + فهارس بحث + RLS قراءة فقط |
+| `021_drug_catalog_readonly.sql` | إلغاء صلاحيات الكتابة على `drug_catalog` ومنح SELECT لأدوار التطبيق |
+| `022_drug_catalog_product_fields.sql` | إضافة `catalog_id` و`arabic_name` و`english_name` و`catalog_class` و`uses` إلى `pharmacy_product_details` + قيود وفهارس |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
