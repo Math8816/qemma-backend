@@ -167,6 +167,7 @@ const backupRouter = loadRouter('backup', './src/routes/backup');
 const usersRouter = loadRouter('users', './src/routes/users');
 const auditRouter = loadRouter('audit', './src/routes/audit');
 const adminMaintenanceRouter = loadRouter('adminMaintenance', './src/routes/adminMaintenance', { required: true });
+const adminDataImportRouter = loadRouter('adminDataImport', './src/routes/adminDataImport');
 const genericRouter = loadRouter('generic', './src/routes/generic', { required: true });
 const storageRouter = loadRouter('storage', './src/routes/storage');
 const reportsRouter = loadRouter('reports', './src/routes/reports');
@@ -374,6 +375,7 @@ app.use('/api/backup', backupRouter);
 app.use('/api/users', usersRouter);
 app.use('/api/audit', auditRouter);
 app.use('/api/admin/maintenance', adminMaintenanceRouter);
+app.use('/api/admin/data-import', adminDataImportRouter);
 app.use('/api/generic', genericRouter);
 
 // Storage له limiter مستقل (خارج /api)
