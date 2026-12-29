@@ -9,7 +9,7 @@ const path = require('path');
 try {
   require('winston-daily-rotate-file');
 } catch (e) {
-  console.warn('⚠️ winston-daily-rotate-file not installed. Using basic file logging.');
+  console.warn('winston-daily-rotate-file not installed. Using basic file logging.');
 }
 
 const LOG_DIR = path.join(__dirname, '../../logs');
@@ -20,8 +20,8 @@ const consoleFormat = winston.format.combine(
   winston.format.timestamp({ format: 'YYYY-MM-DD HH:mm:ss' }),
   winston.format.colorize(),
   winston.format.printf(({ level, message, timestamp, ...meta }) => {
-    const metaStr = Object.keys(meta).length ? ` ${JSON.stringify(meta)}` : '';
-    return `${timestamp} [${level}] ${message}${metaStr}`;
+    const metaStr = Object.keys(meta).length ? `${JSON.stringify(meta)}` : '';
+    return `${timestamp}[${level}]${message}${metaStr}`;
   })
 );
 
@@ -88,7 +88,7 @@ if (process.env.SENTRY_DSN) {
       transports.push(new SentryWinstonTransport());
     }
   } catch (e) {
-    console.warn('⚠️ خطأ في تهيئة ناقل سجلات Sentry');
+    console.warn('خطأ في تهيئة ناقل سجلات Sentry');
   }
 }
 
@@ -102,7 +102,7 @@ const logger = winston.createLogger({
 
 // ─── Helper Methods ───
 logger.logRequest = (req, res, duration) => {
-  logger.info(`${req.method} ${req.url}`, {
+  logger.info(`${req.method}${req.url}`, {
     status: res.statusCode,
     duration: `${duration}ms`,
     ip: req.ip,
@@ -118,7 +118,7 @@ logger.logError = (error, context = {}) => {
 };
 
 logger.logAuth = (action, user, context = {}) => {
-  logger.info(`[AUTH] ${action}`, {
+  logger.info(`[AUTH]${action}`, {
     userId: user?.id,
     email: user?.email,
     ...context,

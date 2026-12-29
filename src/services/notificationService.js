@@ -1,7 +1,7 @@
 // src/services/notificationService.js
 // ═══════════════════════════════════════════════════════════
-//  🔔 Notification Service — Backend Only
-//  ✅ إنشاء إشعار + إرسال فوري عبر WebSocket
+// Notification Service — Backend Only
+// إنشاء إشعار + إرسال فوري عبر WebSocket
 // ═══════════════════════════════════════════════════════════
 
 const pool = require('../db-service');
@@ -40,25 +40,25 @@ async function createNotification({
   try {
     const result = await db.query(
       `INSERT INTO notifications
-        (user_id, tenant_id, organization_id, title, message, type, link)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING *`,
+ (user_id, tenant_id, organization_id, title, message, type, link)
+ VALUES ($1, $2, $3, $4, $5, $6, $7)
+ RETURNING *`,
       [userId, tenantId, organizationId, title, message, type, link]
     );
 
     const notification = result.rows[0];
 
-    // ⚡ إرسال فوري عبر WebSocket
+    // إرسال فوري عبر WebSocket
     try {
       emitToUser(userId, 'notification:new', notification);
-      console.log(`🔔 Notification sent to ${userId}: ${title}`);
+      console.log(` Notification sent to ${userId}: ${title}`);
     } catch (socketErr) {
-      console.warn('⚠️ WebSocket emit failed (non-fatal):', socketErr.message);
+      console.warn('WebSocket emit failed (non-fatal):', socketErr.message);
     }
 
     return notification;
   } catch (err) {
-    console.error('❌ createNotification error:', err.message);
+    console.error('createNotification error:', err.message);
     throw err;
   }
 }
@@ -81,9 +81,9 @@ async function notifyAdmins({
 
   const adminsResult = await db.query(
     `SELECT id FROM users
-     WHERE tenant_id = $1
-       AND role IN ('store_admin', 'store_manager')
-       AND is_active = true`,
+ WHERE tenant_id = $1
+ AND role IN ('store_admin', 'store_manager')
+ AND is_active = true`,
     [tenantId]
   );
 
@@ -102,7 +102,7 @@ async function notifyAdmins({
       });
       notifications.push(notif);
     } catch (err) {
-      console.error(`❌ Failed to notify admin ${admin.id}:`, err.message);
+      console.error(` Failed to notify admin ${admin.id}:`, err.message);
     }
   }
 

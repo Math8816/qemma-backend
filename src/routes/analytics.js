@@ -63,10 +63,10 @@ router.post('/screen-open', requireAuth, async (req, res) => {
 
     await servicePool.query(
       `INSERT INTO public.analytics_visits
-         (tenant_id, organization_id, screen_key, day_date, open_count, total_seconds)
-       VALUES ($1, $2, $3, CURRENT_DATE, 1, 0)
-       ON CONFLICT (tenant_id, organization_id, screen_key, day_date)
-       DO UPDATE SET open_count = public.analytics_visits.open_count + 1`,
+ (tenant_id, organization_id, screen_key, day_date, open_count, total_seconds)
+ VALUES ($1, $2, $3, CURRENT_DATE, 1, 0)
+ ON CONFLICT (tenant_id, organization_id, screen_key, day_date)
+ DO UPDATE SET open_count = public.analytics_visits.open_count + 1`,
       [scope.tenant_id, scope.organization_id, parsed.screenKey]
     );
 
@@ -98,10 +98,10 @@ router.post('/screen-time', requireAuth, async (req, res) => {
 
     await servicePool.query(
       `INSERT INTO public.analytics_visits
-         (tenant_id, organization_id, screen_key, day_date, open_count, total_seconds)
-       VALUES ($1, $2, $3, CURRENT_DATE, 0, $4)
-       ON CONFLICT (tenant_id, organization_id, screen_key, day_date)
-       DO UPDATE SET total_seconds = public.analytics_visits.total_seconds + EXCLUDED.total_seconds`,
+ (tenant_id, organization_id, screen_key, day_date, open_count, total_seconds)
+ VALUES ($1, $2, $3, CURRENT_DATE, 0, $4)
+ ON CONFLICT (tenant_id, organization_id, screen_key, day_date)
+ DO UPDATE SET total_seconds = public.analytics_visits.total_seconds + EXCLUDED.total_seconds`,
       [scope.tenant_id, scope.organization_id, parsed.screenKey, seconds]
     );
 
@@ -150,12 +150,12 @@ router.get('/visits', requireAuth, async (req, res) => {
 
     const { rows } = await servicePool.query(
       `SELECT screen_key,
-              SUM(open_count)::bigint AS open_count,
-              SUM(total_seconds)::bigint AS total_seconds
-         FROM public.analytics_visits
-        ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-        GROUP BY screen_key
-        ORDER BY open_count DESC, total_seconds DESC`,
+ SUM(open_count)::bigint AS open_count,
+ SUM(total_seconds)::bigint AS total_seconds
+ FROM public.analytics_visits
+${where.length ? `WHERE${where.join(' AND ')}` : ''}
+ GROUP BY screen_key
+ ORDER BY open_count DESC, total_seconds DESC`,
       params
     );
 

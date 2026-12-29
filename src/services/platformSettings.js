@@ -2,13 +2,13 @@
 //  src/services/platformSettings.js
 //  إعدادات المنصة (admin_settings) — قراءة مميزة + كاش 15s
 //
-//  ⚠️ RLS على admin_settings = للمطوّر فقط ⇒ القراءة الداخلية
+// RLS على admin_settings = للمطوّر فقط ⇒ القراءة الداخلية
 //     (الصيانة / public settings) تحتاج اتصالًا مميزًا.
 // ═══════════════════════════════════════════════════════════════
 
 const { PLATFORM, CURRENCIES } = require('./settings/registry');
 
-// 💱 ضبط فواصل الحساب المالي حسب عملة المنصة
+// ضبط فواصل الحساب المالي حسب عملة المنصة
 function applyCurrencyDecimals(settings) {
   try {
     const meta = CURRENCIES[settings?.currency] || CURRENCIES.EGP;
@@ -17,7 +17,7 @@ function applyCurrencyDecimals(settings) {
       setCurrencyDecimals(meta.decimals);
     }
   } catch (err) {
-    console.warn('⚠️ currency decimals not applied:', err.message);
+    console.warn('currency decimals not applied:', err.message);
   }
 }
 
@@ -75,7 +75,7 @@ async function load() {
       out[row.key] = coerce(def.type, row.value, def.default);
     }
   } catch (err) {
-    console.error('⚠️ platformSettings load failed:', err.message);
+    console.error('platformSettings load failed:', err.message);
   }
 
   return out;

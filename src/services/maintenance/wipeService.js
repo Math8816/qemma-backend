@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-//  🧹 System wipe — keep the current developer + platform settings
+// System wipe — keep the current developer + platform settings
 //  All destructive work runs inside the caller's transaction.
 // ═══════════════════════════════════════════════════════════
 
@@ -11,13 +11,13 @@ const WIPE_PHRASES = [
 async function getWipePreview(db, developerId) {
   const { rows } = await db.query(
     `SELECT
-       (SELECT COUNT(*)::int FROM tenants) AS tenants,
-       (SELECT COUNT(*)::int FROM organizations) AS organizations,
-       (SELECT COUNT(*)::int FROM users WHERE id <> $1) AS users,
-       (SELECT COUNT(*)::int FROM trial_signups) AS trial_signups,
-       (SELECT COUNT(*)::int FROM analytics_visits) AS analytics_visits,
-       (SELECT COUNT(*)::int FROM sales_invoices) AS invoices,
-       (SELECT COUNT(*)::int FROM products) AS products`,
+ (SELECT COUNT(*)::int FROM tenants) AS tenants,
+ (SELECT COUNT(*)::int FROM organizations) AS organizations,
+ (SELECT COUNT(*)::int FROM users WHERE id <> $1) AS users,
+ (SELECT COUNT(*)::int FROM trial_signups) AS trial_signups,
+ (SELECT COUNT(*)::int FROM analytics_visits) AS analytics_visits,
+ (SELECT COUNT(*)::int FROM sales_invoices) AS invoices,
+ (SELECT COUNT(*)::int FROM products) AS products`,
     [developerId]
   );
 
@@ -53,9 +53,9 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
   await client.query('DELETE FROM audit_log');
   await client.query(
     `INSERT INTO audit_log
-       (user_id, user_email, tenant_id, action, table_name, record_id,
-        new_data, ip_address, user_agent)
-     VALUES ($1, $2, NULL, 'wipe_all_data', 'system', NULL, $3, $4, $5)`,
+ (user_id, user_email, tenant_id, action, table_name, record_id,
+ new_data, ip_address, user_agent)
+ VALUES ($1, $2, NULL, 'wipe_all_data', 'system', NULL, $3, $4, $5)`,
     [
       developerId,
       developerEmail,
@@ -68,15 +68,15 @@ async function wipeAllData(client, { developerId, developerEmail, ipAddress, use
   // Refuse to commit if something protected disappeared or a core table remains.
   const check = await client.query(
     `SELECT
-       (SELECT COUNT(*)::int FROM users WHERE id = $1 AND role = 'developer') AS developer,
-       (SELECT COUNT(*)::int FROM users) AS users,
-       (SELECT COUNT(*)::int FROM tenants) AS tenants,
-       (SELECT COUNT(*)::int FROM organizations) AS organizations,
-       (SELECT COUNT(*)::int FROM trial_signups) AS trial_signups,
-       (SELECT COUNT(*)::int FROM analytics_visits) AS analytics_visits,
-       (SELECT COUNT(*)::int FROM regions) AS regions,
-       (SELECT COUNT(*)::int FROM settings) AS settings,
-       (SELECT COUNT(*)::int FROM audit_log) AS audit_log`,
+ (SELECT COUNT(*)::int FROM users WHERE id = $1 AND role = 'developer') AS developer,
+ (SELECT COUNT(*)::int FROM users) AS users,
+ (SELECT COUNT(*)::int FROM tenants) AS tenants,
+ (SELECT COUNT(*)::int FROM organizations) AS organizations,
+ (SELECT COUNT(*)::int FROM trial_signups) AS trial_signups,
+ (SELECT COUNT(*)::int FROM analytics_visits) AS analytics_visits,
+ (SELECT COUNT(*)::int FROM regions) AS regions,
+ (SELECT COUNT(*)::int FROM settings) AS settings,
+ (SELECT COUNT(*)::int FROM audit_log) AS audit_log`,
     [developerId]
   );
   const c = check.rows[0] || {};

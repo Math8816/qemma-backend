@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-//  🛠️ Admin maintenance — destructive platform operations
+// Admin maintenance — destructive platform operations
 //  Developer-only. Everything runs through the privileged pool.
 // ═══════════════════════════════════════════════════════════
 
@@ -99,9 +99,9 @@ function requireDeveloperMiddleware(req, res, next) {
 async function loadDeveloper(developerId) {
   const { rows } = await servicePool.query(
     `SELECT id, email, role, password_hash
-       FROM users
-      WHERE id = $1 AND role = 'developer'
-      LIMIT 1`,
+ FROM users
+ WHERE id = $1 AND role = 'developer'
+ LIMIT 1`,
     [developerId]
   );
   return rows[0] || null;
@@ -116,7 +116,7 @@ function maintenanceBusy(res, error = 'maintenance_in_progress') {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📊 Wipe
+// Wipe
 // ═══════════════════════════════════════════════════════════
 
 // GET /api/admin/maintenance/wipe-preview
@@ -199,7 +199,7 @@ router.post('/wipe', async (req, res) => {
       if (!persisted) {
         throw new Error('pre-wipe backup was not persisted');
       }
-      console.log(`💾 pre-wipe backup created: ${backup.id}`);
+      console.log(` pre-wipe backup created: ${backup.id}`);
 
       const client = await servicePool.connect();
       let transactionOpen = false;
@@ -209,8 +209,8 @@ router.post('/wipe', async (req, res) => {
 
         const current = await client.query(
           `SELECT id, email, role FROM users
-            WHERE id = $1 AND role = 'developer'
-            FOR UPDATE`,
+ WHERE id = $1 AND role = 'developer'
+ FOR UPDATE`,
           [developer.id]
         );
         if (current.rows.length === 0) {
@@ -268,7 +268,7 @@ router.post('/wipe', async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════
-//  💾 Platform backups (manual, scheduled, pre-wipe)
+// Platform backups (manual, scheduled, pre-wipe)
 // ═══════════════════════════════════════════════════════════
 
 // GET /api/admin/maintenance/backups

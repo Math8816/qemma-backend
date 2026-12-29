@@ -28,7 +28,7 @@ function computeMovement({ previousQty, changeAmount, entryType, allowNegative =
 
   if (newQty < 0 && change < 0 && !allowNegative) {
     const err = new Error(
-      `الكمية غير كافية — المتوفر: ${prev}, المطلوب: ${Math.abs(change)}`
+      `الكمية غير كافية — المتوفر:${prev}, المطلوب:${Math.abs(change)}`
     );
     err.statusCode = 409;
     err.code = 'insufficient_stock';

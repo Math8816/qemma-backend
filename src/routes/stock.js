@@ -1,8 +1,8 @@
 // ═══════════════════════════════════════════════
 //  src/routes/stock.js
 //  المخزون — stock + inventory_log + product_units
-//  ✅ inventory_log = المصدر الوحيد
-//  ✅ كل التعديلات تمر بـ recordMovement
+// inventory_log = المصدر الوحيد
+// كل التعديلات تمر بـ recordMovement
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -21,7 +21,7 @@ async function getStockRow(user, tenantId, productId, unitId) {
   const result = await queryAsUser(
     user,
     `SELECT id, quantity, min_quantity FROM stock
-     WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3 LIMIT 1`,
+ WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3 LIMIT 1`,
     [tenantId, productId, unitId]
   );
   return result.rows[0] || null;
@@ -36,33 +36,33 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         s.id,
-         s.product_id,
-         s.unit_id,
-         s.quantity,
-         s.min_quantity,
-         s.tenant_id,
-         s.organization_id,
-         s.updated_at,
-         p.name          AS product_name,
-         p.name          AS name,
-         u.name          AS unit_name,
-         p.category_id   AS category_id,
-         u.symbol        AS unit_symbol,
-         COALESCE(pu.cost, 0)             AS cost,
-         COALESCE(pu.retail_price, 0)     AS retail_price,
-         COALESCE(pu.retail_price, 0)     AS price,
-         COALESCE(pu.wholesale_price, 0)  AS wholesale_price,
-         pu.barcode                       AS barcode,
-         COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor,
-         floor(COALESCE(s.quantity, 0))   AS available
-       FROM stock s
-       LEFT JOIN products p ON p.id = s.product_id
-       LEFT JOIN units u ON u.id = s.unit_id
-       LEFT JOIN product_units pu
-         ON pu.product_id = s.product_id AND pu.unit_id = s.unit_id
-       ORDER BY p.name
-       LIMIT 500`
+ s.id,
+ s.product_id,
+ s.unit_id,
+ s.quantity,
+ s.min_quantity,
+ s.tenant_id,
+ s.organization_id,
+ s.updated_at,
+ p.name AS product_name,
+ p.name AS name,
+ u.name AS unit_name,
+ p.category_id AS category_id,
+ u.symbol AS unit_symbol,
+ COALESCE(pu.cost, 0) AS cost,
+ COALESCE(pu.retail_price, 0) AS retail_price,
+ COALESCE(pu.retail_price, 0) AS price,
+ COALESCE(pu.wholesale_price, 0) AS wholesale_price,
+ pu.barcode AS barcode,
+ COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor,
+ floor(COALESCE(s.quantity, 0)) AS available
+ FROM stock s
+ LEFT JOIN products p ON p.id = s.product_id
+ LEFT JOIN units u ON u.id = s.unit_id
+ LEFT JOIN product_units pu
+ ON pu.product_id = s.product_id AND pu.unit_id = s.unit_id
+ ORDER BY p.name
+ LIMIT 500`
     );
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
@@ -80,24 +80,24 @@ router.get('/rls/detailed', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         s.id AS stock_id,
-         s.product_id,
-         s.unit_id,
-         s.quantity,
-         s.min_quantity,
-         s.updated_at,
-         p.name AS product_name,
-         u.name AS unit_name,
-         u.symbol AS unit_symbol,
-         COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor
-       FROM stock s
-       LEFT JOIN products p ON p.id = s.product_id
-       LEFT JOIN units u ON u.id = s.unit_id
-       LEFT JOIN product_units pu
-         ON pu.product_id = s.product_id
-        AND pu.unit_id = s.unit_id
-        AND pu.tenant_id = s.tenant_id
-       ORDER BY p.name, u.name`
+ s.id AS stock_id,
+ s.product_id,
+ s.unit_id,
+ s.quantity,
+ s.min_quantity,
+ s.updated_at,
+ p.name AS product_name,
+ u.name AS unit_name,
+ u.symbol AS unit_symbol,
+ COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor
+ FROM stock s
+ LEFT JOIN products p ON p.id = s.product_id
+ LEFT JOIN units u ON u.id = s.unit_id
+ LEFT JOIN product_units pu
+ ON pu.product_id = s.product_id
+ AND pu.unit_id = s.unit_id
+ AND pu.tenant_id = s.tenant_id
+ ORDER BY p.name, u.name`
     );
 
     const grouped = {};
@@ -145,22 +145,22 @@ router.get('/rls/product/:productId', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         COALESCE(s.id, pu.id) AS id,
-         pu.product_id,
-         pu.unit_id,
-         COALESCE(s.quantity, pu.quantity, 0) AS quantity,
-         COALESCE(s.min_quantity, pu.min_quantity, 0) AS min_quantity,
-         pu.barcode, pu.cost, pu.wholesale_price, pu.retail_price,
-         pu.conversion_factor, u.is_base,
-         u.name AS unit_name, u.symbol AS unit_symbol,
-         p.name AS product_name
-       FROM product_units pu
-       LEFT JOIN stock s
-         ON s.product_id = pu.product_id AND s.unit_id = pu.unit_id
-       LEFT JOIN units u ON u.id = pu.unit_id
-       LEFT JOIN products p ON p.id = pu.product_id
-       WHERE pu.product_id = $1
-       ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at`,
+ COALESCE(s.id, pu.id) AS id,
+ pu.product_id,
+ pu.unit_id,
+ COALESCE(s.quantity, pu.quantity, 0) AS quantity,
+ COALESCE(s.min_quantity, pu.min_quantity, 0) AS min_quantity,
+ pu.barcode, pu.cost, pu.wholesale_price, pu.retail_price,
+ pu.conversion_factor, u.is_base,
+ u.name AS unit_name, u.symbol AS unit_symbol,
+ p.name AS product_name
+ FROM product_units pu
+ LEFT JOIN stock s
+ ON s.product_id = pu.product_id AND s.unit_id = pu.unit_id
+ LEFT JOIN units u ON u.id = pu.unit_id
+ LEFT JOIN products p ON p.id = pu.product_id
+ WHERE pu.product_id = $1
+ ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at`,
       [req.params.productId]
     );
     res.json({ ok: true, count: result.rows.length, data: result.rows });
@@ -179,21 +179,21 @@ router.get('/rls/low-stock', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         s.id, s.product_id, s.unit_id,
-         s.quantity, s.min_quantity,
-         p.name AS product_name,
-         p.name AS name,
-         u.name AS unit_name, u.symbol AS unit_symbol,
-         COALESCE(pu.cost, 0)         AS cost,
-         COALESCE(pu.retail_price, 0) AS retail_price,
-         COALESCE(pu.retail_price, 0) AS price
-       FROM stock s
-       LEFT JOIN products p ON p.id = s.product_id
-       LEFT JOIN units u ON u.id = s.unit_id
-       LEFT JOIN product_units pu
-         ON pu.product_id = s.product_id AND pu.unit_id = s.unit_id
-       WHERE s.quantity <= s.min_quantity
-       ORDER BY (s.min_quantity - s.quantity) DESC`
+ s.id, s.product_id, s.unit_id,
+ s.quantity, s.min_quantity,
+ p.name AS product_name,
+ p.name AS name,
+ u.name AS unit_name, u.symbol AS unit_symbol,
+ COALESCE(pu.cost, 0) AS cost,
+ COALESCE(pu.retail_price, 0) AS retail_price,
+ COALESCE(pu.retail_price, 0) AS price
+ FROM stock s
+ LEFT JOIN products p ON p.id = s.product_id
+ LEFT JOIN units u ON u.id = s.unit_id
+ LEFT JOIN product_units pu
+ ON pu.product_id = s.product_id AND pu.unit_id = s.unit_id
+ WHERE s.quantity <= s.min_quantity
+ ORDER BY (s.min_quantity - s.quantity) DESC`
     );
     res.json({ ok: true, count: result.rows.length, data: result.rows });
   } catch (err) {
@@ -224,19 +224,19 @@ router.get('/rls/log', optionalAuth, async (req, res) => {
 
     if (product_id) {
       params.push(product_id);
-      where += ` AND product_id = $${params.length}`;
+      where += `AND product_id = $${params.length}`;
     }
     if (finalEntryType) {
       params.push(finalEntryType);
-      where += ` AND entry_type = $${params.length}`;
+      where += `AND entry_type = $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      where += ` AND date >= $${params.length}`;
+      where += `AND date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      where += ` AND date <= $${params.length}`;
+      where += `AND date <= $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 1000));
@@ -244,14 +244,14 @@ router.get('/rls/log', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         il.*,
-         il.entry_type AS type,
-         p.name AS product_join_name
-       FROM inventory_log il
-       LEFT JOIN products p ON p.id = il.product_id
-       ${where}
-       ORDER BY il.created_at DESC
-       LIMIT $${params.length}`,
+ il.*,
+ il.entry_type AS type,
+ p.name AS product_join_name
+ FROM inventory_log il
+ LEFT JOIN products p ON p.id = il.product_id
+${where}
+ ORDER BY il.created_at DESC
+ LIMIT $${params.length}`,
       params
     );
 
@@ -264,7 +264,7 @@ router.get('/rls/log', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /api/stock/rls/verify-balance
-//  ✅ يقارن stock.quantity مع SUM(inventory_log.change_amount)
+// يقارن stock.quantity مع SUM(inventory_log.change_amount)
 // ═══════════════════════════════════════════════
 router.post('/rls/verify-balance', optionalAuth, async (req, res) => {
   try {
@@ -281,18 +281,18 @@ router.post('/rls/verify-balance', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT s.product_id, s.unit_id, s.quantity
-           FROM stock s
-           JOIN units u ON u.id = s.unit_id
-          WHERE s.tenant_id = $1 AND u.is_base = true`,
+ FROM stock s
+ JOIN units u ON u.id = s.unit_id
+ WHERE s.tenant_id = $1 AND u.is_base = true`,
         [tenantId]
       ),
       queryAsUser(
         user,
         `SELECT product_id,
-                SUM(COALESCE(base_quantity, change_amount)) AS base_amount
-           FROM inventory_log
-          WHERE tenant_id = $1
-          GROUP BY product_id`,
+ SUM(COALESCE(base_quantity, change_amount)) AS base_amount
+ FROM inventory_log
+ WHERE tenant_id = $1
+ GROUP BY product_id`,
         [tenantId]
       ),
     ]);
@@ -333,8 +333,8 @@ router.post('/rls/verify-balance', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /api/stock/rls/adjust
-//  ✅ تعديل يدوي — يستخدم recordMovement
-//  ✅ يقبل type أو entry_type
+// تعديل يدوي — يستخدم recordMovement
+// يقبل type أو entry_type
 // ═══════════════════════════════════════════════
 router.post('/rls/adjust', optionalAuth, async (req, res) => {
   const client = await pool.connect();
@@ -411,7 +411,7 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
 
     if (sendDbError(res, err)) return;
 
-    // ✅ Business errors
+    // Business errors
     if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
       return res.status(err.statusCode).json({
         ok: false,
@@ -429,7 +429,7 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /api/stock/rls/apply-invoice
-//  ✅ يستخدم recordMovement
+// يستخدم recordMovement
 // ═══════════════════════════════════════════════
 router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
   const client = await pool.connect();
@@ -511,7 +511,7 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /api/stock/rls/apply-return
-//  ✅ يستخدم recordMovement
+// يستخدم recordMovement
 // ═══════════════════════════════════════════════
 router.post('/rls/apply-return', optionalAuth, async (req, res) => {
   const client = await pool.connect();

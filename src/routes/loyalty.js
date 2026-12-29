@@ -1,17 +1,17 @@
 // ═══════════════════════════════════════════════════════════════
 //  src/routes/loyalty.js
-//  ⭐ نقاط الولاء — عمليات ذرّية (Atomic) بـ FOR UPDATE
+// نقاط الولاء — عمليات ذرّية (Atomic) بـ FOR UPDATE
 //
 //  POST /api/loyalty/earn        كسب نقاط (فاتورة أو يدوي)
 //  POST /api/loyalty/redeem      استبدال نقاط
 //  GET  /api/loyalty/points/:id  رصيد عميل + مستواه
 //  GET  /api/loyalty/transactions/:id  سجل حركات عميل (مُصفَّح)
 //
-//  ✅ معاملة واحدة (BEGIN/COMMIT) + قفل الصف ⇒ لا Lost Updates
-//  ✅ منع الرصيد السالب
-//  ✅ Idempotency: نفس invoice_id لا يُحتسب مرتين
-//  ✅ تحديث المستوى (bronze/silver/gold/platinum) بعد كل حركة
-//  ✅ RLS + Audit
+// معاملة واحدة (BEGIN/COMMIT) + قفل الصف ⇒ لا Lost Updates
+// منع الرصيد السالب
+// Idempotency: نفس invoice_id لا يُحتسب مرتين
+// تحديث المستوى (bronze/silver/gold/platinum) بعد كل حركة
+// RLS + Audit
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -23,7 +23,7 @@ const router = express.Router();
 router.use(auditMiddleware);
 
 // ═══════════════════════════════════════════════
-//  ⚙️ إعدادات (يجب أن تطابق src/config/loyalty.js)
+// إعدادات (يجب أن تطابق src/config/loyalty.js)
 // ═══════════════════════════════════════════════
 const CURRENCY_PER_POINT = 10;
 const POINT_REDEEM_VALUE = 0.01;
@@ -47,8 +47,8 @@ const computeTier = (totalEarned) => {
 };
 
 // ═══════════════════════════════════════════════
-//  🔐 تنفيذ استعلام داخل سياق RLS على نفس الاتصال
-//  ⚠️ إن كان queryAsUser في مشروعك يقبل client كوسيط رابع،
+// تنفيذ استعلام داخل سياق RLS على نفس الاتصال
+// إن كان queryAsUser في مشروعك يقبل client كوسيط رابع،
 //     استبدل runAs(user, ...) بـ queryAsUser(user, sql, params, client).
 // ═══════════════════════════════════════════════
 const runAs = async (client, user, sql, params = []) => {
@@ -94,7 +94,7 @@ router.get('/config', optionalAuth, (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 //  POST /api/loyalty/earn
 //  body: { customer_id, amount?, points?, invoice_id?, invoice_number?, source? }
-//  ⚠️ لا يمكن تمرير amount و points معًا — واحد منهما فقط.
+// لا يمكن تمرير amount و points معًا — واحد منهما فقط.
 // ═══════════════════════════════════════════════════════════════
 router.post('/earn', optionalAuth, async (req, res) => {
   if (!requireAuth(req, res)) return;
@@ -145,15 +145,15 @@ router.post('/earn', optionalAuth, async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    // 🔒 قفل صف النقاط (أو إنشاؤه)
+    // قفل صف النقاط (أو إنشاؤه)
     let row = (
       await runAs(
         client,
         user,
         `SELECT id, points, total_points_earned, tier
-           FROM loyalty_points
-          WHERE tenant_id = $1 AND customer_id = $2
-          FOR UPDATE`,
+ FROM loyalty_points
+ WHERE tenant_id = $1 AND customer_id = $2
+ FOR UPDATE`,
         [tenantId, customerId]
       )
     ).rows[0];
@@ -163,9 +163,9 @@ router.post('/earn', optionalAuth, async (req, res) => {
         client,
         user,
         `INSERT INTO loyalty_points
-           (tenant_id, customer_id, points, total_points_earned, tier, last_updated)
-         VALUES ($1, $2, 0, 0, 'bronze', NOW())
-         ON CONFLICT (tenant_id, customer_id) DO NOTHING`,
+ (tenant_id, customer_id, points, total_points_earned, tier, last_updated)
+ VALUES ($1, $2, 0, 0, 'bronze', NOW())
+ ON CONFLICT (tenant_id, customer_id) DO NOTHING`,
         [tenantId, customerId]
       );
 
@@ -174,9 +174,9 @@ router.post('/earn', optionalAuth, async (req, res) => {
           client,
           user,
           `SELECT id, points, total_points_earned, tier
-             FROM loyalty_points
-            WHERE tenant_id = $1 AND customer_id = $2
-            FOR UPDATE`,
+ FROM loyalty_points
+ WHERE tenant_id = $1 AND customer_id = $2
+ FOR UPDATE`,
           [tenantId, customerId]
         )
       ).rows[0];
@@ -187,14 +187,14 @@ router.post('/earn', optionalAuth, async (req, res) => {
       return res.status(500).json({ ok: false, error: 'points_row_error' });
     }
 
-    // ♻️ Idempotency: نفس الفاتورة لا تُحتسب مرتين
+    // Idempotency: نفس الفاتورة لا تُحتسب مرتين
     if (invoiceId) {
       const dup = await runAs(
         client,
         user,
         `SELECT id, points FROM loyalty_transactions
-          WHERE tenant_id = $1 AND invoice_id = $2 AND type = 'earn'
-          LIMIT 1`,
+ WHERE tenant_id = $1 AND invoice_id = $2 AND type = 'earn'
+ LIMIT 1`,
         [tenantId, invoiceId]
       );
       if (dup.rows.length > 0) {
@@ -220,8 +220,8 @@ router.post('/earn', optionalAuth, async (req, res) => {
       client,
       user,
       `UPDATE loyalty_points
-          SET points = $1, total_points_earned = $2, tier = $3, last_updated = NOW()
-        WHERE id = $4`,
+ SET points = $1, total_points_earned = $2, tier = $3, last_updated = NOW()
+ WHERE id = $4`,
       [nextPoints, nextEarned, tier, row.id]
     );
 
@@ -229,16 +229,16 @@ router.post('/earn', optionalAuth, async (req, res) => {
       client,
       user,
       `INSERT INTO loyalty_transactions
-         (tenant_id, customer_id, type, points, source, invoice_id, description, created_at)
-       VALUES ($1, $2, 'earn', $3, $4, $5, $6, NOW())
-       RETURNING id, created_at`,
+ (tenant_id, customer_id, type, points, source, invoice_id, description, created_at)
+ VALUES ($1, $2, 'earn', $3, $4, $5, $6, NOW())
+ RETURNING id, created_at`,
       [
         tenantId,
         customerId,
         computed,
         source,
         invoiceId,
-        description || `${computed}${invoiceNumber ? ` ${invoiceNumber}` : ''}`,
+        description || `${computed}${invoiceNumber ? `${invoiceNumber}` : ''}`,
       ]
     );
 
@@ -304,9 +304,9 @@ router.post('/redeem', optionalAuth, async (req, res) => {
         client,
         user,
         `SELECT id, points, total_points_earned, tier
-           FROM loyalty_points
-          WHERE tenant_id = $1 AND customer_id = $2
-          FOR UPDATE`,
+ FROM loyalty_points
+ WHERE tenant_id = $1 AND customer_id = $2
+ FOR UPDATE`,
         [tenantId, customerId]
       )
     ).rows[0];
@@ -323,7 +323,7 @@ router.post('/redeem', optionalAuth, async (req, res) => {
         ok: false,
         error: 'insufficient_points',
         available: current,
-        message: `الرصيد المتاح ${current} نقطة فقط`,
+        message: `الرصيد المتاح${current}نقطة فقط`,
       });
     }
 
@@ -336,8 +336,8 @@ router.post('/redeem', optionalAuth, async (req, res) => {
       client,
       user,
       `UPDATE loyalty_points
-          SET points = $1, tier = $2, last_updated = NOW()
-        WHERE id = $3`,
+ SET points = $1, tier = $2, last_updated = NOW()
+ WHERE id = $3`,
       [nextPoints, tier, row.id]
     );
 
@@ -345,15 +345,15 @@ router.post('/redeem', optionalAuth, async (req, res) => {
       client,
       user,
       `INSERT INTO loyalty_transactions
-         (tenant_id, customer_id, type, points, source, invoice_id, description, created_at)
-       VALUES ($1, $2, 'redeem', $3, 'pos', $4, $5, NOW())
-       RETURNING id`,
+ (tenant_id, customer_id, type, points, source, invoice_id, description, created_at)
+ VALUES ($1, $2, 'redeem', $3, 'pos', $4, $5, NOW())
+ RETURNING id`,
       [
         tenantId,
         customerId,
         -amount,
         invoiceId,
-        description || `استبدال ${amount} نقطة = ${value}`,
+        description || `استبدال${amount}نقطة =${value}`,
       ]
     );
 
@@ -398,8 +398,8 @@ router.get('/points/:customerId', optionalAuth, async (req, res) => {
       pool,
       user,
       `SELECT customer_id, points, total_points_earned, tier, last_updated
-         FROM loyalty_points
-        WHERE tenant_id = $1 AND customer_id = $2`,
+ FROM loyalty_points
+ WHERE tenant_id = $1 AND customer_id = $2`,
       [user.tenant_id, req.params.customerId]
     );
 
@@ -441,10 +441,10 @@ router.get('/transactions/:customerId', optionalAuth, async (req, res) => {
       pool,
       user,
       `SELECT id, type, points, source, invoice_id, description, created_at
-         FROM loyalty_transactions
-        WHERE tenant_id = $1 AND customer_id = $2
-        ORDER BY created_at DESC
-        LIMIT $3 OFFSET $4`,
+ FROM loyalty_transactions
+ WHERE tenant_id = $1 AND customer_id = $2
+ ORDER BY created_at DESC
+ LIMIT $3 OFFSET $4`,
       [user.tenant_id, req.params.customerId, limit, offset]
     );
 

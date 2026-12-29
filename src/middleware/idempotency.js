@@ -16,15 +16,15 @@ function idempotencyMiddleware(req, res, next) {
   // ═══ تحقق من وجود المفتاح مسبقاً ═══
   pool.query(
     `SELECT response_data, created_at
-     FROM idempotency_keys
-     WHERE key = $1 
-     AND user_id = $2
-     AND expires_at > NOW()`,
+ FROM idempotency_keys
+ WHERE key = $1 
+ AND user_id = $2
+ AND expires_at > NOW()`,
     [key, req.user.sub]
   ).then(({ rows }) => {
     if (rows.length > 0) {
       // ─── المفتاح موجود → أعد الرد الأصلي ───
-      console.log(`🔁 Idempotency hit: ${key}`);
+      console.log(` Idempotency hit: ${key}`);
       return res.status(200).json({
         ...rows[0].response_data,
         _idempotent: true,
@@ -39,14 +39,14 @@ function idempotencyMiddleware(req, res, next) {
       if (res.statusCode >= 200 && res.statusCode < 300) {
         pool.query(
           `INSERT INTO idempotency_keys
-           (key, user_id, tenant_id, endpoint, response_data)
-           VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (key) DO NOTHING`,
+ (key, user_id, tenant_id, endpoint, response_data)
+ VALUES ($1, $2, $3, $4, $5)
+ ON CONFLICT (key) DO NOTHING`,
           [
             key,
             req.user.sub,
             req.user.tenant_id || null,
-            `${req.method} ${req.path}`,
+            `${req.method}${req.path}`,
             JSON.stringify(data),
           ]
         ).catch(err => console.error('Idempotency save error:', err.message));
@@ -57,7 +57,7 @@ function idempotencyMiddleware(req, res, next) {
     next();
   }).catch(err => {
     console.error('Idempotency check error:', err.message);
-    next();   // ⚠️ لا نُفشل العملية الأساسية
+    next();   // لا نُفشل العملية الأساسية
   });
 }
 

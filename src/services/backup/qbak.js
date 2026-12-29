@@ -67,7 +67,7 @@ function getPrimaryKey() {
       if (!warnedInvalidKey) {
         warnedInvalidKey = true;
         console.warn(
-          '⚠️ BACKUP_ENCRYPTION_KEY is invalid; using the JWT_SECRET-derived fallback key: ' +
+          'BACKUP_ENCRYPTION_KEY is invalid; using the JWT_SECRET-derived fallback key:' +
             err.message
         );
       }
@@ -84,7 +84,7 @@ function getPrimaryKey() {
   if (!warnedFallback) {
     warnedFallback = true;
     console.warn(
-      '⚠️ Backup encryption is using a key derived from JWT_SECRET. ' +
+      'Backup encryption is using a key derived from JWT_SECRET.' +
         'Set a dedicated BACKUP_ENCRYPTION_KEY in production.'
     );
   }
@@ -188,7 +188,7 @@ async function decode(buffer) {
   const version = buffer[4];
   const flags = buffer[5];
   if (version !== VERSION) {
-    throw new Error(`Unsupported backup file version: ${version}`);
+    throw new Error(`Unsupported backup file version:${version}`);
   }
   if (flags !== FLAGS) {
     throw new Error('Unsupported backup file flags');
@@ -220,7 +220,7 @@ async function decode(buffer) {
 
   throw new Error(
     `Unable to decrypt backup file (wrong key or corrupted file${
-      lastError?.message ? `: ${lastError.message}` : ''
+      lastError?.message ? `:${lastError.message}` : ''
     })`
   );
 }

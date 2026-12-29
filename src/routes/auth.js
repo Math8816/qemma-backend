@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════
 //  src/routes/auth.js
 //  Auth API — Backend-Only (بدون Supabase)
-//  ✅ Login + 2FA + Invites + Context كامل
+// Login + 2FA + Invites + Context كامل
 // ═══════════════════════════════════════════════════════════
 
 require('dotenv').config();
@@ -32,14 +32,14 @@ const JWT_SECRET = process.env.JWT_SECRET || 'qemma-local-dev-secret';
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
 
 // ═══════════════════════════════════════════════════════════
-//  🧩 Helper — كلمة مرور تجريبية (Trial + 4 أرقام) — مثل Trial1234
+// Helper — كلمة مرور تجريبية (Trial + 4 أرقام) — مثل Trial1234
 // ═══════════════════════════════════════════════════════════
 function generateTrialPassword() {
   return `Trial${crypto.randomInt(1000, 10000)}`;
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🧩 Helper — بناء context كامل للمستخدم
+// Helper — بناء context كامل للمستخدم
 // ═══════════════════════════════════════════════════════════
 async function buildUserContext(user) {
   const context = {
@@ -67,8 +67,8 @@ async function buildUserContext(user) {
   if (isOrgRole && user.organization_id) {
     const { rows: orgRows } = await pool.query(
       `SELECT id, name, plan, is_active, subscription_status,
-              subscription_expires_at, max_branches, current_branches
-       FROM organizations WHERE id = $1`,
+ subscription_expires_at, max_branches, current_branches
+ FROM organizations WHERE id = $1`,
       [user.organization_id]
     );
 
@@ -86,15 +86,15 @@ async function buildUserContext(user) {
         current_branches: org.current_branches,
       };
 
-      // ⭐ لو Owner + Standard/Standard_Plus → اجلب HQ tenant
+      // لو Owner + Standard/Standard_Plus → اجلب HQ tenant
       if (
         ['owner', 'org_admin'].includes(user.role) &&
         !['premium', 'enterprise'].includes(context.plan)
       ) {
         const { rows: hqRows } = await pool.query(
           `SELECT tenant_id FROM branches
-           WHERE organization_id = $1 AND is_hq = true
-           LIMIT 1`,
+ WHERE organization_id = $1 AND is_hq = true
+ LIMIT 1`,
           [user.organization_id]
         );
         if (hqRows.length > 0) {
@@ -110,8 +110,8 @@ async function buildUserContext(user) {
   if (user.tenant_id) {
     const { rows: tenantRows } = await pool.query(
       `SELECT id, name, is_active, subscription_plan,
-              subscription_status, subscription_expires_at
-       FROM tenants WHERE id = $1`,
+ subscription_status, subscription_expires_at
+ FROM tenants WHERE id = $1`,
       [user.tenant_id]
     );
 
@@ -133,7 +133,7 @@ async function buildUserContext(user) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🧩 Helper — بناء user object نظيف
+// Helper — بناء user object نظيف
 // ═══════════════════════════════════════════════════════════
 function buildUserObject(user) {
   return {
@@ -153,7 +153,7 @@ function buildUserObject(user) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🧩 Helper — إصدار access_token
+// Helper — إصدار access_token
 // ═══════════════════════════════════════════════════════════
 function issueAccessToken(user) {
   return jwt.sign(
@@ -170,7 +170,7 @@ function issueAccessToken(user) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🧩 Helper — إصدار Refresh Token (يُحفظ في DB)
+// Helper — إصدار Refresh Token (يُحفظ في DB)
 // ═══════════════════════════════════════════════════════════
 async function issueRefreshToken(userId, req) {
   const token = crypto.randomBytes(64).toString('hex');
@@ -178,7 +178,7 @@ async function issueRefreshToken(userId, req) {
 
   await pool.query(
     `INSERT INTO refresh_tokens (user_id, token, expires_at, user_agent, ip_address)
-     VALUES ($1, $2, $3, $4, $5)`,
+ VALUES ($1, $2, $3, $4, $5)`,
     [
       userId,
       token,
@@ -192,7 +192,7 @@ async function issueRefreshToken(userId, req) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🧩 Helper — بناء استجابة موحّدة
+// Helper — بناء استجابة موحّدة
 // ═══════════════════════════════════════════════════════════
 async function buildAuthResponse(user, req) {
   const accessToken = issueAccessToken(user);
@@ -241,8 +241,8 @@ router.post('/token', validate(loginSchema), async (req, res) => {
     // ═══════════════════════════════════════════════════════
     const { rows: userRows } = await pool.query(
       `SELECT id, email, full_name, phone, role, tenant_id, organization_id,
-              password_hash, is_active, invite_status
-       FROM users WHERE email = $1`,
+ password_hash, is_active, invite_status
+ FROM users WHERE email = $1`,
       [normalizedEmail]
     );
 
@@ -273,12 +273,12 @@ router.post('/token', validate(loginSchema), async (req, res) => {
         });
       }
 
-      // ─── ✅ قبول الدعوة تلقائياً ───
+      // ─── قبول الدعوة تلقائياً ───
       if (user.invite_status === 'pending') {
         await pool.query(
           `UPDATE users
-           SET invite_status = 'accepted', last_login = NOW(), updated_at = NOW()
-           WHERE id = $1`,
+ SET invite_status = 'accepted', last_login = NOW(), updated_at = NOW()
+ WHERE id = $1`,
           [user.id]
         );
         user.invite_status = 'accepted';
@@ -313,7 +313,7 @@ router.post('/token', validate(loginSchema), async (req, res) => {
         });
       }
 
-      // ─── ✅ رد موحّد بدون 2FA ───
+      // ─── رد موحّد بدون 2FA ───
       const response = await buildAuthResponse(user, req);
       return res.json(response);
     }
@@ -323,7 +323,7 @@ router.post('/token', validate(loginSchema), async (req, res) => {
 // ═══════════════════════════════════════════════════════
 const { rows: trialRows } = await pool.query(
   `SELECT id, email, full_name, tenant_id, trial_ends_at, role, password_hash
-   FROM trial_signups WHERE email = $1`,
+ FROM trial_signups WHERE email = $1`,
   [normalizedEmail]
 );
 
@@ -443,7 +443,7 @@ if (trialRows.length > 0) {
 }
 
     // ═══════════════════════════════════════════════════════
-    //  3. ❌ لم يُعثر على المستخدم
+    // 3. لم يُعثر على المستخدم
     // ═══════════════════════════════════════════════════════
     return res.status(400).json({
       error: 'invalid_grant',
@@ -451,7 +451,7 @@ if (trialRows.length > 0) {
     });
 
   } catch (err) {
-    console.error('❌ Auth /token error:', err.message);
+    console.error('Auth /token error:', err.message);
     res.status(500).json({
       error: 'server_error',
       error_description: 'internal_error',
@@ -481,8 +481,8 @@ router.get('/session', async (req, res) => {
     // ─── 1. users ───
     const { rows: userRows } = await pool.query(
       `SELECT id, email, full_name, role, tenant_id, organization_id,
-              is_active, invite_status
-       FROM users WHERE id = $1`,
+ is_active, invite_status
+ FROM users WHERE id = $1`,
       [payload.sub]
     );
 
@@ -504,7 +504,7 @@ router.get('/session', async (req, res) => {
     // ─── 2. trial_signups ───
     const { rows: trialRows } = await pool.query(
       `SELECT id, email, full_name, tenant_id, trial_ends_at
-       FROM trial_signups WHERE id = $1`,
+ FROM trial_signups WHERE id = $1`,
       [payload.sub]
     );
 
@@ -585,11 +585,11 @@ router.get('/user', async (req, res) => {
     const payload = jwt.verify(token, JWT_SECRET);
     const { rows } = await pool.query(
       `SELECT u.id, u.email, u.full_name, u.phone, u.role,
-              u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.created_at,
-              t.name AS tenant_name
-       FROM users u
-       LEFT JOIN tenants t ON t.id = u.tenant_id
-       WHERE u.id = $1`,
+ u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.created_at,
+ t.name AS tenant_name
+ FROM users u
+ LEFT JOIN tenants t ON t.id = u.tenant_id
+ WHERE u.id = $1`,
       [payload.sub]
     );
     const { rows: trialRows } = await pool.query(
@@ -629,11 +629,11 @@ router.post('/token/refresh', async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at,
-              u.id AS uid, u.email, u.full_name, u.role,
-              u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.phone
-       FROM refresh_tokens rt
-       JOIN users u ON u.id = rt.user_id
-       WHERE rt.token = $1`,
+ u.id AS uid, u.email, u.full_name, u.role,
+ u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.phone
+ FROM refresh_tokens rt
+ JOIN users u ON u.id = rt.user_id
+ WHERE rt.token = $1`,
       [refresh_token]
     );
 
@@ -655,7 +655,7 @@ router.post('/token/refresh', async (req, res) => {
     // حسابات التجربة تُتحقق من trial_signups أولًا (المصدر الوحيد للصلاحية).
     const trialRes = await pool.query(
       `SELECT id, trial_ends_at FROM trial_signups
-        WHERE id = $1 OR email = $2 LIMIT 1`,
+ WHERE id = $1 OR email = $2 LIMIT 1`,
       [record.uid, record.email]
     );
     if (record.role === 'trial_store_admin' && !trialRes.rows.length) {
@@ -686,7 +686,7 @@ router.post('/token/refresh', async (req, res) => {
     const response = await buildAuthResponse(user, req);
     res.json(response);
   } catch (err) {
-    console.error('❌ Refresh error:', err.message);
+    console.error('Refresh error:', err.message);
     res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
@@ -714,7 +714,7 @@ router.post('/recover', validate(recoverSchema), async (req, res) => {
 
     if (rows.length > 0) {
       const user = rows[0];
-      // ✅ مولّد آمن تشفيريًا + تخزين الهاش فقط
+      // مولّد آمن تشفيريًا + تخزين الهاش فقط
       const code = String(crypto.randomInt(100000, 1000000));
       const codeHash = crypto.createHash('sha256').update(code).digest('hex');
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
@@ -726,31 +726,31 @@ router.post('/recover', validate(recoverSchema), async (req, res) => {
 
       await pool.query(
         `INSERT INTO password_resets (user_id, email, code, expires_at)
-         VALUES ($1, $2, $3, $4)`,
+ VALUES ($1, $2, $3, $4)`,
         [user.id, user.email, codeHash, expiresAt]
       );
 
-      // ✅ إرسال الكود بالبريد — لا يُطبع في السجلات أبدًا
+      // إرسال الكود بالبريد — لا يُطبع في السجلات أبدًا
       try {
         await sendEmail({
           to: user.email,
           subject: 'إعادة تعيين كلمة المرور — Qemma',
-          text: `رمز إعادة تعيين كلمة المرور: ${code}\nالرمز صالح لمدة 15 دقيقة ولا يجب مشاركته مع أي شخص.`,
+          text: `رمز إعادة تعيين كلمة المرور:${code}\nالرمز صالح لمدة 15 دقيقة ولا يجب مشاركته مع أي شخص.`,
           html: `<div dir="rtl" style="font-family:sans-serif">
-            <p>طلب إعادة تعيين كلمة المرور لحسابك في <b>Qemma</b>.</p>
-            <p>رمز التحقق:</p>
-            <p style="font-size:26px;letter-spacing:6px;font-weight:bold">${code}</p>
-            <p>الرمز صالح لمدة 15 دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة.</p>
-          </div>`,
+ <p>طلب إعادة تعيين كلمة المرور لحسابك في <b>Qemma</b>.</p>
+ <p>رمز التحقق:</p>
+ <p style="font-size:26px;letter-spacing:6px;font-weight:bold">${code}</p>
+ <p>الرمز صالح لمدة 15 دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة.</p>
+ </div>`,
         });
       } catch (mailErr) {
-        console.error('❌ Reset email failed:', mailErr.message);
+        console.error('Reset email failed:', mailErr.message);
       }
     }
 
     res.json({ message: 'If the email is registered, a reset code has been sent.' });
   } catch (err) {
-    console.error('❌ Recover error:', err.message);
+    console.error('Recover error:', err.message);
     res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
@@ -766,10 +766,10 @@ router.post('/verify', validate(verifySchema), async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT pr.id, pr.user_id, pr.code, pr.expires_at, pr.used_at, u.email
-       FROM password_resets pr
-       JOIN users u ON u.id = pr.user_id
-       WHERE pr.email = $1 AND pr.code = $2
-       ORDER BY pr.created_at DESC LIMIT 1`,
+ FROM password_resets pr
+ JOIN users u ON u.id = pr.user_id
+ WHERE pr.email = $1 AND pr.code = $2
+ ORDER BY pr.created_at DESC LIMIT 1`,
       [email.toLowerCase().trim(), codeHash]
     );
 
@@ -795,7 +795,7 @@ router.post('/verify', validate(verifySchema), async (req, res) => {
 
     res.json({ access_token: tempToken, token_type: 'bearer', message: 'Code verified.' });
   } catch (err) {
-    console.error('❌ Verify error:', err.message);
+    console.error('Verify error:', err.message);
     res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
@@ -825,19 +825,19 @@ router.put('/user', validate(updatePasswordSchema), async (req, res) => {
 
     const updateResult = await pool.query(
       `WITH updated_user AS (
-         UPDATE users
-            SET password_hash = $1, updated_at = NOW()
-          WHERE id = $2
-          RETURNING id, email, role
-       ),
-       updated_trial AS (
-         UPDATE trial_signups t
-            SET password_hash = $1, updated_at = NOW()
-           FROM updated_user u
-          WHERE t.id = u.id
-          RETURNING t.id
-       )
-       SELECT id, email, role FROM updated_user`,
+ UPDATE users
+ SET password_hash = $1, updated_at = NOW()
+ WHERE id = $2
+ RETURNING id, email, role
+ ),
+ updated_trial AS (
+ UPDATE trial_signups t
+ SET password_hash = $1, updated_at = NOW()
+ FROM updated_user u
+ WHERE t.id = u.id
+ RETURNING t.id
+ )
+ SELECT id, email, role FROM updated_user`,
       [passwordHash, payload.sub]
     );
 
@@ -856,14 +856,14 @@ router.put('/user', validate(updatePasswordSchema), async (req, res) => {
 
     res.json({ message: 'Password updated successfully.' });
   } catch (err) {
-    console.error('❌ PUT /user error:', err.message);
+    console.error('PUT /user error:', err.message);
     res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
 
 // ═══════════════════════════════════════════════════════════
 //  POST /auth/v1/2fa/verify-login — التحقق من 2FA أثناء Login
-//  ⭐ يستخدم TOTP الحقيقي + context كامل
+// يستخدم TOTP الحقيقي + context كامل
 // ═══════════════════════════════════════════════════════════
 router.post('/2fa/verify-login', async (req, res) => {
   try {
@@ -897,11 +897,11 @@ router.post('/2fa/verify-login', async (req, res) => {
     // جلب user + secret
     const { rows } = await pool.query(
       `SELECT u.id, u.email, u.full_name, u.role, u.tenant_id, u.organization_id,
-              u.is_active, u.invite_status,
-              tfa.secret, tfa.enabled
-       FROM users u
-       JOIN two_factor_auth tfa ON tfa.user_id = u.id
-       WHERE u.id = $1`,
+ u.is_active, u.invite_status,
+ tfa.secret, tfa.enabled
+ FROM users u
+ JOIN two_factor_auth tfa ON tfa.user_id = u.id
+ WHERE u.id = $1`,
       [payload.sub]
     );
 
@@ -944,13 +944,13 @@ router.post('/2fa/verify-login', async (req, res) => {
     // ═══ تحديث last_login + invite_status ═══
     await pool.query(
       `UPDATE users
-       SET last_login = NOW(),
-           invite_status = CASE
-             WHEN invite_status = 'pending' THEN 'accepted'
-             ELSE invite_status
-           END,
-           updated_at = NOW()
-       WHERE id = $1`,
+ SET last_login = NOW(),
+ invite_status = CASE
+ WHEN invite_status = 'pending' THEN 'accepted'
+ ELSE invite_status
+ END,
+ updated_at = NOW()
+ WHERE id = $1`,
       [user.id]
     );
 
@@ -958,7 +958,7 @@ router.post('/2fa/verify-login', async (req, res) => {
     const response = await buildAuthResponse(user, req);
     res.json(response);
   } catch (err) {
-    console.error('❌ 2FA verify-login error:', err.message);
+    console.error('2FA verify-login error:', err.message);
     res.status(500).json({
       error: 'server_error',
       error_description: 'internal_error',
@@ -979,7 +979,7 @@ router.post('/logout', async (req, res) => {
       const payload = jwt.verify(token, JWT_SECRET);
       await pool.query(
         `UPDATE refresh_tokens SET revoked_at = NOW()
-         WHERE user_id = $1 AND revoked_at IS NULL`,
+ WHERE user_id = $1 AND revoked_at IS NULL`,
         [payload.sub]
       );
     } catch {
@@ -1011,8 +1011,8 @@ router.post('/signup', validate(signupSchema), async (req, res) => {
     // ─── 2. التحقق من الدعوة في users ───
     const { rows: invited } = await pool.query(
       `SELECT id, email, full_name, role, tenant_id, organization_id, invite_status
-       FROM users
-       WHERE email = $1 AND invite_status = 'pending'`,
+ FROM users
+ WHERE email = $1 AND invite_status = 'pending'`,
       [normalizedEmail]
     );
 
@@ -1030,14 +1030,14 @@ router.post('/signup', validate(signupSchema), async (req, res) => {
 
     const { rows: updated } = await pool.query(
       `UPDATE users
-       SET password_hash = $1,
-           full_name = COALESCE($2, full_name),
-           invite_status = 'accepted',
-           is_active = true,
-           updated_at = NOW()
-       WHERE id = $3
-       RETURNING id, email, full_name, role, tenant_id, organization_id,
-                 is_active, invite_status`,
+ SET password_hash = $1,
+ full_name = COALESCE($2, full_name),
+ invite_status = 'accepted',
+ is_active = true,
+ updated_at = NOW()
+ WHERE id = $3
+ RETURNING id, email, full_name, role, tenant_id, organization_id,
+ is_active, invite_status`,
       [passwordHash, full_name || null, inv.id]
     );
 
@@ -1048,15 +1048,15 @@ router.post('/signup', validate(signupSchema), async (req, res) => {
     res.status(201).json(response);
 
   } catch (err) {
-    console.error('❌ Signup error:', err.message);
+    console.error('Signup error:', err.message);
     res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
   }
 });
 
 // ═══════════════════════════════════════════════════════════
 //  POST /auth/v1/trial-signup — تسجيل تجريبي 7 أيام
-//  ✅ كلمة مرور عشوائية Trial### — تُعرض مرة واحدة
-//  ✅ لا JWT — المستخدم يذهب لـ /login
+// كلمة مرور عشوائية Trial### — تُعرض مرة واحدة
+// لا JWT — المستخدم يذهب لـ /login
 // ═══════════════════════════════════════════════════════════
 router.post('/trial-signup', async (req, res) => {
   const client = await pool.connect();
@@ -1084,7 +1084,7 @@ router.post('/trial-signup', async (req, res) => {
       });
     }
 
-    // ═══ 🔒 فرض إعدادات المنصة (allowRegistration + maxStores) ═══
+    // ═══ فرض إعدادات المنصة (allowRegistration + maxStores) ═══
     const platform = await getPlatformSettings();
 
     if (!platform.allowRegistration) {
@@ -1145,12 +1145,12 @@ router.post('/trial-signup', async (req, res) => {
 
     const { rows: tenantRows } = await client.query(
       `INSERT INTO tenants
-        (name, email, phone, is_active, subscription_plan, subscription_status,
-         subscription_started_at, subscription_expires_at)
-       VALUES ($1, $2, $3, true, 'trial', 'active', NOW(), $4)
-       RETURNING id, name`,
+ (name, email, phone, is_active, subscription_plan, subscription_status,
+ subscription_started_at, subscription_expires_at)
+ VALUES ($1, $2, $3, true, 'trial', 'active', NOW(), $4)
+ RETURNING id, name`,
       [
-        store_name?.trim() || `محل ${full_name.trim()}`,
+        store_name?.trim() || `محل${full_name.trim()}`,
         normalizedEmail,
         phone || null,
         trialEndsAt,
@@ -1166,9 +1166,9 @@ router.post('/trial-signup', async (req, res) => {
 
     await client.query(
       `INSERT INTO trial_signups
-        (id, email, full_name, phone, tenant_id, tenant_name,
-         trial_started_at, trial_ends_at, role, is_active, password_hash)
-       VALUES ($1, $2, $3, $4, $5, $6, NOW(), $7, 'trial_store_admin', true, $8)`,
+ (id, email, full_name, phone, tenant_id, tenant_name,
+ trial_started_at, trial_ends_at, role, is_active, password_hash)
+ VALUES ($1, $2, $3, $4, $5, $6, NOW(), $7, 'trial_store_admin', true, $8)`,
       [
         trialId,
         normalizedEmail,
@@ -1184,9 +1184,9 @@ router.post('/trial-signup', async (req, res) => {
     // ═══ 3.1 صف users مرآة للعمليات (FK) — المصادقة تبقى من trial_signups ═══
     await client.query(
       `INSERT INTO users
-        (id, email, full_name, phone, role, tenant_id,
-         password_hash, is_active, invite_status)
-       VALUES ($1, $2, $3, $4, 'trial_store_admin', $5, $6, true, 'accepted')`,
+ (id, email, full_name, phone, role, tenant_id,
+ password_hash, is_active, invite_status)
+ VALUES ($1, $2, $3, $4, 'trial_store_admin', $5, $6, true, 'accepted')`,
       [
         trialId,
         normalizedEmail,
@@ -1204,7 +1204,7 @@ router.post('/trial-signup', async (req, res) => {
       await client.query('RELEASE SAVEPOINT trial_treasury');
     } catch (err) {
       await client.query('ROLLBACK TO SAVEPOINT trial_treasury').catch(() => {});
-      console.warn('⚠️ trial treasury create failed (non-fatal):', err.code, err.message);
+      console.warn('trial treasury create failed (non-fatal):', err.code, err.message);
     }
 
     await client.query('COMMIT');
@@ -1242,7 +1242,7 @@ router.post('/trial-signup', async (req, res) => {
     });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('❌ Trial signup error:', err.message);
+    console.error('Trial signup error:', err.message);
     res.status(500).json({
       error: 'server_error',
       error_description: 'internal_error',

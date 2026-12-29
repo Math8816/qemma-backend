@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════
 //  src/routes/periods.js
 //  الفترات المحاسبية — 9 endpoints
-//  ✅ يتوافق مع periodService.js (frontend)
+// يتوافق مع periodService.js (frontend)
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -14,16 +14,16 @@ const router = express.Router();
 router.use(auditMiddleware);
 
 // ═══════════════════════════════════════════════
-//  🧮 Helper: حساب snapshot للفترة
+// Helper: حساب snapshot للفترة
 // ═══════════════════════════════════════════════
 async function calculatePeriodSnapshot(user, tenantId, startDate, endDate) {
   // أ. الرصيد الافتتاحي (قبل بداية الفترة)
   const priorRes = await queryAsUser(
     user,
     `SELECT COALESCE(SUM(debit), 0)::numeric AS total_debit,
-            COALESCE(SUM(credit), 0)::numeric AS total_credit
-     FROM ledger_entries
-     WHERE tenant_id = $1 AND entry_date < $2`,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit
+ FROM ledger_entries
+ WHERE tenant_id = $1 AND entry_date < $2`,
     [tenantId, startDate]
   );
 
@@ -35,11 +35,11 @@ async function calculatePeriodSnapshot(user, tenantId, startDate, endDate) {
   const periodRes = await queryAsUser(
     user,
     `SELECT entry_type, account_type,
-            COALESCE(debit, 0)::numeric AS debit,
-            COALESCE(credit, 0)::numeric AS credit
-     FROM ledger_entries
-     WHERE tenant_id = $1
-       AND entry_date >= $2 AND entry_date <= $3`,
+ COALESCE(debit, 0)::numeric AS debit,
+ COALESCE(credit, 0)::numeric AS credit
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND entry_date >= $2 AND entry_date <= $3`,
     [tenantId, startDate, endDate]
   );
 
@@ -100,18 +100,18 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (status) {
       params.push(status);
-      where += ` AND status = $${params.length}`;
+      where += `AND status = $${params.length}`;
     }
     if (year) {
       params.push(parseInt(year));
-      where += ` AND fiscal_year = $${params.length}`;
+      where += `AND fiscal_year = $${params.length}`;
     }
 
     const result = await queryAsUser(
       user,
       `SELECT * FROM accounting_periods
-       ${where}
-       ORDER BY period_start DESC`,
+${where}
+ ORDER BY period_start DESC`,
       params
     );
 
@@ -165,8 +165,8 @@ router.get('/rls/:id/history', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT * FROM period_closing_log
-       WHERE period_id = $1 AND tenant_id = $2
-       ORDER BY action_at DESC`,
+ WHERE period_id = $1 AND tenant_id = $2
+ ORDER BY action_at DESC`,
       [req.params.id, tenantId]
     );
 
@@ -179,7 +179,7 @@ router.get('/rls/:id/history', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/periods/rls/check-lock
-//  ✅ فحص إذا كان تاريخ معين مقفولاً
+// فحص إذا كان تاريخ معين مقفولاً
 // ═══════════════════════════════════════════════
 router.get('/rls/check-lock', optionalAuth, async (req, res) => {
   try {
@@ -196,12 +196,12 @@ router.get('/rls/check-lock', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, period_start, period_end, status
-       FROM accounting_periods
-       WHERE tenant_id = $1
-         AND period_start <= $2
-         AND period_end >= $2
-         AND status IN ('closed', 'locked')
-       LIMIT 1`,
+ FROM accounting_periods
+ WHERE tenant_id = $1
+ AND period_start <= $2
+ AND period_end >= $2
+ AND status IN ('closed', 'locked')
+ LIMIT 1`,
       [tenantId, date]
     );
 
@@ -243,11 +243,11 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const dupRes = await queryAsUser(
       user,
       `SELECT id FROM accounting_periods
-       WHERE tenant_id = $1
-         AND period_type = $2
-         AND period_start = $3
-         AND period_end = $4
-       LIMIT 1`,
+ WHERE tenant_id = $1
+ AND period_type = $2
+ AND period_start = $3
+ AND period_end = $4
+ LIMIT 1`,
       [tenantId, periodType, periodStart, periodEnd]
     );
 
@@ -258,10 +258,10 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO accounting_periods
-        (tenant_id, organization_id, period_type, period_start, period_end,
-         fiscal_year, status)
-       VALUES ($1, $2, $3, $4, $5, $6, 'open')
-       RETURNING *`,
+ (tenant_id, organization_id, period_type, period_start, period_end,
+ fiscal_year, status)
+ VALUES ($1, $2, $3, $4, $5, $6, 'open')
+ RETURNING *`,
       [
         tenantId,
         organizationId,
@@ -278,8 +278,8 @@ router.post('/rls', optionalAuth, async (req, res) => {
     await queryAsUser(
       user,
       `INSERT INTO period_closing_log
-        (tenant_id, period_id, action, action_by, action_by_name, snapshot)
-       VALUES ($1, $2, 'create', $3, $4, '{}'::jsonb)`,
+ (tenant_id, period_id, action, action_by, action_by_name, snapshot)
+ VALUES ($1, $2, 'create', $3, $4, '{}'::jsonb)`,
       [tenantId, period.id, user.sub, user.email || null]
     );
 
@@ -323,7 +323,7 @@ router.post('/rls/:id/close', optionalAuth, async (req, res) => {
     // 1. جلب الفترة
     const periodRes = await client.query(
       `SELECT * FROM accounting_periods
-       WHERE id = $1 AND tenant_id = $2`,
+ WHERE id = $1 AND tenant_id = $2`,
       [req.params.id, tenantId]
     );
 
@@ -353,37 +353,37 @@ router.post('/rls/:id/close', optionalAuth, async (req, res) => {
     // 3. قفل الحركات
     await client.query(
       `UPDATE ledger_entries
-       SET is_locked = true,
-           locked_at = NOW(),
-           period_id = $1
-       WHERE tenant_id = $2
-         AND entry_date >= $3
-         AND entry_date <= $4
-         AND is_locked = false`,
+ SET is_locked = true,
+ locked_at = NOW(),
+ period_id = $1
+ WHERE tenant_id = $2
+ AND entry_date >= $3
+ AND entry_date <= $4
+ AND is_locked = false`,
       [req.params.id, tenantId, period.period_start, period.period_end]
     );
 
     // 4. تحديث الفترة
     await client.query(
       `UPDATE accounting_periods
-       SET status = 'closed',
-           closed_at = NOW(),
-           closed_by = $1,
-           closed_by_name = $2,
-           closed_notes = $3,
-           opening_balance = $4,
-           closing_balance = $5,
-           total_sales = $6,
-           total_purchases = $7,
-           total_returns = $8,
-           total_expenses = $9,
-           total_profit = $10,
-           total_entries = $11,
-           invoices_count = $12,
-           payments_count = $13,
-           returns_count = $14,
-           updated_at = NOW()
-       WHERE id = $15`,
+ SET status = 'closed',
+ closed_at = NOW(),
+ closed_by = $1,
+ closed_by_name = $2,
+ closed_notes = $3,
+ opening_balance = $4,
+ closing_balance = $5,
+ total_sales = $6,
+ total_purchases = $7,
+ total_returns = $8,
+ total_expenses = $9,
+ total_profit = $10,
+ total_entries = $11,
+ invoices_count = $12,
+ payments_count = $13,
+ returns_count = $14,
+ updated_at = NOW()
+ WHERE id = $15`,
       [
         user.sub,
         user.email || null,
@@ -406,8 +406,8 @@ router.post('/rls/:id/close', optionalAuth, async (req, res) => {
     // 5. سجل
     await client.query(
       `INSERT INTO period_closing_log
-        (tenant_id, period_id, action, action_by, action_by_name, snapshot, reason)
-       VALUES ($1, $2, 'close', $3, $4, $5, $6)`,
+ (tenant_id, period_id, action, action_by, action_by_name, snapshot, reason)
+ VALUES ($1, $2, 'close', $3, $4, $5, $6)`,
       [tenantId, req.params.id, user.sub, user.email || null, JSON.stringify(snapshot), notes]
     );
 
@@ -476,28 +476,28 @@ router.post('/rls/:id/reopen', optionalAuth, async (req, res) => {
     // فك قفل الحركات
     await client.query(
       `UPDATE ledger_entries
-       SET is_locked = false, locked_at = NULL
-       WHERE tenant_id = $1 AND period_id = $2`,
+ SET is_locked = false, locked_at = NULL
+ WHERE tenant_id = $1 AND period_id = $2`,
       [tenantId, req.params.id]
     );
 
     // تحديث الفترة
     await client.query(
       `UPDATE accounting_periods
-       SET status = 'open',
-           reopened_at = NOW(),
-           reopened_by = $1,
-           reopen_reason = $2,
-           updated_at = NOW()
-       WHERE id = $3`,
+ SET status = 'open',
+ reopened_at = NOW(),
+ reopened_by = $1,
+ reopen_reason = $2,
+ updated_at = NOW()
+ WHERE id = $3`,
       [user.sub, reason, req.params.id]
     );
 
     // سجل
     await client.query(
       `INSERT INTO period_closing_log
-        (tenant_id, period_id, action, action_by, action_by_name, reason)
-       VALUES ($1, $2, 'reopen', $3, $4, $5)`,
+ (tenant_id, period_id, action, action_by, action_by_name, reason)
+ VALUES ($1, $2, 'reopen', $3, $4, $5)`,
       [tenantId, req.params.id, user.sub, user.email || null, reason]
     );
 
@@ -546,19 +546,19 @@ router.post('/rls/:id/lock', optionalAuth, async (req, res) => {
     await queryAsUser(
       user,
       `UPDATE accounting_periods
-       SET status = 'locked',
-           locked_at = NOW(),
-           locked_by = $1,
-           updated_at = NOW()
-       WHERE id = $2 AND tenant_id = $3`,
+ SET status = 'locked',
+ locked_at = NOW(),
+ locked_by = $1,
+ updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
       [user.sub, req.params.id, tenantId]
     );
 
     await queryAsUser(
       user,
       `INSERT INTO period_closing_log
-        (tenant_id, period_id, action, action_by, action_by_name, snapshot)
-       VALUES ($1, $2, 'lock', $3, $4, '{}'::jsonb)`,
+ (tenant_id, period_id, action, action_by, action_by_name, snapshot)
+ VALUES ($1, $2, 'lock', $3, $4, '{}'::jsonb)`,
       [tenantId, req.params.id, user.sub, user.email || null]
     );
 

@@ -1,6 +1,6 @@
 // src/services/backup/adapters/db.adapter.js
 // ═══════════════════════════════════════════════════════════
-//  💾 DB Adapter — حفظ النسخ في PostgreSQL
+// DB Adapter — حفظ النسخ في PostgreSQL
 // ═══════════════════════════════════════════════════════════
 
 const zlib = require('zlib');
@@ -12,7 +12,7 @@ const qbak = require('../qbak');
 const gunzip = promisify(zlib.gunzip);
 
 // ═══════════════════════════════════════════════════════════
-//  💾 Save
+// Save
 // ═══════════════════════════════════════════════════════════
 async function saveWithDb(db, id, scopeType, scopeId, data, metadata = {}) {
   // 1. Build the encrypted .qbak container (gzip + AES-256-GCM).
@@ -24,12 +24,12 @@ async function saveWithDb(db, id, scopeType, scopeId, data, metadata = {}) {
   // 2. Insert
   const { rows } = await db.query(
     `INSERT INTO backups 
-     (id, scope_type, scope_id, tenant_id, organization_id,
-      data_compressed, size_bytes, size_compressed_bytes,
-      tables_count, records_count, created_by, created_by_email,
-      notes, version)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-     RETURNING id, created_at`,
+ (id, scope_type, scope_id, tenant_id, organization_id,
+ data_compressed, size_bytes, size_compressed_bytes,
+ tables_count, records_count, created_by, created_by_email,
+ notes, version)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+ RETURNING id, created_at`,
     [
       id,
       scopeType,
@@ -68,40 +68,40 @@ function savePrivileged(...args) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📋 List — يُرجع حقولاً موحدة
+// List — يُرجع حقولاً موحدة
 // ═══════════════════════════════════════════════════════════
 async function list(scopeType, scopeId) {
   const { rows } = await pool.query(
     `SELECT id, scope_type, scope_id, size_bytes, 
-            size_compressed_bytes, tables_count, records_count,
-            created_by_email, created_at, notes, version
-     FROM backups
-     WHERE scope_type = $1 AND scope_id = $2
-     ORDER BY created_at DESC`,
+ size_compressed_bytes, tables_count, records_count,
+ created_by_email, created_at, notes, version
+ FROM backups
+ WHERE scope_type = $1 AND scope_id = $2
+ ORDER BY created_at DESC`,
     [scopeType, scopeId]
   );
 
   return rows.map((r) => ({
     id: r.id,
-    name: `backup-${r.id}.qbak`,              // ⭐ name مُولَّد
+    name: `backup-${r.id}.qbak`,              // name مُولَّد
     scopeType: r.scope_type,
     scopeId: r.scope_id,
     sizeBytes: r.size_bytes,
-    size: r.size_bytes,                        // ⭐ alias
+    size: r.size_bytes,                        // alias
     sizeCompressed: r.size_compressed_bytes,
     tablesCount: r.tables_count,
     recordsCount: r.records_count,
     createdBy: r.created_by_email,
     createdAt: r.created_at,
-    created_at: r.created_at,                  // ⭐ alias
-    updated_at: r.created_at,                  // ⭐ alias
+    created_at: r.created_at,                  // alias
+    updated_at: r.created_at,                  // alias
     notes: r.notes,
     version: r.version,
   }));
 }
 
 // ═══════════════════════════════════════════════════════════
-//  ❓ Exists — آمن (لا يرمي)
+// Exists — آمن (لا يرمي)
 // ═══════════════════════════════════════════════════════════
 async function exists(id) {
   try {
@@ -112,7 +112,7 @@ async function exists(id) {
     );
     return rows.length > 0;
   } catch (err) {
-    // ⭐ UUID غير صالح → 22P02
+    // UUID غير صالح → 22P02
     if (err.code === '22P02') return false;
     console.error('exists error:', err.message);
     return false;
@@ -120,7 +120,7 @@ async function exists(id) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📖 Load — آمن
+// Load — آمن
 // ═══════════════════════════════════════════════════════════
 async function loadWithDb(db, id) {
   if (!id || id === 'undefined' || id === 'null') {
@@ -131,8 +131,8 @@ async function loadWithDb(db, id) {
   try {
     const res = await db.query(
       `SELECT data_compressed, size_bytes, tables_count, 
-              records_count, created_at, version
-       FROM backups WHERE id = $1`,
+ records_count, created_at, version
+ FROM backups WHERE id = $1`,
       [id]
     );
     rows = res.rows;
@@ -183,7 +183,7 @@ function loadPrivileged(id) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📤 Export — ملف .qbak مشفر ومنضغط
+// Export — ملف.qbak مشفر ومنضغط
 // ═══════════════════════════════════════════════════════════
 async function exportFile(id) {
   if (!id || id === 'undefined' || id === 'null') {
@@ -214,7 +214,7 @@ async function exportFile(id) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🗑️ Remove — آمن
+// Remove — آمن
 // ═══════════════════════════════════════════════════════════
 async function remove(id) {
   if (!id || id === 'undefined' || id === 'null') {
@@ -234,17 +234,17 @@ async function remove(id) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🧹 Cleanup (احتفظ بأحدث N)
+// Cleanup (احتفظ بأحدث N)
 // ═══════════════════════════════════════════════════════════
 async function cleanupWithDb(db, scopeType, scopeId, keepCount = 10) {
   const { rowCount } = await db.query(
     `DELETE FROM backups
-     WHERE id IN (
-       SELECT id FROM backups
-       WHERE scope_type = $1 AND scope_id = $2
-       ORDER BY created_at DESC
-       OFFSET $3
-     )`,
+ WHERE id IN (
+ SELECT id FROM backups
+ WHERE scope_type = $1 AND scope_id = $2
+ ORDER BY created_at DESC
+ OFFSET $3
+ )`,
     [scopeType, scopeId, keepCount]
   );
   return { deleted: rowCount };
@@ -276,16 +276,16 @@ async function encryptLegacyBackups() {
       const file = await qbak.encode(data);
       await servicePool.query(
         `UPDATE backups
-            SET data_compressed = $1,
-                size_compressed_bytes = $2
-          WHERE id = $3`,
+ SET data_compressed = $1,
+ size_compressed_bytes = $2
+ WHERE id = $3`,
         [file.toString('base64'), file.length, row.id]
       );
       migrated++;
     } catch (err) {
       failed++;
       console.error(
-        `⚠️ Failed to encrypt legacy backup ${row.id}:`,
+        ` Failed to encrypt legacy backup ${row.id}:`,
         err.message
       );
     }
@@ -295,7 +295,7 @@ async function encryptLegacyBackups() {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🔎 Scope Of — لعمليات التحقق من الملكية
+// Scope Of — لعمليات التحقق من الملكية
 // ═══════════════════════════════════════════════════════════
 async function scopeOf(id) {
   try {

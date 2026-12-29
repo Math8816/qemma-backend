@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════
 //  src/routes/storage.js
 //  Storage API — رفع/تنزيل/حذف/قائمة + backup
-//  ✅ كل عمليات القراءة/الحذف محمية بالمصادقة والملكية
+// كل عمليات القراءة/الحذف محمية بالمصادقة والملكية
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -126,9 +126,9 @@ router.post(
 
       const { rows } = await pool.query(
         `INSERT INTO storage.objects
-         (bucket_id, name, owner, size, mime_type, metadata)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, bucket_id, name, size, mime_type, created_at`,
+ (bucket_id, name, owner, size, mime_type, metadata)
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING id, bucket_id, name, size, mime_type, created_at`,
         [
           bucket,
           fileName,
@@ -155,7 +155,7 @@ router.post(
 
 // ═══════════════════════════════════════════════
 //  GET /storage/v1/object/:bucket/* — تنزيل
-//  ⚠️ الملفات في bucket خاص تتطلب ملكية
+// الملفات في bucket خاص تتطلب ملكية
 // ═══════════════════════════════════════════════
 router.get('/object/:bucket/*', optionalAuth, async (req, res) => {
   try {
@@ -171,7 +171,7 @@ router.get('/object/:bucket/*', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'bucket_not_found' });
     }
 
-    // ✅ التحقق قبل البحث في قاعدة البيانات حتى لا نكشف وجود الملف
+    // التحقق قبل البحث في قاعدة البيانات حتى لا نكشف وجود الملف
     if (!bucketRow.public && !req.user?.sub) {
       return res.status(401).json({ ok: false, error: 'authentication_required' });
     }
@@ -203,7 +203,7 @@ router.get('/object/:bucket/*', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  DELETE /storage/v1/object/:bucket/* — حذف
-//  ✅ يتحقق من السجل ومن الملكية قبل لمس القرص
+// يتحقق من السجل ومن الملكية قبل لمس القرص
 // ═══════════════════════════════════════════════
 router.delete('/object/:bucket/*', requireAuth, async (req, res) => {
   try {
@@ -257,12 +257,12 @@ router.get('/list/:bucket', requireAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT id, name, size, mime_type, owner, created_at
-       FROM storage.objects
-       WHERE bucket_id = $1
-         AND name LIKE $2
-         AND ($3::boolean OR owner = $4)
-       ORDER BY created_at DESC
-       LIMIT 100`,
+ FROM storage.objects
+ WHERE bucket_id = $1
+ AND name LIKE $2
+ AND ($3::boolean OR owner = $4)
+ ORDER BY created_at DESC
+ LIMIT 100`,
       [bucket, `${prefix}%`, isDev, req.user.sub]
     );
 
@@ -283,7 +283,7 @@ router.get('/list/:bucket', requireAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /storage/v1/backup/create
-//  ⚠️ developer فقط — ويكتب على قرص الخادم
+// developer فقط — ويكتب على قرص الخادم
 //  (على منصات ذات قرص مؤقت مثل Render تُفقد الملفات عند النشر)
 // ═══════════════════════════════════════════════
 router.post('/backup/create', requireAuth, requireRole('developer'), async (req, res) => {
@@ -298,7 +298,7 @@ router.post('/backup/create', requireAuth, requireRole('developer'), async (req,
     fs.mkdirSync(backupDir, { recursive: true });
     const tmpPath = path.join(backupDir, fileName);
 
-    const cmd = `"${PG_DUMP}" -U ${process.env.DB_USER} -h ${process.env.DB_HOST} -p ${process.env.DB_PORT} -d ${process.env.DB_NAME} -f "${tmpPath}" --no-owner --no-privileges`;
+    const cmd = `"${PG_DUMP}" -U${process.env.DB_USER}-h${process.env.DB_HOST}-p${process.env.DB_PORT}-d${process.env.DB_NAME}-f "${tmpPath}" --no-owner --no-privileges`;
 
     await execAsync(cmd, {
       env: { ...process.env, PGPASSWORD: process.env.DB_PASSWORD },
@@ -309,9 +309,9 @@ router.post('/backup/create', requireAuth, requireRole('developer'), async (req,
 
     const { rows } = await pool.query(
       `INSERT INTO storage.objects
-       (bucket_id, name, owner, size, mime_type, metadata)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, name, size, created_at`,
+ (bucket_id, name, owner, size, mime_type, metadata)
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING id, name, size, created_at`,
       [
         'backups',
         fileName,

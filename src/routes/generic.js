@@ -1,12 +1,12 @@
 // ═══════════════════════════════════════════════
 //  src/routes/generic.js
 //  Generic CRUD — يدعم صيغتي الفلترة
-//  ✅ مباشر: ?tenant_id=xxx
-//  ✅ QueryBuilder: ?filter[0][op]=eq&filter[0][col]=tenant_id&filter[0][val]=xxx
+// مباشر:?tenant_id=xxx
+// QueryBuilder:?filter[0][op]=eq&filter[0][col]=tenant_id&filter[0][val]=xxx
 //
-//  🔧 تعديلات إصلاح الإعدادات:
-//  ✅ admin_settings: كتابة للمطوّر فقط (بدل حظر كامل)
-//  ✅ tenants: استثناء حقل logo فقط لمستأجر المستخدم
+// تعديلات إصلاح الإعدادات:
+// admin_settings: كتابة للمطوّر فقط (بدل حظر كامل)
+// tenants: استثناء حقل logo فقط لمستأجر المستخدم
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -101,14 +101,14 @@ function isTableAllowed(table) {
 }
 
 // ═══════════════════════════════════════════════
-//  🔐 حماية الكتابة عبر /generic
+// حماية الكتابة عبر /generic
 //  - منع الجداول الحساسة
 //  - منع أسماء أعمدة غير صالحة (SQL identifier injection)
 //  - منع الحقول الحساسة (role / tenant_id / ...)
 // ═══════════════════════════════════════════════
 const IDENT_RE = /^[a-z_][a-z0-9_]{0,62}$/;
 
-// ⚠️ settings / admin_settings: الكتابة عبر /api/settings فقط (المرحلة 4)
+// settings / admin_settings: الكتابة عبر /api/settings فقط (المرحلة 4)
 //    القراءة (GET) تبقى مسموحة للتوافق مع Navbar وغيره.
 const WRITE_BLOCKED_TABLES = new Set([
   'users',
@@ -148,7 +148,7 @@ function prepareWrite(user, table, rawRow) {
     };
   }
 
-  // 🔐 إعدادات المنصة: للمطوّر فقط
+  // إعدادات المنصة: للمطوّر فقط
   if (table === 'admin_settings' && user?.role !== 'developer') {
     return {
       error: {
@@ -175,7 +175,7 @@ function prepareWrite(user, table, rawRow) {
       return {
         error: {
           status: 400,
-          body: { ok: false, error: 'invalid_column', message: `اسم عمود غير صالح: ${key}` },
+          body: { ok: false, error: 'invalid_column', message: `اسم عمود غير صالح:${key}` },
         },
       };
     }
@@ -184,7 +184,7 @@ function prepareWrite(user, table, rawRow) {
       return {
         error: {
           status: 403,
-          body: { ok: false, error: 'protected_column', message: `لا يمكن تعديل الحقل: ${key}` },
+          body: { ok: false, error: 'protected_column', message: `لا يمكن تعديل الحقل:${key}` },
         },
       };
     }
@@ -226,7 +226,7 @@ function invalidFilter(field) {
       body: {
         ok: false,
         error: 'invalid_filter',
-        message: `قيمة غير صالحة للفلتر: ${field}`,
+        message: `قيمة غير صالحة للفلتر:${field}`,
       },
     },
   };
@@ -254,7 +254,7 @@ function parseFilters(query) {
         return;
       }
       params.push(query[f]);
-      where.push(`${f} = $${params.length}`);
+      where.push(`${f}= $${params.length}`);
     }
   });
 
@@ -286,27 +286,27 @@ function parseFilters(query) {
       switch (op) {
         case 'eq':
           params.push(parsed);
-          where.push(`${col} = $${params.length}`);
+          where.push(`${col}= $${params.length}`);
           break;
         case 'neq':
           params.push(parsed);
-          where.push(`${col} != $${params.length}`);
+          where.push(`${col}!= $${params.length}`);
           break;
         case 'gt':
           params.push(parsed);
-          where.push(`${col} > $${params.length}`);
+          where.push(`${col}> $${params.length}`);
           break;
         case 'gte':
           params.push(parsed);
-          where.push(`${col} >= $${params.length}`);
+          where.push(`${col}>= $${params.length}`);
           break;
         case 'lt':
           params.push(parsed);
-          where.push(`${col} < $${params.length}`);
+          where.push(`${col}< $${params.length}`);
           break;
         case 'lte':
           params.push(parsed);
-          where.push(`${col} <= $${params.length}`);
+          where.push(`${col}<= $${params.length}`);
           break;
         case 'in':
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -314,17 +314,17 @@ function parseFilters(query) {
               params.push(v);
               return `$${params.length}`;
             });
-            where.push(`${col} IN (${ph.join(',')})`);
+            where.push(`${col}IN (${ph.join(',')})`);
           }
           break;
         case 'is':
-          if (parsed === null) where.push(`${col} IS NULL`);
-          else if (parsed === true) where.push(`${col} = true`);
-          else if (parsed === false) where.push(`${col} = false`);
+          if (parsed === null) where.push(`${col}IS NULL`);
+          else if (parsed === true) where.push(`${col}= true`);
+          else if (parsed === false) where.push(`${col}= false`);
           break;
         case 'not.eq':
           params.push(parsed);
-          where.push(`${col} != $${params.length}`);
+          where.push(`${col}!= $${params.length}`);
           break;
         case 'not.in':
           if (Array.isArray(parsed) && parsed.length > 0) {
@@ -332,11 +332,11 @@ function parseFilters(query) {
               params.push(v);
               return `$${params.length}`;
             });
-            where.push(`${col} NOT IN (${ph.join(',')})`);
+            where.push(`${col}NOT IN (${ph.join(',')})`);
           }
           break;
         case 'not.is':
-          if (parsed === null) where.push(`${col} IS NOT NULL`);
+          if (parsed === null) where.push(`${col}IS NOT NULL`);
           break;
       }
     });
@@ -424,7 +424,7 @@ router.get('/:table', optionalAuth, async (req, res) => {
       const searchFields = SEARCHABLE_FIELDS[table] || ['name'];
       const conditions = searchFields.map((f) => {
         params.push(`%${search}%`);
-        return `${f} ILIKE $${params.length}`;
+        return `${f}ILIKE $${params.length}`;
       });
       where.push(`(${conditions.join(' OR ')})`);
     }
@@ -437,7 +437,7 @@ router.get('/:table', optionalAuth, async (req, res) => {
     // ─── Count ───
     const countRes = await queryAsUser(
       user,
-      `SELECT COUNT(*)::int AS total FROM ${table}${whereClause}`,
+      `SELECT COUNT(*)::int AS total FROM${table}${whereClause}`,
       params
     );
     const total = countRes.rows[0]?.total || 0;
@@ -446,11 +446,11 @@ router.get('/:table', optionalAuth, async (req, res) => {
     const dataParams = [...params, limit, offset];
     const dataRes = await queryAsUser(
       user,
-      `SELECT * FROM ${table}
-       ${whereClause}
-       ORDER BY ${sortCol} ${sortDir}
-       LIMIT $${dataParams.length - 1}
-       OFFSET $${dataParams.length}`,
+      `SELECT * FROM${table}
+${whereClause}
+ ORDER BY${sortCol}${sortDir}
+ LIMIT $${dataParams.length - 1}
+ OFFSET $${dataParams.length}`,
       dataParams
     );
 
@@ -490,7 +490,7 @@ router.get('/:table/:id', optionalAuth, async (req, res) => {
     const user = req.user || { sub: null };
     const result = await queryAsUser(
       user,
-      `SELECT * FROM ${table} WHERE id = $1`,
+      `SELECT * FROM${table}WHERE id = $1`,
       [id]
     );
 
@@ -506,7 +506,7 @@ router.get('/:table/:id', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /api/generic/:table
-//  ✅ يدعم كائن واحد أو مصفوفة (لـ QueryBuilder.insert)
+// يدعم كائن واحد أو مصفوفة (لـ QueryBuilder.insert)
 // ═══════════════════════════════════════════════
 router.post('/:table', optionalAuth, async (req, res) => {
   try {
@@ -520,7 +520,7 @@ router.post('/:table', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    // ✅ يقبل مصفوفة أو كائن
+    // يقبل مصفوفة أو كائن
     const rows = Array.isArray(req.body) ? req.body : [req.body];
 
     if (rows.length === 0) {
@@ -554,9 +554,9 @@ router.post('/:table', optionalAuth, async (req, res) => {
 
       const result = await queryAsUser(
         user,
-        `INSERT INTO ${table} (${fields.join(', ')})
-         VALUES (${placeholders})
-         RETURNING *`,
+        `INSERT INTO${table}(${fields.join(', ')})
+ VALUES (${placeholders})
+ RETURNING *`,
         values
       );
       inserted.push(result.rows[0]);
@@ -569,7 +569,7 @@ router.post('/:table', optionalAuth, async (req, res) => {
       newData: inserted,
     });
 
-    // ⭐ Auto-sync: product_units → inventory_log + stock (عبر recordMovement حتى تُحوَّل الوحدة إلى الأساس)
+    // Auto-sync: product_units → inventory_log + stock (عبر recordMovement حتى تُحوَّل الوحدة إلى الأساس)
     if (table === 'product_units') {
       for (const row of inserted) {
         const qty = Number(row.quantity) || 0;
@@ -584,21 +584,21 @@ router.post('/:table', optionalAuth, async (req, res) => {
           await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
           await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
 
-          // 1️⃣ جلب اسم المنتج
+          // 1 جلب اسم المنتج
           const pRes = await client.query(
             `SELECT name FROM products WHERE id = $1`,
             [row.product_id]
           );
           const productName = pRes.rows[0]?.name || null;
 
-          // 2️⃣ جلب اسم الوحدة
+          // 2 جلب اسم الوحدة
           const uRes = await client.query(
             `SELECT name FROM units WHERE id = $1`,
             [row.unit_id]
           );
           const unitName = uRes.rows[0]?.name || null;
 
-          // 3️⃣ تسجيل رصيد افتتاحي مع التحويل الصحيح إلى وحدة الأساس
+          // 3 تسجيل رصيد افتتاحي مع التحويل الصحيح إلى وحدة الأساس
           await recordMovement(client, {
             tenantId,
             organizationId: row.organization_id || user.organization_id || null,
@@ -613,34 +613,34 @@ router.post('/:table', optionalAuth, async (req, res) => {
             createdByName: user.email,
           });
 
-          // 4️⃣ ضمان وجود صف stock لكل وحدات المنتج وبقيمها المشتقة الجديدة
+          // 4 ضمان وجود صف stock لكل وحدات المنتج وبقيمها المشتقة الجديدة
           await client.query(
             `INSERT INTO stock
-              (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
-             SELECT pu.tenant_id, pu.organization_id, pu.product_id, pu.unit_id,
-                    pu.quantity, COALESCE(pu.min_quantity, 0)
-               FROM product_units pu
-              WHERE pu.tenant_id = $1 AND pu.product_id = $2
-             ON CONFLICT (tenant_id, product_id, unit_id)
-             DO UPDATE SET
-               quantity = EXCLUDED.quantity,
-               min_quantity = EXCLUDED.min_quantity,
-               updated_at = NOW()`,
+ (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
+ SELECT pu.tenant_id, pu.organization_id, pu.product_id, pu.unit_id,
+ pu.quantity, COALESCE(pu.min_quantity, 0)
+ FROM product_units pu
+ WHERE pu.tenant_id = $1 AND pu.product_id = $2
+ ON CONFLICT (tenant_id, product_id, unit_id)
+ DO UPDATE SET
+ quantity = EXCLUDED.quantity,
+ min_quantity = EXCLUDED.min_quantity,
+ updated_at = NOW()`,
             [tenantId, row.product_id]
           );
 
           await client.query('COMMIT');
-          console.log(`✅ Auto-sync product_unit → stock: ${row.product_id}`);
+          console.log(` Auto-sync product_unit stock: ${row.product_id}`);
         } catch (syncErr) {
           await client.query('ROLLBACK');
-          console.error('⚠️ Auto-sync failed (non-fatal):', syncErr.message);
+          console.error('Auto-sync failed (non-fatal):', syncErr.message);
         } finally {
           client.release();
         }
       }
     }
 
-    // ✅ إذا كان المُدخل كائنًا، أعِد كائنًا
+    // إذا كان المُدخل كائنًا، أعِد كائنًا
     const responseData = Array.isArray(req.body) ? inserted : inserted[0];
     res.status(201).json({ ok: true, table, data: responseData });
   } catch (err) {
@@ -664,7 +664,7 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    // 🖼️ استثناء: شعار المتجر فقط (الصلاحية النهائية داخل set_tenant_logo)
+    // استثناء: شعار المتجر فقط (الصلاحية النهائية داخل set_tenant_logo)
     if (table === 'tenants') {
       const bodyKeys = Object.keys(req.body || {});
       const logoOnly = bodyKeys.length > 0 && bodyKeys.every((k) => k === 'logo');
@@ -729,16 +729,16 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
 
     const fields = Object.keys(data);
     const values = Object.values(data);
-    const setClause = fields.map((f, i) => `${f} = $${i + 1}`).join(', ');
+    const setClause = fields.map((f, i) => `${f}= $${i + 1}`).join(', ');
 
     values.push(id);
 
     const result = await queryAsUser(
       user,
-      `UPDATE ${table}
-       SET ${setClause}
-       WHERE id = $${values.length}
-       RETURNING *`,
+      `UPDATE${table}
+ SET${setClause}
+ WHERE id = $${values.length}
+ RETURNING *`,
       values
     );
 
@@ -779,14 +779,14 @@ router.delete('/:table/:id', optionalAuth, async (req, res) => {
       return res.status(403).json({ ok: false, error: 'write_not_allowed' });
     }
 
-    // 🔐 إعدادات المنصة: الحذف للمطوّر فقط
+    // إعدادات المنصة: الحذف للمطوّر فقط
     if (table === 'admin_settings' && user.role !== 'developer') {
       return res.status(403).json({ ok: false, error: 'forbidden_table' });
     }
 
     const result = await queryAsUser(
       user,
-      `DELETE FROM ${table} WHERE id = $1 RETURNING *`,
+      `DELETE FROM${table}WHERE id = $1 RETURNING *`,
       [id]
     );
 

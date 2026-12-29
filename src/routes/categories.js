@@ -25,10 +25,10 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, description, color, is_active,
-              tenant_id, organization_id, created_at, updated_at
-       FROM categories
-       ORDER BY name
-       LIMIT 200`
+ tenant_id, organization_id, created_at, updated_at
+ FROM categories
+ ORDER BY name
+ LIMIT 200`
     );
 
     res.json({
@@ -45,7 +45,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/categories/rls/active — النشطة فقط (مع RLS)
-//  ⚠️ يجب أن يكون قبل /:id
+// يجب أن يكون قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/active', optionalAuth, async (req, res) => {
   try {
@@ -54,10 +54,10 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, description, color, is_active,
-              tenant_id, organization_id
-       FROM categories
-       WHERE is_active = true
-       ORDER BY name`
+ tenant_id, organization_id
+ FROM categories
+ WHERE is_active = true
+ ORDER BY name`
     );
 
     res.json({
@@ -100,9 +100,9 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO categories
-         (name, description, color, is_active, tenant_id, organization_id)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
+ (name, description, color, is_active, tenant_id, organization_id)
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING *`,
       [
         name.trim(),
         description || null,
@@ -152,10 +152,10 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE categories
-       SET name = $1, description = $2, color = $3,
-           is_active = $4, updated_at = NOW()
-       WHERE id = $5
-       RETURNING *`,
+ SET name = $1, description = $2, color = $3,
+ is_active = $4, updated_at = NOW()
+ WHERE id = $5
+ RETURNING *`,
       [
         name.trim(),
         description || null,
@@ -186,7 +186,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  DELETE /api/categories/rls/:id — حذف (مع RLS)
-//  ⚠️ منع الحذف إن كان هناك منتجات مرتبطة
+// منع الحذف إن كان هناك منتجات مرتبطة
 // ═══════════════════════════════════════════════
 router.delete('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -207,7 +207,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     if (productCount > 0) {
       return res.status(409).json({
         ok: false,
-        error: `لا يمكن حذف هذا التصنيف لأنه مرتبط بـ ${productCount} منتج`,
+        error: `لا يمكن حذف هذا التصنيف لأنه مرتبط بـ${productCount}منتج`,
       });
     }
 

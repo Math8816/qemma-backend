@@ -1,6 +1,6 @@
 // src/services/backup/index.js
 // ═══════════════════════════════════════════════════════════
-//  🎯 Backup Service — Adapter Pattern
+// Backup Service — Adapter Pattern
 // ═══════════════════════════════════════════════════════════
 
 const config = require('./config');
@@ -18,12 +18,12 @@ const adapter = adapters[config.storageType];
 
 if (!adapter) {
   throw new Error(
-    `Unknown BACKUP_STORAGE: "${config.storageType}". ` +
-    `Available: ${Object.keys(adapters).join(', ')}`
+    `Unknown BACKUP_STORAGE: "${config.storageType}".` +
+    `Available:${Object.keys(adapters).join(', ')}`
   );
 }
 
-console.log(`✅ Backup storage: ${config.storageType}`);
+console.log(` Backup storage: ${config.storageType}`);
 
 module.exports = {
   save: (...args) => adapter.save(...args),

@@ -2,10 +2,10 @@
 //  src/routes/inventoryValuation.js  —  (جديد)
 //  GET /api/inventory/valuation
 //
-//  ✅ تقييم المخزون على الخادم (المصدر الوحيد)
-//  ✅ يعتمد على صف الوحدة الأساسية لكل منتج (conversion_factor = 1)
+// تقييم المخزون على الخادم (المصدر الوحيد)
+// يعتمد على صف الوحدة الأساسية لكل منتج (conversion_factor = 1)
 //     لتجنّب العدّ المزدوج بين وحدات نفس المنتج
-//  ✅ RLS عبر queryAsUser + tenant guard
+// RLS عبر queryAsUser + tenant guard
 //
 //  التركيب في app.js:
 //    app.use('/api/inventory', require('./routes/inventoryValuation'));
@@ -20,19 +20,19 @@ const { money } = require('../utils/money');
 const router = express.Router();
 
 const BASE_UNITS_CTE = `
-  WITH base_units AS (
-    SELECT DISTINCT ON (pu.product_id)
-           pu.product_id,
-           pu.unit_id,
-           COALESCE(pu.quantity, 0)::numeric      AS quantity,
-           COALESCE(pu.cost, 0)::numeric          AS cost,
-           COALESCE(pu.retail_price, 0)::numeric  AS retail_price
-    FROM product_units pu
-    WHERE pu.tenant_id = $1
-    ORDER BY pu.product_id,
-             COALESCE(pu.conversion_factor, 1) ASC,
-             pu.unit_id
-  )
+ WITH base_units AS (
+ SELECT DISTINCT ON (pu.product_id)
+ pu.product_id,
+ pu.unit_id,
+ COALESCE(pu.quantity, 0)::numeric AS quantity,
+ COALESCE(pu.cost, 0)::numeric AS cost,
+ COALESCE(pu.retail_price, 0)::numeric AS retail_price
+ FROM product_units pu
+ WHERE pu.tenant_id = $1
+ ORDER BY pu.product_id,
+ COALESCE(pu.conversion_factor, 1) ASC,
+ pu.unit_id
+ )
 `;
 
 // ═══════════════════════════════════════════════════════════════
@@ -54,11 +54,11 @@ router.get('/valuation', optionalAuth, async (req, res) => {
     const summary = await queryAsUser(
       user,
       `${BASE_UNITS_CTE}
-       SELECT COUNT(*)::int                                        AS products_count,
-              COALESCE(SUM(quantity * cost), 0)                    AS total_cost_value,
-              COALESCE(SUM(quantity * retail_price), 0)            AS total_price_value,
-              COALESCE(SUM(quantity), 0)                           AS total_quantity
-       FROM base_units`,
+ SELECT COUNT(*)::int AS products_count,
+ COALESCE(SUM(quantity * cost), 0) AS total_cost_value,
+ COALESCE(SUM(quantity * retail_price), 0) AS total_price_value,
+ COALESCE(SUM(quantity), 0) AS total_quantity
+ FROM base_units`,
       [tenantId]
     );
 
@@ -86,17 +86,17 @@ router.get('/valuation', optionalAuth, async (req, res) => {
       const products = await queryAsUser(
         user,
         `${BASE_UNITS_CTE}
-         SELECT bu.product_id,
-                COALESCE(p.name, bu.product_id::text) AS product_name,
-                bu.quantity,
-                bu.cost,
-                bu.retail_price,
-                ROUND((bu.quantity * bu.cost)::numeric, 3)         AS cost_value,
-                ROUND((bu.quantity * bu.retail_price)::numeric, 3) AS price_value
-         FROM base_units bu
-         LEFT JOIN products p ON p.id = bu.product_id
-         ORDER BY (bu.quantity * bu.cost) DESC
-         LIMIT $2`,
+ SELECT bu.product_id,
+ COALESCE(p.name, bu.product_id::text) AS product_name,
+ bu.quantity,
+ bu.cost,
+ bu.retail_price,
+ ROUND((bu.quantity * bu.cost)::numeric, 3) AS cost_value,
+ ROUND((bu.quantity * bu.retail_price)::numeric, 3) AS price_value
+ FROM base_units bu
+ LEFT JOIN products p ON p.id = bu.product_id
+ ORDER BY (bu.quantity * bu.cost) DESC
+ LIMIT $2`,
         [tenantId, limit]
       );
 

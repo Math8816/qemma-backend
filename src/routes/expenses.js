@@ -1,11 +1,11 @@
 // ═══════════════════════════════════════════════════════════════════
 //  src/routes/expenses.js
-//  💸 Expenses — سجلات المصاريف (Backend Service)
-//  ✅ Transaction لكل عملية (Ledger + Expense + Payment)
-//  ✅ Period Lock check (بدل Trigger)
-//  ✅ Idempotency على POST
-//  ✅ Soft Delete + Reversal Entry
-//  ✅ JOINs مع users + operating_expenses
+// Expenses — سجلات المصاريف (Backend Service)
+// Transaction لكل عملية (Ledger + Expense + Payment)
+// Period Lock check (بدل Trigger)
+// Idempotency على POST
+// Soft Delete + Reversal Entry
+// JOINs مع users + operating_expenses
 // ═══════════════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -18,12 +18,12 @@ const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = re
 
 const router = express.Router();
 router.use(auditMiddleware);
-// 🔐 المصاريف: تتطلب صلاحية الحسابات (store_admin/developer يتجاوزان)
+// المصاريف: تتطلب صلاحية الحسابات (store_admin/developer يتجاوزان)
 router.use(optionalAuth, requirePermission('accounts'));
 
 
 // ═══════════════════════════════════════════════════════════════════
-//  🧩 Helpers
+// Helpers
 // ═══════════════════════════════════════════════════════════════════
 
 function requireAuth(req, res) {
@@ -39,24 +39,24 @@ function requireAuth(req, res) {
 }
 
 /**
- * 🔒 فحص قفل الفترة المحاسبية
+ * فحص قفل الفترة المحاسبية
  * يستخدم بدلاً من DB Trigger
  */
 async function checkPeriodLock(client, tenantId, expenseDate) {
   const { rows } = await client.query(
     `SELECT id, period_start, period_end, status
-     FROM accounting_periods
-     WHERE tenant_id = $1
-       AND $2::date BETWEEN period_start AND period_end
-       AND status IN ('closed', 'locked')
-     LIMIT 1`,
+ FROM accounting_periods
+ WHERE tenant_id = $1
+ AND $2::date BETWEEN period_start AND period_end
+ AND status IN ('closed', 'locked')
+ LIMIT 1`,
     [tenantId, expenseDate]
   );
 
   if (rows.length > 0) {
     const p = rows[0];
     const err = new Error(
-      `الفترة من ${p.period_start} إلى ${p.period_end} مقفولة (${p.status})`
+      `الفترة من${p.period_start}إلى${p.period_end}مقفولة (${p.status})`
     );
     err.statusCode = 409;
     err.code = 'PERIOD_LOCKED';
@@ -66,7 +66,7 @@ async function checkPeriodLock(client, tenantId, expenseDate) {
 }
 
 /**
- * 📒 إدراج قيد محاسبي (expense)
+ * إدراج قيد محاسبي (expense)
  * debit/credit على حساب expense
  */
 async function insertExpenseLedger(client, {
@@ -84,12 +84,12 @@ async function insertExpenseLedger(client, {
 
   const result = await client.query(
     `INSERT INTO ledger_entries
-      (tenant_id, organization_id, account_id, account_type,
-       entry_type, reference_id, reference_number,
-       debit, credit, description, entry_date, metadata)
-     VALUES ($1, $2, $3, 'expense', 'expense', $4, $5,
-             $6, 0, $7, $8, $9)
-     RETURNING *`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'expense', 'expense', $4, $5,
+ $6, 0, $7, $8, $9)
+ RETURNING *`,
     [
       tenantId,
       organizationId,
@@ -107,19 +107,19 @@ async function insertExpenseLedger(client, {
 }
 
 /**
- * 🔄 تحديث ledger_entry_id في سجل المصروف
+ * تحديث ledger_entry_id في سجل المصروف
  */
 async function linkLedgerEntry(client, expenseId, ledgerEntryId) {
   await client.query(
     `UPDATE operating_expense_entries
-     SET ledger_entry_id = $1, updated_at = NOW()
-     WHERE id = $2`,
+ SET ledger_entry_id = $1, updated_at = NOW()
+ WHERE id = $2`,
     [ledgerEntryId, expenseId]
   );
 }
 
 /**
- * 🎯 تحديد account_type من entry_type
+ * تحديد account_type من entry_type
  */
 function getAccountTypeFromEntryType(entryType) {
   const map = {
@@ -162,36 +162,36 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (entry_type) {
       params.push(entry_type);
-      where += ` AND e.entry_type = $${params.length}`;
+      where += `AND e.entry_type = $${params.length}`;
     }
     if (payment_status) {
       params.push(payment_status);
-      where += ` AND e.payment_status = $${params.length}`;
+      where += `AND e.payment_status = $${params.length}`;
     }
     if (month) {
       params.push(`${month}-%`);
-      where += ` AND e.expense_date::text LIKE $${params.length}`;
+      where += `AND e.expense_date::text LIKE $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      where += ` AND e.expense_date >= $${params.length}`;
+      where += `AND e.expense_date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      where += ` AND e.expense_date <= $${params.length}`;
+      where += `AND e.expense_date <= $${params.length}`;
     }
     if (search) {
       params.push(`%${search}%`);
-      where += ` AND (
-        e.description ILIKE $${params.length} OR
-        e.vendor_name ILIKE $${params.length} OR
-        e.worker_role ILIKE $${params.length}
-      )`;
+      where += `AND (
+ e.description ILIKE $${params.length}OR
+ e.vendor_name ILIKE $${params.length}OR
+ e.worker_role ILIKE $${params.length}
+ )`;
     }
 
     // Count
     const countRes = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM operating_expense_entries e ${where}`,
+      `SELECT COUNT(*)::int AS total FROM operating_expense_entries e${where}`,
       params
     );
 
@@ -199,17 +199,17 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const dataParams = [...params, finalLimit, offset];
     const { rows } = await pool.query(
       `SELECT
-         e.*,
-         u.full_name AS employee_name,
-         oe.name AS expense_name,
-         oe.color AS expense_color
-       FROM operating_expense_entries e
-       LEFT JOIN users u ON u.id = e.employee_id
-       LEFT JOIN operating_expenses oe ON oe.id = e.expense_id
-       ${where}
-       ORDER BY e.expense_date DESC, e.created_at DESC
-       LIMIT $${dataParams.length - 1}
-       OFFSET $${dataParams.length}`,
+ e.*,
+ u.full_name AS employee_name,
+ oe.name AS expense_name,
+ oe.color AS expense_color
+ FROM operating_expense_entries e
+ LEFT JOIN users u ON u.id = e.employee_id
+ LEFT JOIN operating_expenses oe ON oe.id = e.expense_id
+${where}
+ ORDER BY e.expense_date DESC, e.created_at DESC
+ LIMIT $${dataParams.length - 1}
+ OFFSET $${dataParams.length}`,
       dataParams
     );
 
@@ -247,38 +247,38 @@ router.get('/rls/summary', optionalAuth, async (req, res) => {
 
     if (month) {
       params.push(`${month}-%`);
-      where += ` AND expense_date::text LIKE $${params.length}`;
+      where += `AND expense_date::text LIKE $${params.length}`;
     } else if (year) {
       params.push(`${year}-%`);
-      where += ` AND expense_date::text LIKE $${params.length}`;
+      where += `AND expense_date::text LIKE $${params.length}`;
     }
 
     const { rows } = await pool.query(
       `SELECT
-         COUNT(*)::int AS total_count,
-         COALESCE(SUM(amount), 0)::numeric AS total_amount,
-         COALESCE(SUM(paid_amount), 0)::numeric AS total_paid,
-         COALESCE(SUM(remaining), 0)::numeric AS total_remaining,
-         COUNT(*) FILTER (WHERE payment_status = 'paid')::int AS paid_count,
-         COUNT(*) FILTER (WHERE payment_status = 'partial')::int AS partial_count,
-         COUNT(*) FILTER (WHERE payment_status = 'pending')::int AS pending_count
-       FROM operating_expense_entries
-       ${where}`,
+ COUNT(*)::int AS total_count,
+ COALESCE(SUM(amount), 0)::numeric AS total_amount,
+ COALESCE(SUM(paid_amount), 0)::numeric AS total_paid,
+ COALESCE(SUM(remaining), 0)::numeric AS total_remaining,
+ COUNT(*) FILTER (WHERE payment_status = 'paid')::int AS paid_count,
+ COUNT(*) FILTER (WHERE payment_status = 'partial')::int AS partial_count,
+ COUNT(*) FILTER (WHERE payment_status = 'pending')::int AS pending_count
+ FROM operating_expense_entries
+${where}`,
       params
     );
 
     // حسب النوع
     const byTypeRes = await pool.query(
       `SELECT
-         entry_type,
-         COUNT(*)::int AS count,
-         COALESCE(SUM(amount), 0)::numeric AS total,
-         COALESCE(SUM(paid_amount), 0)::numeric AS paid,
-         COALESCE(SUM(remaining), 0)::numeric AS remaining
-       FROM operating_expense_entries
-       ${where}
-       GROUP BY entry_type
-       ORDER BY total DESC`,
+ entry_type,
+ COUNT(*)::int AS count,
+ COALESCE(SUM(amount), 0)::numeric AS total,
+ COALESCE(SUM(paid_amount), 0)::numeric AS paid,
+ COALESCE(SUM(remaining), 0)::numeric AS remaining
+ FROM operating_expense_entries
+${where}
+ GROUP BY entry_type
+ ORDER BY total DESC`,
       params
     );
 
@@ -314,14 +314,14 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT
-         e.*,
-         u.full_name AS employee_name,
-         oe.name AS expense_name,
-         oe.color AS expense_color
-       FROM operating_expense_entries e
-       LEFT JOIN users u ON u.id = e.employee_id
-       LEFT JOIN operating_expenses oe ON oe.id = e.expense_id
-       WHERE e.id = $1 AND e.tenant_id = $2 AND e.deleted_at IS NULL`,
+ e.*,
+ u.full_name AS employee_name,
+ oe.name AS expense_name,
+ oe.color AS expense_color
+ FROM operating_expense_entries e
+ LEFT JOIN users u ON u.id = e.employee_id
+ LEFT JOIN operating_expenses oe ON oe.id = e.expense_id
+ WHERE e.id = $1 AND e.tenant_id = $2 AND e.deleted_at IS NULL`,
       [req.params.id, req.user.tenant_id]
     );
 
@@ -421,12 +421,12 @@ router.post(
       // ═══ 1. Insert expense entry ═══
       const expRes = await client.query(
         `INSERT INTO operating_expense_entries
-          (tenant_id, organization_id, expense_id, employee_id, worker_role,
-           entry_type, description, vendor_name, notes,
-           amount, paid_amount, expense_date, due_date, payment_method,
-           created_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-         RETURNING *`,
+ (tenant_id, organization_id, expense_id, employee_id, worker_role,
+ entry_type, description, vendor_name, notes,
+ amount, paid_amount, expense_date, due_date, payment_method,
+ created_by)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+ RETURNING *`,
         [
           tenantId,
           organizationId,
@@ -472,7 +472,7 @@ router.post(
         }
       }
 
-      // 🏦 الخزينة: سند صرف للجزء المدفوع
+      // الخزينة: سند صرف للجزء المدفوع
       if (Number(paid_amount) > 0) {
         await postTreasuryEntry(client, {
           tenantId,
@@ -578,7 +578,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     // ═══ جلب القديم ═══
     const oldRes = await client.query(
       `SELECT * FROM operating_expense_entries
-       WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+ WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
       [req.params.id, tenantId]
     );
 
@@ -611,7 +611,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const addUpdate = (field, value) => {
       if (value !== undefined) {
         values.push(value);
-        updates.push(`${field} = $${values.length}`);
+        updates.push(`${field}= $${values.length}`);
       }
     };
 
@@ -643,9 +643,9 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     const updateRes = await client.query(
       `UPDATE operating_expense_entries
-       SET ${updates.join(', ')}
-       WHERE id = $${values.length}
-       RETURNING *`,
+ SET${updates.join(', ')}
+ WHERE id = $${values.length}
+ RETURNING *`,
       values
     );
 
@@ -675,7 +675,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       }
     }
 
-    // 🏦 تسوية الخزينة مع المبلغ المدفوع الجديد
+    // تسوية الخزينة مع المبلغ المدفوع الجديد
     await syncTreasuryToAmount(client, {
       tenantId,
       userId: user.sub,
@@ -686,7 +686,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       partyType: 'other',
       partyName: updated.vendor_name || null,
       reference: updated.id,
-      description: `تسوية مصروف: ${updated.description || ''}`,
+      description: `تسوية مصروف:${updated.description || ''}`,
       txnDate: updated.expense_date,
     });
 
@@ -742,7 +742,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
 
     const oldRes = await client.query(
       `SELECT * FROM operating_expense_entries
-       WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
+ WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
       [req.params.id, tenantId]
     );
 
@@ -760,11 +760,11 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     if (old.ledger_entry_id && Number(old.paid_amount) > 0) {
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1, $2, $3, 'expense', 'adjustment', $4, $5,
-                 0, $6, $7, $8, $9)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'expense', 'adjustment', $4, $5,
+ 0, $6, $7, $8, $9)`,
         [
           tenantId,
           old.organization_id,
@@ -772,7 +772,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
           old.id,
           `REVERSE-EXP-${Date.now().toString().slice(-6)}`,
           Number(old.paid_amount),
-          `عكس مصروف محذوف: ${old.description}`,
+          `عكس مصروف محذوف:${old.description}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({ reversal: true, original_amount: old.paid_amount }),
         ]
@@ -782,19 +782,19 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     // ═══ Soft Delete ═══
     const result = await client.query(
       `UPDATE operating_expense_entries
-       SET deleted_at = NOW(), deleted_by = $1, updated_at = NOW()
-       WHERE id = $2 AND tenant_id = $3
-       RETURNING *`,
+ SET deleted_at = NOW(), deleted_by = $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3
+ RETURNING *`,
       [user.sub, req.params.id, tenantId]
     );
 
-    // 🏦 عكس أثر الخزينة
+    // عكس أثر الخزينة
     await reverseTreasuryForSource(client, {
       tenantId,
       userId: user.sub,
       sourceType: 'expense',
       sourceId: old.id,
-      reason: `عكس خزينة حذف المصروف: ${old.description}`,
+      reason: `عكس خزينة حذف المصروف:${old.description}`,
     });
 
     await client.query('COMMIT');

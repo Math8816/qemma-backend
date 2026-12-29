@@ -41,7 +41,7 @@ function initSocket(httpServer) {
   // ─── Connection ───
   io.on('connection', (socket) => {
     const user = socket.user;
-    console.log(`🔌 Socket connected: ${user.email} (${user.sub})`);
+    console.log(` Socket connected: ${user.email} (${user.sub})`);
 
     // ─── Rooms ───
     socket.join(`user:${user.sub}`);
@@ -53,11 +53,11 @@ function initSocket(httpServer) {
 
     // ─── Disconnect ───
     socket.on('disconnect', () => {
-      console.log(`🔌 Socket disconnected: ${user.email}`);
+      console.log(` Socket disconnected: ${user.email}`);
     });
   });
 
-  console.log('✅ Socket.io initialized');
+  console.log('Socket.io initialized');
   return io;
 }
 

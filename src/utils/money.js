@@ -2,10 +2,10 @@
 //  src/utils/money.js  —  v2
 //  حساب مالي موحّد — العملة ر.ع (3 خانات عشرية)
 //
-//  ✅ المصدر الوحيد للأرقام المالية
-//  ✅ يدعم النسب (discount_percent / tax_percent) والمبالغ
-//  ✅ يخصم خصم البند ويُرجع line_total لكل بند
-//  ✅ توافق رجعي: computeTotals(items, { discount, tax, paid })
+// المصدر الوحيد للأرقام المالية
+// يدعم النسب (discount_percent / tax_percent) والمبالغ
+// يخصم خصم البند ويُرجع line_total لكل بند
+// توافق رجعي: computeTotals(items, { discount, tax, paid })
 // ═══════════════════════════════════════════════
 
 const { getRequestCurrency } = require('./currencyContext');
@@ -19,7 +19,7 @@ function activeDecimals() {
   return Number.isInteger(ctx?.decimals) ? ctx.decimals : DECIMALS;
 }
 
-// 💱 ضبط عدد الخانات العشرية حسب عملة المنصة (OMR=3 · EGP/AED=2)
+// ضبط عدد الخانات العشرية حسب عملة المنصة (OMR=3 · EGP/AED=2)
 function setCurrencyDecimals(decimals) {
   const next = Number(decimals);
   if (!Number.isInteger(next) || next < 0 || next > 4) return DECIMALS;
@@ -29,7 +29,7 @@ function setCurrencyDecimals(decimals) {
 }
 
 // ───────────────────────────────────────────────
-//  🔢 تقريب HALF-UP آمن
+// تقريب HALF-UP آمن
 // ───────────────────────────────────────────────
 function shift(value, decimals) {
   const [mantissa, exponent = '0'] = String(value).split('e');
@@ -60,7 +60,7 @@ function badRequest(code, message, details) {
 function assertPercent(value, code, label) {
   const n = Number(value);
   if (!Number.isFinite(n) || n < 0 || n > 100) {
-    throw badRequest(code, `${label} يجب أن تكون بين 0 و100`);
+    throw badRequest(code, `${label}يجب أن تكون بين 0 و100`);
   }
   return n;
 }

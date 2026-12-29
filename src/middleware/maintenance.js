@@ -1,14 +1,14 @@
 // ═══════════════════════════════════════════════════════════════
 //  src/middleware/maintenance.js
-//  🔧 وضع الصيانة — فرض حقيقي من admin_settings
+// وضع الصيانة — فرض حقيقي من admin_settings
 //
 //  التركيب في app.js (بعد optionalAuth):
 //    app.use(optionalAuth);
 //    app.use(require('./middleware/maintenance'));
 //
-//  ✅ استثناءات: /api/auth · /api/settings/public · /api/health …
-//  ✅ المطوّر يمرّ دائمًا
-//  ✅ 503 مع رسالة واضحة
+// استثناءات: /api/auth · /api/settings/public · /api/health …
+// المطوّر يمرّ دائمًا
+// 503 مع رسالة واضحة
 // ═══════════════════════════════════════════════════════════════
 
 const { getPlatformSettings } = require('../services/platformSettings');

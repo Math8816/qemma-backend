@@ -38,9 +38,9 @@ function detectValueCast() {
     valueCastPromise = pool
       .query(
         `SELECT data_type
-         FROM information_schema.columns
-         WHERE table_schema = 'public' AND table_name = 'settings' AND column_name = 'value'
-         LIMIT 1`
+ FROM information_schema.columns
+ WHERE table_schema = 'public' AND table_name = 'settings' AND column_name = 'value'
+ LIMIT 1`
       )
       .then(({ rows }) => {
         const t = rows[0]?.data_type || 'text';
@@ -113,7 +113,7 @@ function validatePatch(scope, patch) {
     const def = map[key];
 
     if (!def) {
-      throw httpError('unknown_setting', `مفتاح غير معروف: ${key}`, 400, { key });
+      throw httpError('unknown_setting', `مفتاح غير معروف:${key}`, 400, { key });
     }
 
     let value = raw;
@@ -121,14 +121,14 @@ function validatePatch(scope, patch) {
     if (def.type === 'number') {
       value = Number(raw);
       if (!Number.isFinite(value)) {
-        throw httpError(def.error, `قيمة غير صالحة لـ ${key}`, 400, { key });
+        throw httpError(def.error, `قيمة غير صالحة لـ${key}`, 400, { key });
       }
     }
 
     if (def.type === 'boolean') {
       if (raw === 'true' || raw === 'false') value = raw === 'true';
       if (typeof value !== 'boolean') {
-        throw httpError(def.error, `قيمة غير صالحة لـ ${key}`, 400, { key });
+        throw httpError(def.error, `قيمة غير صالحة لـ${key}`, 400, { key });
       }
     }
 
@@ -140,11 +140,11 @@ function validatePatch(scope, patch) {
     }
 
     if (def.type === 'object' && (raw === null || typeof raw !== 'object' || Array.isArray(raw))) {
-      throw httpError(def.error, `قيمة غير صالحة لـ ${key}`, 400, { key });
+      throw httpError(def.error, `قيمة غير صالحة لـ${key}`, 400, { key });
     }
 
     if (def.check && !def.check(value)) {
-      throw httpError(def.error, `قيمة غير صالحة لـ ${key}`, 400, { key });
+      throw httpError(def.error, `قيمة غير صالحة لـ${key}`, 400, { key });
     }
 
     normalized[key] = value;
@@ -167,7 +167,7 @@ async function readTenantSettings(tenantId, { privileged = false } = {}) {
 
   const tenantRes = await db.query(
     `SELECT id, name, phone, address, email, logo
-     FROM tenants WHERE id = $1`,
+ FROM tenants WHERE id = $1`,
     [tenantId]
   );
 
@@ -298,7 +298,7 @@ async function updatePlatformSettings(normalized, audit) {
   const entries = Object.entries(normalized);
   const oldSettings = await getPlatformSettings({ force: true });
 
-  // ✅ كتابة الإعدادات بسياق المستخدم (developer) بدل الاتصال المميز
+  // كتابة الإعدادات بسياق المستخدم (developer) بدل الاتصال المميز
   //    حتى تُطبَّق سياسات RLS الخاصة بـ admin_settings بشكل صحيح
   const client = await pool.connect();
   try {
@@ -309,8 +309,8 @@ async function updatePlatformSettings(normalized, audit) {
 
       await client.query(
         `INSERT INTO admin_settings (key, value, updated_at)
-         VALUES ($1, $2, NOW())
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+ VALUES ($1, $2, NOW())
+ ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
         [key, serialized]
       );
     }
@@ -334,7 +334,7 @@ async function updatePlatformSettings(normalized, audit) {
         oldData: Object.fromEntries(entries.map(([k]) => [k, oldSettings[k]])),
       });
     } catch (err) {
-      console.warn('⚠️ audit failed (non-fatal):', err.message);
+      console.warn('audit failed (non-fatal):', err.message);
     }
   }
 
@@ -371,13 +371,13 @@ async function updateTenantSettings(tenantId, normalized, user, audit) {
 
       identityUpdates.forEach((k) => {
         values.push(normalized[k]);
-        sets.push(`${k} = $${values.length}`);
+        sets.push(`${k}= $${values.length}`);
       });
 
       values.push(tenantId);
 
       await client.query(
-        `UPDATE tenants SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
+        `UPDATE tenants SET${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
         values
       );
     }
@@ -391,9 +391,9 @@ async function updateTenantSettings(tenantId, normalized, user, audit) {
 
       await client.query(
         `INSERT INTO settings (tenant_id, key, value, updated_at)
-         VALUES ($1, $2, $3${cast}, NOW())
-         ON CONFLICT (tenant_id, key)
-         DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+ VALUES ($1, $2, $3${cast}, NOW())
+ ON CONFLICT (tenant_id, key)
+ DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
         [tenantId, key, serialized]
       );
     }
@@ -409,7 +409,7 @@ async function updateTenantSettings(tenantId, normalized, user, audit) {
           newData: normalized,
         });
       } catch (err) {
-        console.warn('⚠️ audit failed (non-fatal):', err.message);
+        console.warn('audit failed (non-fatal):', err.message);
       }
     }
   } catch (err) {
@@ -438,7 +438,7 @@ async function updateOrgSettings(organizationId, normalized, user) {
 
     const { rows } = await pool.query(
       `UPDATE organizations SET name = $1, updated_at = NOW()
-       WHERE id = $2 RETURNING name`,
+ WHERE id = $2 RETURNING name`,
       [normalized.name, organizationId]
     );
 
@@ -462,14 +462,14 @@ async function updateOrgSettings(organizationId, normalized, user) {
 
       const updated = await pool.query(
         `UPDATE settings SET value = $3${cast}, updated_at = NOW()
-         WHERE organization_id = $1 AND key = $2`,
+ WHERE organization_id = $1 AND key = $2`,
         [organizationId, key, serialized]
       );
 
       if (updated.rowCount === 0) {
         await pool.query(
           `INSERT INTO settings (organization_id, key, value, updated_at)
-           VALUES ($1, $2, $3${cast}, NOW())`,
+ VALUES ($1, $2, $3${cast}, NOW())`,
           [organizationId, key, serialized]
         );
       }

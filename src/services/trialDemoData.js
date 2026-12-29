@@ -78,8 +78,8 @@ async function getTrialDemoStatus(db, tenantId) {
 
   const result = await db.query(
     `SELECT EXISTS (
-       SELECT 1 FROM products WHERE tenant_id = $1
-     ) AS seeded`,
+ SELECT 1 FROM products WHERE tenant_id = $1
+ ) AS seeded`,
     [tenantId]
   );
 
@@ -94,9 +94,9 @@ async function getTrialDemoStatus(db, tenantId) {
 async function upsertSetting(client, tenantId, key, value) {
   await client.query(
     `INSERT INTO settings (tenant_id, key, value)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (tenant_id, key)
-     DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
+ VALUES ($1, $2, $3)
+ ON CONFLICT (tenant_id, key)
+ DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
     [tenantId, key, String(value)]
   );
 }
@@ -105,7 +105,7 @@ async function upsertSetting(client, tenantId, key, value) {
 async function clearTrialDemoData(client, tenantId) {
   for (const table of CLEAR_TABLES) {
     try {
-      await client.query(`DELETE FROM public.${table} WHERE tenant_id = $1`, [tenantId]);
+      await client.query(`DELETE FROM public.${table}WHERE tenant_id = $1`, [tenantId]);
     } catch (err) {
       if (err.code === '42P01') continue; // table not installed in this database
       throw err;
@@ -116,11 +116,11 @@ async function clearTrialDemoData(client, tenantId) {
 async function insertLedger(client, entry) {
   const result = await client.query(
     `INSERT INTO ledger_entries
-      (tenant_id, organization_id, account_id, account_type,
-       entry_type, reference_id, reference_number,
-       debit, credit, description, entry_date, metadata)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-     RETURNING id`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ RETURNING id`,
     [
       entry.tenantId,
       entry.organizationId || null,
@@ -144,9 +144,9 @@ async function addProductUnit(client, opts) {
 
   await client.query(
     `INSERT INTO product_units
-      (id, product_id, unit_id, quantity, min_quantity, barcode,
-       cost, wholesale_price, retail_price, tenant_id, organization_id, conversion_factor)
-     VALUES ($1,$2,$3,0,$4,$5,$6,$7,$8,$9,$10,$11)`,
+ (id, product_id, unit_id, quantity, min_quantity, barcode,
+ cost, wholesale_price, retail_price, tenant_id, organization_id, conversion_factor)
+ VALUES ($1,$2,$3,0,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [
       uuid(),
       productId,
@@ -164,8 +164,8 @@ async function addProductUnit(client, opts) {
 
   await client.query(
     `INSERT INTO stock
-      (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
-     VALUES ($1,$2,$3,$4,$5,0,$6)`,
+ (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
+ VALUES ($1,$2,$3,$4,$5,0,$6)`,
     [uuid(), tenantId, organizationId || null, productId, unit.id, asMoney(minQuantity || 0)]
   );
 }
@@ -182,17 +182,17 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
   await ensureDefaultTreasury(client, tenantId);
   const treasury = await client.query(
     `SELECT id FROM treasury_accounts
-      WHERE tenant_id = $1 AND type = 'cash' AND is_active = true
-      ORDER BY created_at ASC
-      LIMIT 1`,
+ WHERE tenant_id = $1 AND type = 'cash' AND is_active = true
+ ORDER BY created_at ASC
+ LIMIT 1`,
     [tenantId]
   );
   const treasuryAccountId = treasury.rows[0]?.id || null;
   if (treasury.rows[0]) {
     await client.query(
       `UPDATE treasury_accounts
-          SET opening_balance = $2, current_balance = $2, updated_at = NOW()
-        WHERE id = $1 AND tenant_id = $3`,
+ SET opening_balance = $2, current_balance = $2, updated_at = NOW()
+ WHERE id = $1 AND tenant_id = $3`,
       [treasury.rows[0].id, asMoney(dataset.capital), tenantId]
     );
   }
@@ -211,7 +211,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO regions (id, name, code, is_active, tenant_id, organization_id)
-       VALUES ($1,$2,$3,true,$4,$5)`,
+ VALUES ($1,$2,$3,true,$4,$5)`,
       [id, region.name, region.code || null, tenantId, orgId]
     );
     regionIds.set(region.name, id);
@@ -223,7 +223,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO categories (id, name, color, is_active, tenant_id, organization_id)
-       VALUES ($1,$2,$3,true,$4,$5)`,
+ VALUES ($1,$2,$3,true,$4,$5)`,
       [id, categoryNames[i], CATEGORY_COLORS[i % CATEGORY_COLORS.length], tenantId, orgId]
     );
     categoryIds.set(categoryNames[i], id);
@@ -234,7 +234,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO companies (id, name, is_active, tenant_id, organization_id)
-       VALUES ($1,$2,true,$3,$4)`,
+ VALUES ($1,$2,true,$3,$4)`,
       [id, company, tenantId, orgId]
     );
     companyIds.set(company, id);
@@ -245,8 +245,8 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO units
-        (id, name, symbol, type, conversion_factor, is_base, is_active, tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,true,$7,$8)`,
+ (id, name, symbol, type, conversion_factor, is_base, is_active, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,true,$7,$8)`,
       [id, unit.name, unit.symbol || unit.name, unit.type || 'count', unit.conversionFactor || 1, Boolean(unit.isBase), tenantId, orgId]
     );
     unitIds.set(unit.name, { ...unit, id });
@@ -265,7 +265,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO sales_reps (id, full_name, phone, email, is_active, tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,true,$5,$6)`,
+ VALUES ($1,$2,$3,$4,true,$5,$6)`,
       [id, rep.fullName, rep.phone || null, rep.email || null, tenantId, orgId]
     );
     salesRepIds.set(rep.fullName, id);
@@ -282,7 +282,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
 
     await client.query(
       `INSERT INTO products (id, name, category_id, company_id, tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6)`,
+ VALUES ($1,$2,$3,$4,$5,$6)`,
       [productId, product.name, categoryId, companyId, tenantId, orgId]
     );
 
@@ -373,10 +373,10 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
 
     await client.query(
       `INSERT INTO customers
-        (id, full_name, phone, email, address, region_id, sales_rep_id,
-         balance, opening_balance, previous_balance, total_purchases, total_paid,
-         credit_limit, is_active, tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,0,$10,true,$11,$12)`,
+ (id, full_name, phone, email, address, region_id, sales_rep_id,
+ balance, opening_balance, previous_balance, total_purchases, total_paid,
+ credit_limit, is_active, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,0,0,0,$10,true,$11,$12)`,
       [
         id,
         customer.fullName,
@@ -424,9 +424,9 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO suppliers
-        (id, name, phone, email, address, balance, opening_balance, total_paid,
-         is_active, tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,0,0,0,true,$6,$7)`,
+ (id, name, phone, email, address, balance, opening_balance, total_paid,
+ is_active, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,0,0,0,true,$6,$7)`,
       [
         id,
         supplier.name,
@@ -483,11 +483,11 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
 
     await client.query(
       `INSERT INTO purchase_invoices
-        (id, invoice_number, supplier_id, supplier_name, supplier_phone,
-         previous_balance, subtotal, discount, tax, total, paid, remaining,
-         discount_percent, tax_percent, status, date, notes,
-         tenant_id, organization_id, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
+ (id, invoice_number, supplier_id, supplier_name, supplier_phone,
+ previous_balance, subtotal, discount, tax, total, paid, remaining,
+ discount_percent, tax_percent, status, date, notes,
+ tenant_id, organization_id, created_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)`,
       [
         invoiceId,
         invoiceNumber,
@@ -515,9 +515,9 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     for (const item of totals.items) {
       await client.query(
         `INSERT INTO purchase_invoice_items
-          (id, invoice_id, product_id, product_name, quantity, cost, discount, total,
-           unit_id, unit_name, tenant_id, organization_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+ (id, invoice_id, product_id, product_name, quantity, cost, discount, total,
+ unit_id, unit_name, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [
           uuid(),
           invoiceId,
@@ -563,7 +563,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
       referenceNumber: invoiceNumber,
       debit: 0,
       credit: totals.total,
-      description: `فاتورة شراء ${invoiceNumber}`,
+      description: `فاتورة شراء${invoiceNumber}`,
       date,
       metadata: { invoice_number: invoiceNumber },
     });
@@ -579,7 +579,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
         referenceNumber: invoiceNumber,
         debit: totals.paid,
         credit: 0,
-        description: `دفعة فاتورة شراء ${invoiceNumber}`,
+        description: `دفعة فاتورة شراء${invoiceNumber}`,
         date,
         metadata: { payment_type: 'invoice_payment', invoice_number: invoiceNumber },
       });
@@ -594,7 +594,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
         partyId: supplier.id,
         partyName: supplier.name,
         reference: invoiceNumber,
-        description: `سداد فاتورة شراء ${invoiceNumber}`,
+        description: `سداد فاتورة شراء${invoiceNumber}`,
         txnDate: date,
         sourceType: 'purchase_invoice',
         sourceId: invoiceId,
@@ -691,12 +691,12 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
 
     await client.query(
       `INSERT INTO sales_invoices
-        (id, invoice_number, customer_id, customer_name, customer_phone,
-         sales_rep_id, employee_id, employee_name, price_type, previous_balance,
-         subtotal, discount, tax, total, paid, remaining,
-         discount_percent, tax_percent, status, date, notes,
-         tenant_id, organization_id, created_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+ (id, invoice_number, customer_id, customer_name, customer_phone,
+ sales_rep_id, employee_id, employee_name, price_type, previous_balance,
+ subtotal, discount, tax, total, paid, remaining,
+ discount_percent, tax_percent, status, date, notes,
+ tenant_id, organization_id, created_at)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
       [
         invoiceId,
         invoiceNumber,
@@ -728,9 +728,9 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     for (const item of totals.items) {
       await client.query(
         `INSERT INTO sales_invoice_items
-          (id, invoice_id, product_id, product_name, quantity, price, discount, total,
-           unit_id, unit_name, tenant_id, organization_id)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+ (id, invoice_id, product_id, product_name, quantity, price, discount, total,
+ unit_id, unit_name, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [
           uuid(),
           invoiceId,
@@ -776,7 +776,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
       referenceNumber: invoiceNumber,
       debit: totals.total,
       credit: 0,
-      description: `فاتورة مبيعات ${invoiceNumber}`,
+      description: `فاتورة مبيعات${invoiceNumber}`,
       date: spec.date,
       metadata: { invoice_number: invoiceNumber },
     });
@@ -792,7 +792,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
         referenceNumber: invoiceNumber,
         debit: 0,
         credit: totals.paid,
-        description: `دفعة فاتورة مبيعات ${invoiceNumber}`,
+        description: `دفعة فاتورة مبيعات${invoiceNumber}`,
         date: spec.date,
         metadata: { payment_type: 'invoice_payment', invoice_number: invoiceNumber },
       });
@@ -807,7 +807,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
         partyId: customer.id,
         partyName: customer.fullName,
         reference: invoiceNumber,
-        description: `تحصيل فاتورة مبيعات ${invoiceNumber}`,
+        description: `تحصيل فاتورة مبيعات${invoiceNumber}`,
         txnDate: spec.date,
         sourceType: 'sales_invoice',
         sourceId: invoiceId,
@@ -867,10 +867,10 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
 
     await client.query(
       `INSERT INTO returns
-        (id, return_number, type, invoice_id, customer_id, customer_name,
-         subtotal, discount, tax, total, reason, status, date, notes,
-         tenant_id, organization_id, created_at)
-       VALUES ($1,$2,'sales_return',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+ (id, return_number, type, invoice_id, customer_id, customer_name,
+ subtotal, discount, tax, total, reason, status, date, notes,
+ tenant_id, organization_id, created_at)
+ VALUES ($1,$2,'sales_return',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
       [
         returnId,
         returnNumber,
@@ -895,9 +895,9 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
 
     await client.query(
       `INSERT INTO return_items
-        (id, return_id, product_id, product_name, quantity, price, total, reason, unit_id,
-         tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+ (id, return_id, product_id, product_name, quantity, price, total, reason, unit_id,
+ tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
       [
         uuid(),
         returnId,
@@ -942,7 +942,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
         referenceNumber: returnNumber,
         debit: 0,
         credit: returnTotals.total,
-        description: `مرتجع مبيعات ${returnNumber}`,
+        description: `مرتجع مبيعات${returnNumber}`,
         date,
         metadata: { return_type: 'sales_return' },
       });
@@ -957,7 +957,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
         partyId: sale.customer.id,
         partyName: sale.customer.fullName,
         reference: returnNumber,
-        description: `استرداد مرتجع ${returnNumber}`,
+        description: `استرداد مرتجع${returnNumber}`,
         txnDate: date,
         sourceType: 'return',
         sourceId: returnId,
@@ -977,8 +977,8 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO operating_expenses
-        (id, tenant_id, organization_id, name, description, color, is_active)
-       VALUES ($1,$2,$3,$4,$5,$6,true)`,
+ (id, tenant_id, organization_id, name, description, color, is_active)
+ VALUES ($1,$2,$3,$4,$5,$6,true)`,
       [
         id,
         tenantId,
@@ -1006,10 +1006,10 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
 
     await client.query(
       `INSERT INTO operating_expense_entries
-        (id, tenant_id, organization_id, expense_id, employee_id, worker_role,
-         entry_type, description, vendor_name, notes, amount, paid_amount,
-         expense_date, due_date, payment_method, created_by)
-       VALUES ($1,$2,$3,$4,NULL,NULL,$5,$6,$7,$8,$9,$10,$11,NULL,$12,NULL)`,
+ (id, tenant_id, organization_id, expense_id, employee_id, worker_role,
+ entry_type, description, vendor_name, notes, amount, paid_amount,
+ expense_date, due_date, payment_method, created_by)
+ VALUES ($1,$2,$3,$4,NULL,NULL,$5,$6,$7,$8,$9,$10,$11,NULL,$12,NULL)`,
       [
         entryId,
         tenantId,
@@ -1048,8 +1048,8 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
       if (ledger?.id) {
         await client.query(
           `UPDATE operating_expense_entries
-              SET ledger_entry_id = $1, updated_at = NOW()
-            WHERE id = $2 AND tenant_id = $3`,
+ SET ledger_entry_id = $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
           [ledger.id, entryId, tenantId]
         );
       }
@@ -1079,47 +1079,47 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
   // ── Recalculate party balances from ledger ──────────────────
   await client.query(
     `UPDATE customers c
-        SET balance = COALESCE((
-              SELECT SUM(le.debit) - SUM(le.credit)
-                FROM ledger_entries le
-               WHERE le.tenant_id = $1
-                 AND le.account_id = c.id
-                 AND le.account_type = 'customer'
-            ), 0),
-            total_purchases = COALESCE((
-              SELECT SUM(si.total)
-                FROM sales_invoices si
-               WHERE si.tenant_id = $1 AND si.customer_id = c.id
-            ), 0),
-            total_paid = COALESCE((
-              SELECT SUM(si.paid)
-                FROM sales_invoices si
-               WHERE si.tenant_id = $1 AND si.customer_id = c.id
-            ), 0),
-            updated_at = NOW()
-      WHERE c.tenant_id = $1`,
+ SET balance = COALESCE((
+ SELECT SUM(le.debit) - SUM(le.credit)
+ FROM ledger_entries le
+ WHERE le.tenant_id = $1
+ AND le.account_id = c.id
+ AND le.account_type = 'customer'
+ ), 0),
+ total_purchases = COALESCE((
+ SELECT SUM(si.total)
+ FROM sales_invoices si
+ WHERE si.tenant_id = $1 AND si.customer_id = c.id
+ ), 0),
+ total_paid = COALESCE((
+ SELECT SUM(si.paid)
+ FROM sales_invoices si
+ WHERE si.tenant_id = $1 AND si.customer_id = c.id
+ ), 0),
+ updated_at = NOW()
+ WHERE c.tenant_id = $1`,
     [tenantId]
   );
 
   await client.query(
     `UPDATE suppliers s
-        SET balance = COALESCE((
-              SELECT SUM(le.credit) - SUM(le.debit)
-                FROM ledger_entries le
-               WHERE le.tenant_id = $1
-                 AND le.account_id = s.id
-                 AND le.account_type = 'supplier'
-            ), 0),
-            total_paid = COALESCE((
-              SELECT SUM(le.debit)
-                FROM ledger_entries le
-               WHERE le.tenant_id = $1
-                 AND le.account_id = s.id
-                 AND le.account_type = 'supplier'
-                 AND le.entry_type = 'payment'
-            ), 0),
-            updated_at = NOW()
-      WHERE s.tenant_id = $1`,
+ SET balance = COALESCE((
+ SELECT SUM(le.credit) - SUM(le.debit)
+ FROM ledger_entries le
+ WHERE le.tenant_id = $1
+ AND le.account_id = s.id
+ AND le.account_type = 'supplier'
+ ), 0),
+ total_paid = COALESCE((
+ SELECT SUM(le.debit)
+ FROM ledger_entries le
+ WHERE le.tenant_id = $1
+ AND le.account_id = s.id
+ AND le.account_type = 'supplier'
+ AND le.entry_type = 'payment'
+ ), 0),
+ updated_at = NOW()
+ WHERE s.tenant_id = $1`,
     [tenantId]
   );
 
@@ -1129,9 +1129,9 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
   const periodEnd = `${currentYear}-12-31`;
   const existingPeriod = await client.query(
     `SELECT id FROM accounting_periods
-      WHERE tenant_id = $1 AND period_type = 'year'
-        AND period_start = $2 AND period_end = $3
-      LIMIT 1`,
+ WHERE tenant_id = $1 AND period_type = 'year'
+ AND period_start = $2 AND period_end = $3
+ LIMIT 1`,
     [tenantId, periodStart, periodEnd]
   );
 
@@ -1139,15 +1139,15 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const periodId = uuid();
     await client.query(
       `INSERT INTO accounting_periods
-        (id, tenant_id, organization_id, period_type, period_start, period_end,
-         fiscal_year, status)
-       VALUES ($1,$2,$3,'year',$4,$5,$6,'open')`,
+ (id, tenant_id, organization_id, period_type, period_start, period_end,
+ fiscal_year, status)
+ VALUES ($1,$2,$3,'year',$4,$5,$6,'open')`,
       [periodId, tenantId, orgId, periodStart, periodEnd, currentYear]
     );
     await client.query(
       `INSERT INTO period_closing_log
-        (tenant_id, period_id, action, action_by, action_by_name, snapshot)
-       VALUES ($1,$2,'create',NULL,NULL,'{}'::jsonb)`,
+ (tenant_id, period_id, action, action_by, action_by_name, snapshot)
+ VALUES ($1,$2,'create',NULL,NULL,'{}'::jsonb)`,
       [tenantId, periodId]
     );
   }
@@ -1157,8 +1157,8 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
   if (treasuryAccountId) {
     const existingShift = await client.query(
       `SELECT id FROM cash_shifts
-        WHERE tenant_id = $1 AND account_id = $2 AND status = 'open'
-        LIMIT 1`,
+ WHERE tenant_id = $1 AND account_id = $2 AND status = 'open'
+ LIMIT 1`,
       [tenantId, treasuryAccountId]
     );
 
@@ -1167,15 +1167,15 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     } else {
       const accountRes = await client.query(
         `SELECT current_balance FROM treasury_accounts
-          WHERE id = $1 AND tenant_id = $2`,
+ WHERE id = $1 AND tenant_id = $2`,
         [treasuryAccountId, tenantId]
       );
       const openingBalance = asMoney(accountRes.rows[0]?.current_balance || 0);
 
       await client.query(
         `INSERT INTO cash_shifts
-          (id, tenant_id, account_id, user_id, opening_balance, status, opened_at)
-         VALUES ($1,$2,$3,NULL,$4,'open',clock_timestamp())`,
+ (id, tenant_id, account_id, user_id, opening_balance, status, opened_at)
+ VALUES ($1,$2,$3,NULL,$4,'open',clock_timestamp())`,
         [uuid(), tenantId, treasuryAccountId, openingBalance]
       );
       openShiftCount = 1;
@@ -1211,8 +1211,8 @@ async function seedTrialDemoData(client, { tenantId, organizationId = null }) {
 
   const existing = await client.query(
     `SELECT EXISTS (
-       SELECT 1 FROM products WHERE tenant_id = $1
-     ) AS seeded`,
+ SELECT 1 FROM products WHERE tenant_id = $1
+ ) AS seeded`,
     [tenantId]
   );
   if (existing.rows[0]?.seeded) {

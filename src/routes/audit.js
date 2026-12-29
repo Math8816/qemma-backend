@@ -31,19 +31,19 @@ router.get('/', optionalAuth, async (req, res) => {
 
     if (table) {
       params.push(table);
-      query += ` AND table_name = $${params.length}`;
+      query += `AND table_name = $${params.length}`;
     }
 
     if (action) {
       params.push(action);
-      query += ` AND action = $${params.length}`;
+      query += `AND action = $${params.length}`;
     }
 
     params.push(parseInt(limit));
-    query += ` ORDER BY created_at DESC LIMIT $${params.length}`;
+    query += `ORDER BY created_at DESC LIMIT $${params.length}`;
 
     params.push(parseInt(offset));
-    query += ` OFFSET $${params.length}`;
+    query += `OFFSET $${params.length}`;
 
     const { rows } = await pool.query(query, params);
 
@@ -74,8 +74,8 @@ router.get('/stats', async (req, res) => {
 
     const { rows: recent } = await pool.query(
       `SELECT COUNT(*)::int AS count 
-       FROM audit_log 
-       WHERE created_at > NOW() - INTERVAL '24 hours'`
+ FROM audit_log 
+ WHERE created_at > NOW() - INTERVAL '24 hours'`
     );
 
     res.json({
@@ -92,7 +92,7 @@ router.get('/stats', async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/audit/rls/list — سجلات الفرع فقط
-//  ⚠️ يجب أن يكون قبل /:id
+// يجب أن يكون قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/list', optionalAuth, async (req, res) => {
   try {
@@ -107,25 +107,25 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     const { table, action, limit = 100, offset = 0 } = req.query;
 
-    // ✅ فلترة إجبارية بـ tenant_id
+    // فلترة إجبارية بـ tenant_id
     let query = 'SELECT * FROM audit_log WHERE tenant_id = $1';
     const params = [user.tenant_id];
 
     if (table) {
       params.push(table);
-      query += ` AND table_name = $${params.length}`;
+      query += `AND table_name = $${params.length}`;
     }
 
     if (action) {
       params.push(action);
-      query += ` AND action = $${params.length}`;
+      query += `AND action = $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 100, 500));
-    query += ` ORDER BY created_at DESC LIMIT $${params.length}`;
+    query += `ORDER BY created_at DESC LIMIT $${params.length}`;
 
     params.push(parseInt(offset) || 0);
-    query += ` OFFSET $${params.length}`;
+    query += `OFFSET $${params.length}`;
 
     const result = await queryAsUser(user, query, params);
 
@@ -158,25 +158,25 @@ router.get('/rls/stats', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT action, COUNT(*)::int AS count 
-         FROM audit_log 
-         WHERE tenant_id = $1 
-         GROUP BY action`,
+ FROM audit_log 
+ WHERE tenant_id = $1 
+ GROUP BY action`,
         [user.tenant_id]
       ),
       queryAsUser(
         user,
         `SELECT table_name, COUNT(*)::int AS count 
-         FROM audit_log 
-         WHERE tenant_id = $1 
-         GROUP BY table_name`,
+ FROM audit_log 
+ WHERE tenant_id = $1 
+ GROUP BY table_name`,
         [user.tenant_id]
       ),
       queryAsUser(
         user,
         `SELECT COUNT(*)::int AS count 
-         FROM audit_log 
-         WHERE tenant_id = $1 
-           AND created_at > NOW() - INTERVAL '24 hours'`,
+ FROM audit_log 
+ WHERE tenant_id = $1 
+ AND created_at > NOW() - INTERVAL '24 hours'`,
         [user.tenant_id]
       ),
     ]);

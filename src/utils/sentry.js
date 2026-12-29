@@ -9,14 +9,14 @@ let initialized = false;
 try {
   Sentry = require('@sentry/node');
 } catch (e) {
-  console.warn('⚠️ @sentry/node not installed. Sentry disabled.');
+  console.warn('@sentry/node not installed. Sentry disabled.');
 }
 
 function initSentry() {
   if (!Sentry) return false;
   if (process.env.NODE_ENV === 'test') return false;
   if (!process.env.SENTRY_DSN) {
-    console.log('ℹ️ SENTRY_DSN not set. Sentry disabled.');
+    console.log('SENTRY_DSN not set. Sentry disabled.');
     return false;
   }
 
@@ -49,10 +49,10 @@ function initSentry() {
     });
 
     initialized = true;
-    console.log('✅ Sentry initialized');
+    console.log('Sentry initialized');
     return true;
   } catch (err) {
-    console.error('❌ Sentry init error:', err.message);
+    console.error('Sentry init error:', err.message);
     return false;
   }
 }
@@ -64,7 +64,7 @@ function setupSentryErrorHandler(app) {
 
 function captureException(error, context = {}) {
   if (!initialized || !Sentry) {
-    console.error('❌ [ERROR]', error.message, context);
+    console.error('[ERROR]', error.message, context);
     return;
   }
   Sentry.captureException(error, { extra: context });

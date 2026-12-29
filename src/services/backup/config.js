@@ -1,6 +1,6 @@
 // src/services/backup/config.js
 // ═══════════════════════════════════════════════════════════
-//  ⚙️ Backup Configuration
+// Backup Configuration
 // ═══════════════════════════════════════════════════════════
 
 module.exports = {

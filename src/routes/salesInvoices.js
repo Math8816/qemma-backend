@@ -2,15 +2,15 @@
 //  src/routes/salesInvoices.js  —  v2 (الجولة 3)
 //  فواتير المبيعات + الأصناف + Ledger + Stock
 //
-//  ✅ الإجماليات من البنود فقط (نسب discount_percent/tax_percent)
-//  ✅ previous_balance من قاعدة البيانات (لا من العميل)
-//  ✅ line_total من محرّك الحساب لا qty×price
-//  ✅ تحقق مخزون اختياري (ALLOW_NEGATIVE_STOCK)
-//  ✅ profit / cost_total محسوبان على الخادم
-//  ✅ PUT paid ⇒ قيد دفعة + إعادة رصيد
-//  ✅ PUT cancelled ⇒ عكس مخزون + قيد عكسي
-//  ✅ DELETE ⇒ عكس كامل ثم حذف (متوافق مع الواجهة الحالية)
-//  ✅ استجابة غنية: items + balance_after + profit
+// الإجماليات من البنود فقط (نسب discount_percent/tax_percent)
+// previous_balance من قاعدة البيانات (لا من العميل)
+// line_total من محرّك الحساب لا qty×price
+// تحقق مخزون اختياري (ALLOW_NEGATIVE_STOCK)
+// profit / cost_total محسوبان على الخادم
+// PUT paid ⇒ قيد دفعة + إعادة رصيد
+// PUT cancelled ⇒ عكس مخزون + قيد عكسي
+// DELETE ⇒ عكس كامل ثم حذف (متوافق مع الواجهة الحالية)
+// استجابة غنية: items + balance_after + profit
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -36,7 +36,7 @@ router.use(auditMiddleware);
 
 const INVOICE_SHARE_TTL = process.env.INVOICE_SHARE_TTL || '90d';
 
-// 🔁 أثناء الترحيل: الواجهة الحالية ترسل النسب داخل discount/tax
+// أثناء الترحيل: الواجهة الحالية ترسل النسب داخل discount/tax
 //    (وليس discount_percent/tax_percent). بعد تحديث الواجهة اضبطها false.
 const LEGACY_FIELDS_ARE_PERCENT =
   String(process.env.LEGACY_DISCOUNT_IS_PERCENT ?? 'true') === 'true';
@@ -67,7 +67,7 @@ function computeFromBody(items, body, paid) {
 }
 
 // ───────────────────────────────────────────────
-//  🕒 تاريخ محلي
+// تاريخ محلي
 // ───────────────────────────────────────────────
 function todayLocal() {
   const d = new Date();
@@ -92,7 +92,7 @@ const UUID_RE =
 function requireUuid(value, field) {
   if (!value) return null;
   if (!UUID_RE.test(String(value))) {
-    const e = new Error(`معرّف غير صالح: ${field}`);
+    const e = new Error(`معرّف غير صالح:${field}`);
     e.statusCode = 400;
     e.code = 'invalid_identifier';
     e.field = field;
@@ -160,7 +160,7 @@ function toPublicInvoice(row) {
 }
 
 // ───────────────────────────────────────────────
-//  🔎 بيانات الوحدات (سعر/تكلفة/مخزون/اسم)
+// بيانات الوحدات (سعر/تكلفة/مخزون/اسم)
 // ───────────────────────────────────────────────
 async function loadUnitMeta(client, tenantId, items) {
   const map = new Map();
@@ -174,21 +174,21 @@ async function loadUnitMeta(client, tenantId, items) {
 
     const res = await client.query(
       `SELECT pu.unit_id, pu.retail_price, pu.wholesale_price, pu.cost,
-              pu.quantity,
-              COALESCE(u.conversion_factor, pu.conversion_factor, 1) AS conversion_factor,
-              u.name AS unit_name,
-              (
-                SELECT bp.quantity
-                  FROM product_units bp
-                  JOIN units bu ON bu.id = bp.unit_id
-                 WHERE bp.tenant_id = pu.tenant_id
-                   AND bp.product_id = pu.product_id
-                   AND bu.is_base = TRUE
-                 LIMIT 1
-              ) AS base_stock
-       FROM product_units pu
-       LEFT JOIN units u ON u.id = pu.unit_id
-       WHERE pu.product_id = $1 AND pu.unit_id = $2 AND pu.tenant_id = $3`,
+ pu.quantity,
+ COALESCE(u.conversion_factor, pu.conversion_factor, 1) AS conversion_factor,
+ u.name AS unit_name,
+ (
+ SELECT bp.quantity
+ FROM product_units bp
+ JOIN units bu ON bu.id = bp.unit_id
+ WHERE bp.tenant_id = pu.tenant_id
+ AND bp.product_id = pu.product_id
+ AND bu.is_base = TRUE
+ LIMIT 1
+ ) AS base_stock
+ FROM product_units pu
+ LEFT JOIN units u ON u.id = pu.unit_id
+ WHERE pu.product_id = $1 AND pu.unit_id = $2 AND pu.tenant_id = $3`,
       [item.product_id, item.unit_id, tenantId]
     );
 
@@ -215,7 +215,7 @@ async function loadUnitMeta(client, tenantId, items) {
 }
 
 // ───────────────────────────────────────────────
-//  📦 تجهيز البنود: سعر/تكلفة + تحقق مخزون
+// تجهيز البنود: سعر/تكلفة + تحقق مخزون
 // ───────────────────────────────────────────────
 function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
@@ -321,18 +321,18 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
 }
 
 // ───────────────────────────────────────────────
-//  💰 إعادة بناء رصيد العميل من الـ ledger
+// إعادة بناء رصيد العميل من الـ ledger
 // ───────────────────────────────────────────────
 async function refreshCustomerBalance(client, tenantId, customerId) {
   await client.query(
     `UPDATE customers c
-     SET balance = COALESCE(
-       (SELECT COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0)
-        FROM ledger_entries
-        WHERE tenant_id = $1 AND account_id = $2 AND account_type = 'customer'),
-       0
-     ), updated_at = NOW()
-     WHERE id = $2 AND tenant_id = $1`,
+ SET balance = COALESCE(
+ (SELECT COALESCE(SUM(debit), 0) - COALESCE(SUM(credit), 0)
+ FROM ledger_entries
+ WHERE tenant_id = $1 AND account_id = $2 AND account_type = 'customer'),
+ 0
+ ), updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $1`,
     [tenantId, customerId]
   );
 
@@ -344,7 +344,7 @@ async function refreshCustomerBalance(client, tenantId, customerId) {
 }
 
 // ───────────────────────────────────────────────
-//  📦 خصم الشحنات بنظام FEFO (الأقرب انتهاءً أولًا)
+// خصم الشحنات بنظام FEFO (الأقرب انتهاءً أولًا)
 // ───────────────────────────────────────────────
 async function consumeFefoBatches(client, {
   tenantId,
@@ -362,13 +362,13 @@ async function consumeFefoBatches(client, {
 
   const batches = await client.query(
     `SELECT id, batch_number, expiry_date, quantity_base
-       FROM product_batches
-      WHERE tenant_id = $1
-        AND product_id = $2
-        AND quantity_base > 0
-        AND expiry_date >= $3
-      ORDER BY expiry_date ASC, created_at ASC, id ASC
-      FOR UPDATE`,
+ FROM product_batches
+ WHERE tenant_id = $1
+ AND product_id = $2
+ AND quantity_base > 0
+ AND expiry_date >= $3
+ ORDER BY expiry_date ASC, created_at ASC, id ASC
+ FOR UPDATE`,
     [tenantId, productId, saleDate]
   );
 
@@ -384,16 +384,16 @@ async function consumeFefoBatches(client, {
 
     await client.query(
       `UPDATE product_batches
-          SET quantity_base = quantity_base - $1, updated_at = NOW()
-        WHERE id = $2`,
+ SET quantity_base = quantity_base - $1, updated_at = NOW()
+ WHERE id = $2`,
       [take, batch.id]
     );
 
     await client.query(
       `INSERT INTO inventory_batch_allocations
-        (tenant_id, organization_id, product_id, batch_id,
-         source_type, source_id, source_item_id, direction, quantity_base, created_by)
-       VALUES ($1, $2, $3, $4, 'sale', $5, $6, 'consume', $7, $8)`,
+ (tenant_id, organization_id, product_id, batch_id,
+ source_type, source_id, source_item_id, direction, quantity_base, created_by)
+ VALUES ($1, $2, $3, $4, 'sale', $5, $6, 'consume', $7, $8)`,
       [
         tenantId,
         organizationId,
@@ -418,7 +418,7 @@ async function consumeFefoBatches(client, {
 
   if (remaining > 1e-6) {
     const err = new Error(
-      `لا توجد شحنات صالحة كافية للدواء "${productName || 'الدواء'}" — المتبقي ${remaining} بالوحدة الأساسية`
+      `لا توجد شحنات صالحة كافية للدواء "${productName || 'الدواء'}" — المتبقي${remaining}بالوحدة الأساسية`
     );
     err.statusCode = 409;
     err.code = 'insufficient_batch_stock';
@@ -436,19 +436,19 @@ async function consumeFefoBatches(client, {
 }
 
 // ───────────────────────────────────────────────
-//  ↩️ عكس أثر الفاتورة (مخزون + ledger)
+// عكس أثر الفاتورة (مخزون + ledger)
 // ───────────────────────────────────────────────
 async function reverseInvoiceEffects(client, user, invoice, items, reason) {
   const tenantId = user.tenant_id;
 
   const allocationResult = await client.query(
     `SELECT batch_id, SUM(quantity_base)::numeric AS quantity_base
-       FROM inventory_batch_allocations
-      WHERE tenant_id = $1
-        AND source_type = 'sale'
-        AND source_id = $2
-        AND direction = 'consume'
-      GROUP BY batch_id`,
+ FROM inventory_batch_allocations
+ WHERE tenant_id = $1
+ AND source_type = 'sale'
+ AND source_id = $2
+ AND direction = 'consume'
+ GROUP BY batch_id`,
     [tenantId, invoice.id]
   );
   const batchAllocations = allocationResult.rows;
@@ -477,8 +477,8 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
   for (const allocation of batchAllocations) {
     await client.query(
       `UPDATE product_batches
-          SET quantity_base = quantity_base + $1, updated_at = NOW()
-        WHERE id = $2 AND tenant_id = $3`,
+ SET quantity_base = quantity_base + $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
       [allocation.quantity_base, allocation.batch_id, tenantId]
     );
   }
@@ -486,10 +486,10 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
   if (batchAllocations.length > 0) {
     await client.query(
       `DELETE FROM inventory_batch_allocations
-        WHERE tenant_id = $1
-          AND source_type = 'sale'
-          AND source_id = $2
-          AND direction = 'consume'`,
+ WHERE tenant_id = $1
+ AND source_type = 'sale'
+ AND source_id = $2
+ AND direction = 'consume'`,
       [tenantId, invoice.id]
     );
   }
@@ -497,8 +497,8 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
   if (invoice.customer_id) {
     await client.query(
       `DELETE FROM ledger_entries
-       WHERE tenant_id = $1 AND reference_id = $2 AND account_id = $3
-         AND account_type = 'customer' AND entry_type IN ('invoice', 'payment')`,
+ WHERE tenant_id = $1 AND reference_id = $2 AND account_id = $3
+ AND account_type = 'customer' AND entry_type IN ('invoice', 'payment')`,
       [tenantId, invoice.id, invoice.customer_id]
     );
     await refreshCustomerBalance(client, tenantId, invoice.customer_id);
@@ -506,13 +506,13 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
 }
 
 // ───────────────────────────────────────────────
-//  🔔 إشعارات
+// إشعارات
 // ───────────────────────────────────────────────
 async function safeNotify(payload) {
   try {
     await notifyAdmins(payload);
   } catch (notifErr) {
-    console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+    console.warn('Notification failed (non-fatal):', notifErr.message);
   }
 }
 
@@ -542,20 +542,20 @@ router.get('/public/:token', async (req, res) => {
 
     const result = await servicePool.query(
       `SELECT si.*, sr.full_name AS sales_rep_name,
-         COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
-         COALESCE(si.customer_name, c.full_name) AS customer_name_resolved,
-         COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
-                   FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
-       FROM sales_invoices si
-       LEFT JOIN sales_reps sr
-         ON sr.id = si.sales_rep_id
-        AND sr.tenant_id = si.tenant_id
-       LEFT JOIN customers c
-         ON c.id = si.customer_id
-        AND c.tenant_id = si.tenant_id
-       WHERE si.id = $1
-         AND si.tenant_id = $2
-       LIMIT 1`,
+ COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
+ COALESCE(si.customer_name, c.full_name) AS customer_name_resolved,
+ COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
+ FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
+ FROM sales_invoices si
+ LEFT JOIN sales_reps sr
+ ON sr.id = si.sales_rep_id
+ AND sr.tenant_id = si.tenant_id
+ LEFT JOIN customers c
+ ON c.id = si.customer_id
+ AND c.tenant_id = si.tenant_id
+ WHERE si.id = $1
+ AND si.tenant_id = $2
+ LIMIT 1`,
       [payload.invoice_id, payload.tenant_id]
     );
 
@@ -623,42 +623,42 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (customer_id) {
       params.push(customer_id);
-      where += ` AND si.customer_id = $${params.length}`;
+      where += `AND si.customer_id = $${params.length}`;
     }
     if (status) {
       params.push(status);
-      where += ` AND si.status = $${params.length}`;
+      where += `AND si.status = $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      where += ` AND si.date >= $${params.length}`;
+      where += `AND si.date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      where += ` AND si.date <= $${params.length}`;
+      where += `AND si.date <= $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 500));
 
     // البنود تُعاد دائمًا (توافق مع شاشة المرتجعات التي تقرأ items من القائمة)
     const itemsSelect = `, COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
-                       FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items`;
+ FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items`;
 
     const result = await queryAsUser(
       user,
       `SELECT si.*, sr.full_name AS sales_rep_name,
-         COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
-         COALESCE(si.customer_name, c.full_name) AS customer_name_resolved${itemsSelect}
-       FROM sales_invoices si
-       LEFT JOIN sales_reps sr
-         ON sr.id = si.sales_rep_id
-        AND sr.tenant_id = si.tenant_id
-       LEFT JOIN customers c
-         ON c.id = si.customer_id
-        AND c.tenant_id = si.tenant_id
-       ${where}
-       ORDER BY si.created_at DESC
-       LIMIT $${params.length}`,
+ COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
+ COALESCE(si.customer_name, c.full_name) AS customer_name_resolved${itemsSelect}
+ FROM sales_invoices si
+ LEFT JOIN sales_reps sr
+ ON sr.id = si.sales_rep_id
+ AND sr.tenant_id = si.tenant_id
+ LEFT JOIN customers c
+ ON c.id = si.customer_id
+ AND c.tenant_id = si.tenant_id
+${where}
+ ORDER BY si.created_at DESC
+ LIMIT $${params.length}`,
       params
     );
 
@@ -683,18 +683,18 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT si.*, sr.full_name AS sales_rep_name,
-         COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
-         COALESCE(si.customer_name, c.full_name) AS customer_name_resolved,
-         COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
-                   FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
-       FROM sales_invoices si
-       LEFT JOIN sales_reps sr
-         ON sr.id = si.sales_rep_id
-        AND sr.tenant_id = si.tenant_id
-       LEFT JOIN customers c
-         ON c.id = si.customer_id
-        AND c.tenant_id = si.tenant_id
-       WHERE si.id = $1`,
+ COALESCE(si.customer_phone, c.phone) AS customer_phone_resolved,
+ COALESCE(si.customer_name, c.full_name) AS customer_name_resolved,
+ COALESCE((SELECT json_agg(sii ORDER BY sii.created_at)
+ FROM sales_invoice_items sii WHERE sii.invoice_id = si.id), '[]'::json) AS sales_invoice_items
+ FROM sales_invoices si
+ LEFT JOIN sales_reps sr
+ ON sr.id = si.sales_rep_id
+ AND sr.tenant_id = si.tenant_id
+ LEFT JOIN customers c
+ ON c.id = si.customer_id
+ AND c.tenant_id = si.tenant_id
+ WHERE si.id = $1`,
       [req.params.id]
     );
 
@@ -773,7 +773,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     try {
       totals = computeFromBody(items, req.body, 0);
 
-      // 💵 نقود مستلمة (POS): paid = min(cash, total) · change = cash − total
+      // نقود مستلمة (POS): paid = min(cash, total) · change = cash − total
       const cash = cash_received !== null && cash_received !== undefined
         ? money(cash_received)
         : null;
@@ -821,13 +821,13 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     step = 'invoice_header';
     const invResult = await client.query(
       `INSERT INTO sales_invoices
-        (invoice_number, customer_id, customer_name, customer_phone,
-         sales_rep_id, employee_id, employee_name, price_type, previous_balance,
-         subtotal, discount, tax, total, paid, remaining,
-         discount_percent, tax_percent,
-         date, notes, tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
-       RETURNING *`,
+ (invoice_number, customer_id, customer_name, customer_phone,
+ sales_rep_id, employee_id, employee_name, price_type, previous_balance,
+ subtotal, discount, tax, total, paid, remaining,
+ discount_percent, tax_percent,
+ date, notes, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+ RETURNING *`,
       [
         invoice_number,
         customer_id || null,
@@ -860,10 +860,10 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       for (const item of totals.items) {
         const itemResult = await client.query(
           `INSERT INTO sales_invoice_items
-            (invoice_id, product_id, product_name, quantity, price, discount, total,
-             unit_id, unit_name, tenant_id, organization_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-           RETURNING id`,
+ (invoice_id, product_id, product_name, quantity, price, discount, total,
+ unit_id, unit_name, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ RETURNING id`,
           [
             invoice.id,
             item.product_id,
@@ -902,9 +902,9 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
 
       await client.query(
         `INSERT INTO sales_invoice_items
-          (invoice_id, product_id, product_name, quantity, price, discount, total,
-           unit_id, unit_name, tenant_id, organization_id)
-         VALUES ${placeholders.join(',')}`,
+ (invoice_id, product_id, product_name, quantity, price, discount, total,
+ unit_id, unit_name, tenant_id, organization_id)
+ VALUES${placeholders.join(',')}`,
         values
       );
     }
@@ -965,14 +965,14 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     if (customer_id && totals.total > 0) {
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1,$2,$3,'customer','invoice',$4,$5,$6,0,$7,$8,$9)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1,$2,$3,'customer','invoice',$4,$5,$6,0,$7,$8,$9)`,
         [
           tenantId, user.organization_id || null,
           customer_id, invoice.id, invoice_number,
-          totals.total, `فاتورة مبيعات ${invoice_number}`,
+          totals.total, `فاتورة مبيعات${invoice_number}`,
           pickDate(date), JSON.stringify({ invoice_number }),
         ]
       );
@@ -981,14 +981,14 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     if (customer_id && totals.paid > 0) {
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1,$2,$3,'customer','payment',$4,$5,0,$6,$7,$8,$9)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1,$2,$3,'customer','payment',$4,$5,0,$6,$7,$8,$9)`,
         [
           tenantId, user.organization_id || null,
           customer_id, invoice.id, invoice_number,
-          totals.paid, `دفعة فاتورة ${invoice_number}`,
+          totals.paid, `دفعة فاتورة${invoice_number}`,
           pickDate(date),
           JSON.stringify({ payment_type: 'invoice_payment', invoice_number }),
         ]
@@ -1001,7 +1001,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
       customerBalanceAfter = await refreshCustomerBalance(client, tenantId, customer_id);
     }
 
-    // 🏦 الخزينة: قبض الجزء المدفوع فقط
+    // الخزينة: قبض الجزء المدفوع فقط
     step = 'treasury';
     if (Number(totals.paid) > 0) {
       await postTreasuryEntry(client, {
@@ -1015,7 +1015,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         partyType: 'customer',
         partyId: customer_id || null,
         reference: invoice_number,
-        description: `تحصيل فاتورة بيع ${invoice_number}`,
+        description: `تحصيل فاتورة بيع${invoice_number}`,
         txnDate: pickDate(date),
         sourceType: 'sales_invoice',
         sourceId: invoice.id,
@@ -1036,8 +1036,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     await safeNotify({
       tenantId,
       organizationId: user.organization_id || null,
-      title: '✅ فاتورة مبيعات جديدة',
-      message: `${invoice_number} — ${Number(totals.total).toFixed(2)} ج.م${customer_name ? ` — ${customer_name}` : ''}`,
+      title: 'فاتورة مبيعات جديدة',
+      message: `${invoice_number}—${Number(totals.total).toFixed(2)}ج.م${customer_name ? `—${customer_name}` : ''}`,
       type: 'success',
       link: isPharmacy ? '/pharmacy/sales' : '/store/sales',
     });
@@ -1181,10 +1181,10 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
         const debit = delta < 0 ? Math.abs(delta) : 0;
         await client.query(
           `INSERT INTO ledger_entries
-            (tenant_id, organization_id, account_id, account_type,
-             entry_type, reference_id, reference_number,
-             debit, credit, description, entry_date, metadata)
-           VALUES ($1,$2,$3,'customer','payment',$4,$5,$6,$7,$8,$9,$10)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1,$2,$3,'customer','payment',$4,$5,$6,$7,$8,$9,$10)`,
           [
             tenantId,
             user.organization_id || null,
@@ -1194,8 +1194,8 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
             debit,
             credit,
             delta > 0
-              ? `دفعة إضافية ${current.invoice_number}`
-              : `تسوية دفعة ${current.invoice_number}`,
+              ? `دفعة إضافية${current.invoice_number}`
+              : `تسوية دفعة${current.invoice_number}`,
             todayLocal(),
             JSON.stringify({ payment_type: 'invoice_payment_adjustment', delta }),
           ]
@@ -1203,7 +1203,7 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
         balanceAfter = await refreshCustomerBalance(client, tenantId, current.customer_id);
       }
 
-      // 🏦 تسوية الخزينة مع المبلغ المدفوع الجديد
+      // تسوية الخزينة مع المبلغ المدفوع الجديد
       await syncTreasuryToAmount(client, {
         tenantId,
         userId: user.sub,
@@ -1214,7 +1214,7 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
         partyType: 'customer',
         partyId: current.customer_id || null,
         reference: current.invoice_number,
-        description: `تسوية دفعة الفاتورة ${current.invoice_number}`,
+        description: `تسوية دفعة الفاتورة${current.invoice_number}`,
       });
     }
 
@@ -1228,14 +1228,14 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
         );
         await reverseInvoiceEffects(
           client, user, current, itemsRes.rows,
-          `إلغاء الفاتورة ${current.invoice_number}`
+          `إلغاء الفاتورة${current.invoice_number}`
         );
         await reverseTreasuryForSource(client, {
           tenantId,
           userId: user.sub,
           sourceType: 'sales_invoice',
           sourceId: current.id,
-          reason: `عكس خزينة إلغاء الفاتورة ${current.invoice_number}`,
+          reason: `عكس خزينة إلغاء الفاتورة${current.invoice_number}`,
         });
         balanceAfter = current.customer_id
           ? await refreshCustomerBalance(client, tenantId, current.customer_id)
@@ -1251,16 +1251,16 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
     }
 
     const setClause = Object.keys(updates)
-      .map((k, i) => `${k} = $${i + 1}`)
+      .map((k, i) => `${k}= $${i + 1}`)
       .join(', ');
     const values = Object.values(updates);
     values.push(req.params.id);
 
     const result = await client.query(
       `UPDATE sales_invoices
-       SET ${setClause}, updated_at = NOW()
-       WHERE id = $${values.length}
-       RETURNING *`,
+ SET${setClause}, updated_at = NOW()
+ WHERE id = $${values.length}
+ RETURNING *`,
       values
     );
 
@@ -1277,8 +1277,8 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
     await safeNotify({
       tenantId,
       organizationId: user.organization_id || null,
-      title: '📝 تحديث فاتورة مبيعات',
-      message: `${result.rows[0].invoice_number} — ${result.rows[0].status || 'updated'}`,
+      title: 'تحديث فاتورة مبيعات',
+      message: `${result.rows[0].invoice_number}—${result.rows[0].status || 'updated'}`,
       type: 'info',
       link: isPharmacy ? '/pharmacy/sales' : '/store/sales',
     });
@@ -1356,10 +1356,10 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
     if (current.customer_id) {
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1,$2,$3,'customer','payment',$4,$5,0,$6,$7,$8,$9)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1,$2,$3,'customer','payment',$4,$5,0,$6,$7,$8,$9)`,
         [
           tenantId,
           user.organization_id || null,
@@ -1367,7 +1367,7 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
           current.id,
           current.invoice_number,
           amount,
-          `دفعة على الفاتورة ${current.invoice_number}`,
+          `دفعة على الفاتورة${current.invoice_number}`,
           pickDate(req.body.date),
           JSON.stringify({
             payment_type: 'invoice_payment',
@@ -1382,9 +1382,9 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
 
     const upd = await client.query(
       `UPDATE sales_invoices
-       SET paid = $1, remaining = $2, updated_at = NOW()
-       WHERE id = $3 AND tenant_id = $4
-       RETURNING *`,
+ SET paid = $1, remaining = $2, updated_at = NOW()
+ WHERE id = $3 AND tenant_id = $4
+ RETURNING *`,
       [newPaid, newRemaining, current.id, tenantId]
     );
 
@@ -1392,7 +1392,7 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
       ? await refreshCustomerBalance(client, tenantId, current.customer_id)
       : null;
 
-    // 🏦 الخزينة: قبض الدفعة المسجّلة على الفاتورة
+    // الخزينة: قبض الدفعة المسجّلة على الفاتورة
     await postTreasuryEntry(client, {
       tenantId,
       userId: user.sub,
@@ -1404,7 +1404,7 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
       partyType: 'customer',
       partyId: current.customer_id || null,
       reference: current.invoice_number,
-      description: `دفعة على الفاتورة ${current.invoice_number}`,
+      description: `دفعة على الفاتورة${current.invoice_number}`,
       txnDate: pickDate(req.body.date),
       sourceType: 'sales_invoice',
       sourceId: current.id,
@@ -1473,25 +1473,25 @@ router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (
     if (current.status !== 'cancelled') {
       await reverseInvoiceEffects(
         client, user, current, itemsRes.rows,
-        `حذف الفاتورة ${current.invoice_number}`
+        `حذف الفاتورة${current.invoice_number}`
       );
     } else if (current.customer_id) {
       // الملغاة عُكست مسبقًا؛ ننظّف أي قيود متبقية ونعيد الرصيد
       await client.query(
         `DELETE FROM ledger_entries
-         WHERE tenant_id = $1 AND reference_id = $2 AND account_type = 'customer'`,
+ WHERE tenant_id = $1 AND reference_id = $2 AND account_type = 'customer'`,
         [tenantId, current.id]
       );
       await refreshCustomerBalance(client, tenantId, current.customer_id);
     }
 
-    // 🏦 عكس أي أثر خزينة (حماية مزدوجة)
+    // عكس أي أثر خزينة (حماية مزدوجة)
     await reverseTreasuryForSource(client, {
       tenantId,
       userId: user.sub,
       sourceType: 'sales_invoice',
       sourceId: current.id,
-      reason: `عكس خزينة حذف الفاتورة ${current.invoice_number}`,
+      reason: `عكس خزينة حذف الفاتورة${current.invoice_number}`,
     });
 
     await client.query(`DELETE FROM sales_invoice_items WHERE invoice_id = $1`, [current.id]);

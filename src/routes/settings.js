@@ -4,7 +4,7 @@
 //
 //  التركيب في app.js:
 //    app.use('/api/settings', require('./routes/settings'));
-//  ⚠️ قبل هذا المسار يجب أن يكون optionalAuth مُطبَّقًا (ل req.user)
+// قبل هذا المسار يجب أن يكون optionalAuth مُطبَّقًا (ل req.user)
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -159,7 +159,7 @@ router.get('/team-menus', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════════════════════
 //  GET /api/settings/public — للهبوط/الموبايل (بلا توكن)
 // ═══════════════════════════════════════════════════════════════
-router.get('/public', async (_req, res) => {
+router.get('/public', async (req, res) => {
   try {
     const { settings } = await getSettings('platform');
     const code = settings.currency || 'EGP';
@@ -178,8 +178,10 @@ router.get('/public', async (_req, res) => {
         currencySymbol: meta.ar,
         currencySymbolEn: meta.en,
         currencyDecimals: meta.decimals,
+        effectiveCurrency: req.currency || null,
         planPrices: settings.planPrices || null,
         planConfig: settings.planConfig || null,
+        themeColors: settings.themeColors || {},
       },
     });
   } catch (err) {
@@ -197,6 +199,8 @@ router.get('/public', async (_req, res) => {
         currencySymbol: CURRENCIES.EGP.ar,
         currencySymbolEn: CURRENCIES.EGP.en,
         currencyDecimals: CURRENCIES.EGP.decimals,
+        effectiveCurrency: req.currency || null,
+        themeColors: {},
       },
     });
   }
@@ -246,7 +250,7 @@ router.patch('/', optionalAuth, async (req, res) => {
       audit: typeof req.audit === 'function' ? req.audit.bind(req) : null,
     });
 
-    // 🔄 إبطال كاش الصلاحيات بعد أي تعديل عليها
+    // إبطال كاش الصلاحيات بعد أي تعديل عليها
     if (scope === 'tenant' && patch?.role_permissions) {
       try {
         const { invalidateTenantPermissions } = require('../middleware/permissions');
@@ -254,7 +258,7 @@ router.patch('/', optionalAuth, async (req, res) => {
           req.body?.tenant_id || req.user.tenant_id
         );
       } catch (err) {
-        console.warn('⚠️ permissions cache invalidate failed:', err.message);
+        console.warn('permissions cache invalidate failed:', err.message);
       }
     }
 

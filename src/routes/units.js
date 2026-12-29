@@ -1,11 +1,11 @@
 // ═══════════════════════════════════════════════════════════════
 //  src/routes/units.js  —  النسخة المعدّلة (دعم التحويل بين الوحدات)
-//  ✅ RLS + Audit (كما الأصل)
-//  ✅ معامل تحويل موجب إجباري
-//  ✅ الوحدة الأساسية: واحدة لكل محل، ومعاملها = 1 دائمًا
-//  ✅ منع تكرار الاسم/الرمز داخل المحل
-//  ✅ نقطة /rls/base لمعرفة وحدة الأساس
-//  ✅ حذف محمي (مستخدمة في product_units)
+// RLS + Audit (كما الأصل)
+// معامل تحويل موجب إجباري
+// الوحدة الأساسية: واحدة لكل محل، ومعاملها = 1 دائمًا
+// منع تكرار الاسم/الرمز داخل المحل
+// نقطة /rls/base لمعرفة وحدة الأساس
+// حذف محمي (مستخدمة في product_units)
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -18,7 +18,7 @@ const router = express.Router();
 router.use(auditMiddleware);
 
 // ═══════════════════════════════════════════════
-//  🔧 أدوات مساعدة
+// أدوات مساعدة
 // ═══════════════════════════════════════════════
 
 /** معامل التحويل: رقم موجب فقط */
@@ -37,16 +37,16 @@ const clean = (v) => (typeof v === 'string' ? v.trim() : '');
 const findDuplicate = async (user, tenantId, name, symbol, excludeId = null) => {
   const params = [tenantId, name.toLowerCase()];
   let sql = `SELECT id, name, symbol FROM units
-              WHERE tenant_id = $1
-                AND (LOWER(TRIM(name)) = $2`;
+ WHERE tenant_id = $1
+ AND (LOWER(TRIM(name)) = $2`;
   if (symbol) {
     params.push(symbol.toLowerCase());
-    sql += ` OR (symbol IS NOT NULL AND LOWER(TRIM(symbol)) = $${params.length})`;
+    sql += `OR (symbol IS NOT NULL AND LOWER(TRIM(symbol)) = $${params.length})`;
   }
   sql += ')';
   if (excludeId) {
     params.push(excludeId);
-    sql += ` AND id <> $${params.length}`;
+    sql += `AND id <> $${params.length}`;
   }
   sql += ' LIMIT 1';
 
@@ -61,10 +61,10 @@ const findDuplicate = async (user, tenantId, name, symbol, excludeId = null) => 
 const findOtherBase = async (user, tenantId, excludeId = null) => {
   const params = [tenantId];
   let sql = `SELECT id, name FROM units
-              WHERE tenant_id = $1 AND is_base = true`;
+ WHERE tenant_id = $1 AND is_base = true`;
   if (excludeId) {
     params.push(excludeId);
-    sql += ` AND id <> $${params.length}`;
+    sql += `AND id <> $${params.length}`;
   }
   sql += ' LIMIT 1';
 
@@ -85,10 +85,10 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, symbol, type, conversion_factor, is_base,
-              is_active, tenant_id, organization_id, created_at
-       FROM units
-       ORDER BY is_base DESC, name
-       LIMIT 200`
+ is_active, tenant_id, organization_id, created_at
+ FROM units
+ ORDER BY is_base DESC, name
+ LIMIT 200`
     );
 
     res.json({
@@ -105,7 +105,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/units/rls/active — النشطة فقط
-//  ⚠️ قبل /:id
+// قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/active', optionalAuth, async (req, res) => {
   try {
@@ -114,10 +114,10 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, symbol, type, conversion_factor, is_base,
-              is_active, tenant_id, organization_id
-       FROM units
-       WHERE is_active = true
-       ORDER BY is_base DESC, name`
+ is_active, tenant_id, organization_id
+ FROM units
+ WHERE is_active = true
+ ORDER BY is_base DESC, name`
     );
 
     res.json({ ok: true, count: result.rows.length, data: result.rows });
@@ -129,7 +129,7 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/units/rls/base — وحدة الأساس للمحل
-//  ⚠️ قبل /:id
+// قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/base', optionalAuth, async (req, res) => {
   try {
@@ -141,10 +141,10 @@ router.get('/rls/base', optionalAuth, async (req, res) => {
     const { rows } = await queryAsUser(
       user,
       `SELECT id, name, symbol, type, conversion_factor
-         FROM units
-        WHERE is_base = true
-        ORDER BY created_at
-        LIMIT 1`
+ FROM units
+ WHERE is_base = true
+ ORDER BY created_at
+ LIMIT 1`
     );
 
     if (rows.length === 0) {
@@ -189,17 +189,17 @@ router.post('/rls', optionalAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'tenant_id_required' });
     }
 
-    // 🔁 تكرار الاسم/الرمز
+    // تكرار الاسم/الرمز
     const duplicate = await findDuplicate(user, tenantId, unitName, unitSymbol);
     if (duplicate) {
       return res.status(409).json({
         ok: false,
         error: 'duplicate_unit',
-        message: `توجد وحدة بنفس الاسم أو الرمز: ${duplicate.name}`,
+        message: `توجد وحدة بنفس الاسم أو الرمز:${duplicate.name}`,
       });
     }
 
-    // ⚖️ معامل التحويل
+    // معامل التحويل
     let factor = normalizeFactor(conversion_factor ?? 1);
     if (factor === null) {
       return res.status(400).json({
@@ -209,14 +209,14 @@ router.post('/rls', optionalAuth, async (req, res) => {
       });
     }
 
-    // 🎯 وحدة أساس واحدة فقط، ومعاملها 1
+    // وحدة أساس واحدة فقط، ومعاملها 1
     if (is_base) {
       const otherBase = await findOtherBase(user, tenantId);
       if (otherBase) {
         return res.status(409).json({
           ok: false,
           error: 'base_unit_exists',
-          message: `توجد وحدة أساس بالفعل: ${otherBase.name}`,
+          message: `توجد وحدة أساس بالفعل:${otherBase.name}`,
         });
       }
       factor = 1;
@@ -225,10 +225,10 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO units
-         (name, symbol, type, conversion_factor, is_base, is_active,
-          tenant_id, organization_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING *`,
+ (name, symbol, type, conversion_factor, is_base, is_active,
+ tenant_id, organization_id)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ RETURNING *`,
       [
         unitName,
         unitSymbol || null,
@@ -287,17 +287,17 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Unit not found' });
     }
 
-    // 🔁 تكرار الاسم/الرمز (باستثناء نفسها)
+    // تكرار الاسم/الرمز (باستثناء نفسها)
     const duplicate = await findDuplicate(user, tenantId, unitName, unitSymbol, id);
     if (duplicate) {
       return res.status(409).json({
         ok: false,
         error: 'duplicate_unit',
-        message: `توجد وحدة بنفس الاسم أو الرمز: ${duplicate.name}`,
+        message: `توجد وحدة بنفس الاسم أو الرمز:${duplicate.name}`,
       });
     }
 
-    // ⚖️ معامل التحويل
+    // معامل التحويل
     let factor = normalizeFactor(conversion_factor ?? old.conversion_factor ?? 1);
     if (factor === null) {
       return res.status(400).json({
@@ -307,14 +307,14 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       });
     }
 
-    // 🎯 وحدة أساس واحدة فقط، ومعاملها 1
+    // وحدة أساس واحدة فقط، ومعاملها 1
     if (is_base) {
       const otherBase = await findOtherBase(user, tenantId, id);
       if (otherBase) {
         return res.status(409).json({
           ok: false,
           error: 'base_unit_exists',
-          message: `توجد وحدة أساس بالفعل: ${otherBase.name}`,
+          message: `توجد وحدة أساس بالفعل:${otherBase.name}`,
         });
       }
       factor = 1;
@@ -323,11 +323,11 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE units
-       SET name = $1, symbol = $2, type = $3,
-           conversion_factor = $4, is_base = $5, is_active = $6,
-           updated_at = NOW()
-       WHERE id = $7
-       RETURNING *`,
+ SET name = $1, symbol = $2, type = $3,
+ conversion_factor = $4, is_base = $5, is_active = $6,
+ updated_at = NOW()
+ WHERE id = $7
+ RETURNING *`,
       [
         unitName,
         unitSymbol || null,
@@ -360,7 +360,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  DELETE /api/units/rls/:id — حذف (مع RLS)
-//  ⚠️ منع الحذف إن كانت الوحدة مستخدمة أو هي الأساس
+// منع الحذف إن كانت الوحدة مستخدمة أو هي الأساس
 // ═══════════════════════════════════════════════
 router.delete('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -371,7 +371,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
 
     const { id } = req.params;
 
-    // 🎯 لا حذف لوحدة الأساس
+    // لا حذف لوحدة الأساس
     const baseCheck = await queryAsUser(
       user,
       'SELECT id, name, is_base FROM units WHERE id = $1',
@@ -401,7 +401,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(409).json({
         ok: false,
         error: 'unit_in_use',
-        message: `لا يمكن حذف هذه الوحدة لأنها مستخدمة في ${usageCount} منتج`,
+        message: `لا يمكن حذف هذه الوحدة لأنها مستخدمة في${usageCount}منتج`,
       });
     }
 

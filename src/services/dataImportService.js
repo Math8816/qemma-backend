@@ -120,7 +120,7 @@ function textValue(value) {
 function requiredText(row, key, label) {
   const value = textValue(row[key]);
   if (!value) {
-    const err = new Error(`${label} is required`);
+    const err = new Error(`${label}is required`);
     err.field = key;
     throw err;
   }
@@ -143,12 +143,12 @@ function parseNumber(value, key, label, { allowNegative = true } = {}) {
   const normalized = String(value).replace(/,/g, '').replace(/\s+/g, '').trim();
   const parsed = Number(normalized);
   if (!Number.isFinite(parsed)) {
-    const err = new Error(`${label} must be a number (${value})`);
+    const err = new Error(`${label}must be a number (${value})`);
     err.field = key;
     throw err;
   }
   if (!allowNegative && parsed < 0) {
-    const err = new Error(`${label} cannot be negative`);
+    const err = new Error(`${label}cannot be negative`);
     err.field = key;
     throw err;
   }
@@ -221,7 +221,7 @@ function parseSpreadsheet(buffer, fileName, def) {
   const missing = def.required.filter((key) => !columns.has(key));
   if (missing.length > 0) {
     const labels = missing.map((key) => def.fields.find((f) => f.key === key)?.label || key);
-    throw new ImportError('missing_columns', `Missing required column(s): ${labels.join(', ')}`, {
+    throw new ImportError('missing_columns', `Missing required column(s):${labels.join(', ')}`, {
       errors: labels.map((label) => ({ field: label, message: 'Missing required column' })),
     });
   }
@@ -240,7 +240,7 @@ function parseSpreadsheet(buffer, fileName, def) {
 
   if (rows.length === 0) throw new ImportError('empty_file', 'The uploaded file contains no data rows');
   if (rows.length > MAX_ROWS) {
-    throw new ImportError('too_many_rows', `Maximum ${MAX_ROWS} rows are allowed per file`);
+    throw new ImportError('too_many_rows', `Maximum${MAX_ROWS}rows are allowed per file`);
   }
 
   return { rows, fileName: sanitizeFileName(fileName) };
@@ -293,8 +293,8 @@ async function resolveCategory(client, ctx, rawName, allowCreate = true) {
   if (!record && allowCreate) {
     const result = await client.query(
       `INSERT INTO categories (name, tenant_id, organization_id, is_active)
-       VALUES ($1, $2, $3, true)
-       RETURNING id, name, description, color, is_active`,
+ VALUES ($1, $2, $3, true)
+ RETURNING id, name, description, color, is_active`,
       [name, ctx.tenantId, ctx.organizationId]
     );
     record = result.rows[0];
@@ -313,8 +313,8 @@ async function resolveCompany(client, ctx, rawName, allowCreate = true) {
   if (!record && allowCreate) {
     const result = await client.query(
       `INSERT INTO companies (name, tenant_id, organization_id, is_active)
-       VALUES ($1, $2, $3, true)
-       RETURNING id, name, phone, email, website, address, tax_id, is_active`,
+ VALUES ($1, $2, $3, true)
+ RETURNING id, name, phone, email, website, address, tax_id, is_active`,
       [name, ctx.tenantId, ctx.organizationId]
     );
     record = result.rows[0];
@@ -346,8 +346,8 @@ async function resolveSalesRep(client, ctx, rawName, rawPhone, { allowCreate = t
   if (!record && allowCreate) {
     const result = await client.query(
       `INSERT INTO sales_reps (full_name, phone, email, tenant_id, organization_id, is_active)
-       VALUES ($1, $2, $3, $4, $5, true)
-       RETURNING id, full_name, phone, email, is_active`,
+ VALUES ($1, $2, $3, $4, $5, true)
+ RETURNING id, full_name, phone, email, is_active`,
       [name, phone || null, null, ctx.tenantId, ctx.organizationId]
     );
     record = result.rows[0];
@@ -386,7 +386,7 @@ async function updateRecord(client, table, id, changes) {
   const values = keys.map((key) => changes[key]);
   values.push(id);
   await client.query(
-    `UPDATE "${table}" SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
+    `UPDATE "${table}" SET${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
     values
   );
   return true;
@@ -411,8 +411,8 @@ async function importCategory(client, ctx, row) {
 
   const result = await client.query(
     `INSERT INTO categories (name, description, color, is_active, tenant_id, organization_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING id, name, description, color, is_active`,
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING id, name, description, color, is_active`,
     [name, patch.description || null, patch.color || null, patch.is_active ?? true, ctx.tenantId, ctx.organizationId]
   );
   ctx.categories.byName.set(key, result.rows[0]);
@@ -441,8 +441,8 @@ async function importCompany(client, ctx, row) {
 
   const result = await client.query(
     `INSERT INTO companies (name, phone, email, website, address, tax_id, is_active, tenant_id, organization_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     RETURNING id, name, phone, email, website, address, tax_id, is_active`,
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ RETURNING id, name, phone, email, website, address, tax_id, is_active`,
     [name, patch.phone || null, patch.email || null, patch.website || null, patch.address || null, patch.tax_id || null, patch.is_active ?? true, ctx.tenantId, ctx.organizationId]
   );
   ctx.companies.byName.set(key, result.rows[0]);
@@ -480,14 +480,14 @@ async function importSupplier(client, ctx, row) {
       const credit = openingDiff > 0 ? amount : 0;
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1, $2, $3, 'supplier', 'adjustment', NULL, NULL,
-                 $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'supplier', 'adjustment', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
         [
           ctx.tenantId, ctx.organizationId, existing.id, debit, credit,
-          `تصحيح رصيد افتتاحي - ${name}: ${oldOpening.toFixed(2)} → ${openingBalance.toFixed(2)}`,
+          `تصحيح رصيد افتتاحي -${name}:${oldOpening.toFixed(2)}→${openingBalance.toFixed(2)}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({ source: 'opening_balance_update', importer: 'data_import', old_balance: oldOpening, new_balance: openingBalance, difference: openingDiff }),
         ]
@@ -503,9 +503,9 @@ async function importSupplier(client, ctx, row) {
   const opening = openingBalance ?? 0;
   const result = await client.query(
     `INSERT INTO suppliers
-       (name, phone, email, address, category_id, opening_balance, balance, total_paid, tenant_id, organization_id, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9, $10)
-     RETURNING id, name, phone, email, address, category_id, opening_balance, balance, is_active`,
+ (name, phone, email, address, category_id, opening_balance, balance, total_paid, tenant_id, organization_id, is_active)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, 0, $8, $9, $10)
+ RETURNING id, name, phone, email, address, category_id, opening_balance, balance, is_active`,
     [name, patch.phone || null, patch.email || null, patch.address || null, category?.id || null, opening, opening, ctx.tenantId, ctx.organizationId, patch.is_active ?? true]
   );
   ctx.suppliers.byName.set(key, result.rows[0]);
@@ -515,14 +515,14 @@ async function importSupplier(client, ctx, row) {
     const credit = opening > 0 ? amount : 0;
     await client.query(
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata)
-       VALUES ($1, $2, $3, 'supplier', 'opening', NULL, NULL,
-               $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'supplier', 'opening', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
       [
         ctx.tenantId, ctx.organizationId, result.rows[0].id, debit, credit,
-        `رصيد افتتاحي - ${name}`,
+        `رصيد افتتاحي -${name}`,
         new Date().toISOString().split('T')[0],
         JSON.stringify({ source: 'opening_balance', importer: 'data_import' }),
       ]
@@ -559,8 +559,8 @@ async function importSalesRep(client, ctx, row) {
 
   const result = await client.query(
     `INSERT INTO sales_reps (full_name, phone, email, tenant_id, organization_id, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     RETURNING id, full_name, phone, email, is_active`,
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING id, full_name, phone, email, is_active`,
     [name, phone, patch.email || null, ctx.tenantId, ctx.organizationId, patch.is_active ?? true]
   );
   ctx.salesReps.byName.set(key, result.rows[0]);
@@ -606,14 +606,14 @@ async function importCustomer(client, ctx, row) {
       const credit = openingDiff < 0 ? amount : 0;
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1, $2, $3, 'customer', 'adjustment', NULL, NULL,
-                 $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'customer', 'adjustment', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
         [
           ctx.tenantId, ctx.organizationId, existing.id, debit, credit,
-          `تصحيح رصيد افتتاحي - ${name}: ${oldOpening.toFixed(2)} → ${openingBalance.toFixed(2)}`,
+          `تصحيح رصيد افتتاحي -${name}:${oldOpening.toFixed(2)}→${openingBalance.toFixed(2)}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({ source: 'opening_balance_update', importer: 'data_import', old_balance: oldOpening, new_balance: openingBalance, difference: openingDiff }),
         ]
@@ -634,10 +634,10 @@ async function importCustomer(client, ctx, row) {
   const opening = openingBalance ?? 0;
   const result = await client.query(
     `INSERT INTO customers
-       (full_name, phone, email, address, opening_balance, balance, total_purchases,
-        sales_rep_id, credit_limit, tenant_id, organization_id, is_active)
-     VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10, $11)
-     RETURNING id, full_name, phone, email, address, sales_rep_id, opening_balance, balance, credit_limit, is_active`,
+ (full_name, phone, email, address, opening_balance, balance, total_purchases,
+ sales_rep_id, credit_limit, tenant_id, organization_id, is_active)
+ VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9, $10, $11)
+ RETURNING id, full_name, phone, email, address, sales_rep_id, opening_balance, balance, credit_limit, is_active`,
     [name, phone, patch.email || null, patch.address || null, opening, opening, rep?.id || null, creditLimit ?? null, ctx.tenantId, ctx.organizationId, patch.is_active ?? true]
   );
   ctx.customers.byName.set(key, result.rows[0]);
@@ -648,14 +648,14 @@ async function importCustomer(client, ctx, row) {
     const credit = opening < 0 ? amount : 0;
     await client.query(
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata)
-       VALUES ($1, $2, $3, 'customer', 'opening', NULL, NULL,
-               $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'customer', 'opening', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
       [
         ctx.tenantId, ctx.organizationId, result.rows[0].id, debit, credit,
-        `رصيد افتتاحي - ${name}`,
+        `رصيد افتتاحي -${name}`,
         new Date().toISOString().split('T')[0],
         JSON.stringify({ source: 'opening_balance', importer: 'data_import' }),
       ]
@@ -685,8 +685,8 @@ async function importProduct(client, ctx, row) {
 
   const result = await client.query(
     `INSERT INTO products (name, category_id, company_id, tenant_id, organization_id)
-     VALUES ($1, $2, $3, $4, $5)
-     RETURNING id, name, category_id, company_id`,
+ VALUES ($1, $2, $3, $4, $5)
+ RETURNING id, name, category_id, company_id`,
     [name, category?.id || null, company?.id || null, ctx.tenantId, ctx.organizationId]
   );
   ctx.products.byName.set(key, result.rows[0]);
@@ -711,16 +711,16 @@ async function importRows(client, def, rows, mode, ctx) {
     const row = rows[i];
     const savepoint = `import_row_${i}`;
     ctx.rowCreated = [];
-    await client.query(`SAVEPOINT ${savepoint}`);
+    await client.query(`SAVEPOINT${savepoint}`);
     try {
       const outcome = await importer(client, ctx, row);
-      await client.query(`RELEASE SAVEPOINT ${savepoint}`);
+      await client.query(`RELEASE SAVEPOINT${savepoint}`);
       if (outcome.status === 'inserted') stats.inserted += 1;
       else if (outcome.status === 'updated') stats.updated += 1;
       else stats.skipped += 1;
     } catch (err) {
-      await client.query(`ROLLBACK TO SAVEPOINT ${savepoint}`).catch(() => {});
-      await client.query(`RELEASE SAVEPOINT ${savepoint}`).catch(() => {});
+      await client.query(`ROLLBACK TO SAVEPOINT${savepoint}`).catch(() => {});
+      await client.query(`RELEASE SAVEPOINT${savepoint}`).catch(() => {});
       // A row can auto-create a referenced category/company/sales rep before
       // failing validation later. Keep the in-memory maps consistent with the
       // savepoint rollback so following rows do not reuse rolled-back ids.
@@ -744,7 +744,7 @@ async function importRows(client, def, rows, mode, ctx) {
       errors.push(detail);
       stats.errors = errors.length;
       if (mode === 'strict') {
-        errors[errors.length - 1].message = `Row ${row.__row}: ${detail.message}`;
+        errors[errors.length - 1].message = `Row${row.__row}:${detail.message}`;
         throw new ImportError('import_failed', 'Strict import validation failed', {
           status: 400,
           errors,
@@ -789,13 +789,13 @@ async function listTenants({ search = '', limit = 500 } = {}) {
   const safeLimit = Math.min(Math.max(Number(limit) || 500, 1), 1000);
   const result = await servicePool.query(
     `SELECT t.id, t.name, t.email, t.phone, t.subscription_plan,
-            t.subscription_status, t.pharmacy_enabled, t.is_active,
-            t.organization_id, o.name AS organization_name
-       FROM tenants t
-       LEFT JOIN organizations o ON o.id = t.organization_id
-      WHERE ($1 = '' OR t.name ILIKE $2 OR t.email ILIKE $2 OR t.id::text ILIKE $2)
-      ORDER BY t.name ASC
-      LIMIT $3`,
+ t.subscription_status, t.pharmacy_enabled, t.is_active,
+ t.organization_id, o.name AS organization_name
+ FROM tenants t
+ LEFT JOIN organizations o ON o.id = t.organization_id
+ WHERE ($1 = '' OR t.name ILIKE $2 OR t.email ILIKE $2 OR t.id::text ILIKE $2)
+ ORDER BY t.name ASC
+ LIMIT $3`,
     [q, `%${q}%`, safeLimit]
   );
   return result.rows;
@@ -830,7 +830,7 @@ async function importMasterData({
 
     const tenantResult = await client.query(
       `SELECT id, name, organization_id, pharmacy_enabled
-         FROM tenants WHERE id = $1 LIMIT 1`,
+ FROM tenants WHERE id = $1 LIMIT 1`,
       [tenantId]
     );
     const tenant = tenantResult.rows[0];
@@ -869,8 +869,8 @@ async function importMasterData({
 
     await client.query(
       `INSERT INTO audit_log
-        (user_id, user_email, tenant_id, action, table_name, old_data, new_data, ip_address, user_agent)
-       VALUES ($1, $2, $3, 'import', 'data_import', NULL, $4, $5, $6)`,
+ (user_id, user_email, tenant_id, action, table_name, old_data, new_data, ip_address, user_agent)
+ VALUES ($1, $2, $3, 'import', 'data_import', NULL, $4, $5, $6)`,
       [
         userId || null,
         userEmail || null,

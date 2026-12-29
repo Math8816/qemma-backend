@@ -25,11 +25,11 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, phone, email, website, address,
-              tax_id, is_active, tenant_id, organization_id,
-              created_at, updated_at
-       FROM companies
-       ORDER BY name
-       LIMIT 200`
+ tax_id, is_active, tenant_id, organization_id,
+ created_at, updated_at
+ FROM companies
+ ORDER BY name
+ LIMIT 200`
     );
 
     res.json({
@@ -46,7 +46,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/companies/rls/active — النشطة فقط
-//  ⚠️ قبل /:id
+// قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/active', optionalAuth, async (req, res) => {
   try {
@@ -55,10 +55,10 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, phone, email, website, address, tax_id,
-              is_active, tenant_id, organization_id
-       FROM companies
-       WHERE is_active = true
-       ORDER BY name`
+ is_active, tenant_id, organization_id
+ FROM companies
+ WHERE is_active = true
+ ORDER BY name`
     );
 
     res.json({
@@ -101,10 +101,10 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO companies
-         (name, phone, email, website, address, tax_id, is_active,
-          tenant_id, organization_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-       RETURNING *`,
+ (name, phone, email, website, address, tax_id, is_active,
+ tenant_id, organization_id)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ RETURNING *`,
       [
         name.trim(),
         phone || null,
@@ -157,11 +157,11 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE companies
-       SET name = $1, phone = $2, email = $3, website = $4,
-           address = $5, tax_id = $6, is_active = $7,
-           updated_at = NOW()
-       WHERE id = $8
-       RETURNING *`,
+ SET name = $1, phone = $2, email = $3, website = $4,
+ address = $5, tax_id = $6, is_active = $7,
+ updated_at = NOW()
+ WHERE id = $8
+ RETURNING *`,
       [
         name.trim(),
         phone || null,
@@ -195,7 +195,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  DELETE /api/companies/rls/:id — حذف (مع RLS)
-//  ⚠️ منع الحذف إن كان هناك منتجات مرتبطة
+// منع الحذف إن كان هناك منتجات مرتبطة
 // ═══════════════════════════════════════════════
 router.delete('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -215,7 +215,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     if (productCount > 0) {
       return res.status(409).json({
         ok: false,
-        error: `لا يمكن حذف هذه الشركة لأنها مرتبطة بـ ${productCount} منتج`,
+        error: `لا يمكن حذف هذه الشركة لأنها مرتبطة بـ${productCount}منتج`,
       });
     }
 

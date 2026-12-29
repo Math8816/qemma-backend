@@ -55,17 +55,17 @@ router.get('/', optionalAuth, requirePermission('employees'), async (req, res) =
       // Owner → مستخدمي سلسته
       if (user.organization_id) {
         params.push(user.organization_id);
-        whereClause += ` AND organization_id = $${params.length}`;
+        whereClause += `AND organization_id = $${params.length}`;
       }
     } else if (['store_admin', 'store_manager'].includes(user.role)) {
       // Store Admin → موظفي فرعه فقط
       if (user.tenant_id) {
         params.push(user.tenant_id);
-        whereClause += ` AND tenant_id = $${params.length}`;
+        whereClause += `AND tenant_id = $${params.length}`;
       }
 
-      // ⭐ استبعاد الأدوار الإدارية العليا
-      whereClause += ` AND role NOT IN ('developer', 'owner', 'org_admin', 'org_accountant')`;
+      // استبعاد الأدوار الإدارية العليا
+      whereClause += `AND role NOT IN ('developer', 'owner', 'org_admin', 'org_accountant')`;
     } else {
       // باقي الأدوار → لا يرون أحد
       return res.json({ ok: true, count: 0, data: [] });
@@ -76,28 +76,28 @@ router.get('/', optionalAuth, requirePermission('employees'), async (req, res) =
 
     if (tenant_id && user.role === 'developer') {
       params.push(tenant_id);
-      whereClause += ` AND tenant_id = $${params.length}`;
+      whereClause += `AND tenant_id = $${params.length}`;
     }
 
     if (role && user.role === 'developer') {
       params.push(role);
-      whereClause += ` AND role = $${params.length}`;
+      whereClause += `AND role = $${params.length}`;
     }
 
     if (is_active !== undefined) {
       params.push(is_active === 'true');
-      whereClause += ` AND is_active = $${params.length}`;
+      whereClause += `AND is_active = $${params.length}`;
     }
 
     // ─── 3. جلب البيانات ───
     const result = await queryAsUser(
       user,
       `SELECT id, email, full_name, phone, role, tenant_id, organization_id,
-              is_active, invite_status, created_at
-       FROM users
-       ${whereClause}
-       ORDER BY created_at DESC
-       LIMIT 200`,
+ is_active, invite_status, created_at
+ FROM users
+${whereClause}
+ ORDER BY created_at DESC
+ LIMIT 200`,
       params
     );
 
@@ -123,7 +123,7 @@ router.get('/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, email, full_name, phone, role, tenant_id, organization_id, is_active, created_at
-       FROM users WHERE id = $1`,
+ FROM users WHERE id = $1`,
       [req.params.id]
     );
 
@@ -182,8 +182,8 @@ router.post('/', optionalAuth, requirePermission('employees'), async (req, res) 
     const result = await queryAsUser(
       currentUser,
       `INSERT INTO users (id, email, full_name, role, password_hash, tenant_id, organization_id, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, email, full_name, role, tenant_id, organization_id, is_active, created_at`,
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+ RETURNING id, email, full_name, role, tenant_id, organization_id, is_active, created_at`,
       [
         id,
         email.toLowerCase().trim(),
@@ -301,7 +301,7 @@ router.put('/me/password', optionalAuth, async (req, res) => {
         recordId: user.sub,
       });
     } catch (auditErr) {
-      console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
+      console.warn('audit failed (non-fatal):', auditErr.message);
     }
 
     res.json({ ok: true, message: 'تم تغيير كلمة المرور' });
@@ -332,7 +332,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
     }
 
     // ═══ فحص الصلاحية ═══
-    // 🔓 الخدمة الذاتية: المستخدم يعدّل اسمه/هاتفه فقط
+    // الخدمة الذاتية: المستخدم يعدّل اسمه/هاتفه فقط
     const isSelf = String(currentUser.sub) === String(req.params.id);
 
     if (isSelf) {
@@ -402,9 +402,9 @@ router.put('/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       currentUser,
       `UPDATE users
-       SET ${updates.join(', ')}, updated_at = NOW()
-       WHERE id = $${values.length}
-       RETURNING id, email, full_name, phone, role, tenant_id, organization_id, is_active, updated_at`,
+ SET${updates.join(', ')}, updated_at = NOW()
+ WHERE id = $${values.length}
+ RETURNING id, email, full_name, phone, role, tenant_id, organization_id, is_active, updated_at`,
       values
     );
 
@@ -457,7 +457,7 @@ router.put('/:id/role', optionalAuth, requirePermission('employees'), async (req
     const result = await queryAsUser(
       currentUser,
       `UPDATE users SET role = $1, updated_at = NOW() WHERE id = $2
-       RETURNING id, email, full_name, role, is_active`,
+ RETURNING id, email, full_name, role, is_active`,
       [role, req.params.id]
     );
 
@@ -515,7 +515,7 @@ router.put('/:id/active', optionalAuth, requireEmployeeOrOrgRoles, async (req, r
     const result = await queryAsUser(
       currentUser,
       `UPDATE users SET is_active = $1, updated_at = NOW() WHERE id = $2
-       RETURNING id, email, full_name, role, is_active`,
+ RETURNING id, email, full_name, role, is_active`,
       [is_active, req.params.id]
     );
 

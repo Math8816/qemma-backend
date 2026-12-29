@@ -2,9 +2,9 @@
 //  src/routes/organizations.js
 //  إدارة السلاسل والفروع
 //
-//  🔧 تعديل إصلاح إعدادات المالك:
-//  ✅ owner / org_admin يعدّلان «اسم» سلستهما فقط
-//  ✅ المطوّر فقط يعدّل plan / is_active / subscription_status
+// تعديل إصلاح إعدادات المالك:
+// owner / org_admin يعدّلان «اسم» سلستهما فقط
+// المطوّر فقط يعدّل plan / is_active / subscription_status
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -48,7 +48,7 @@ router.post('/', optionalAuth, async (req, res) => {
     const orgAddress = address === undefined || address === null ? null : String(address).trim() || null;
     if (!name?.trim()) return res.status(400).json({ ok: false, error: 'اسم السلسلة مطلوب' });
     if (!ORG_PLANS.includes(plan)) {
-      return res.status(400).json({ ok: false, error: `الباقة يجب أن تكون: ${ORG_PLANS.join(', ')}` });
+      return res.status(400).json({ ok: false, error: `الباقة يجب أن تكون:${ORG_PLANS.join(', ')}` });
     }
 
     const requestedCountry = country ? normalizeCountry(country) : null;
@@ -71,11 +71,11 @@ router.post('/', optionalAuth, async (req, res) => {
 
       const { rows } = await client.query(
         `INSERT INTO organizations
-          (name, plan, max_branches, current_branches, owner_id, created_by,
-           is_active, subscription_status, subscription_started_at, subscription_expires_at,
-           phone, address, pharmacy_enabled)
-         VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days', $5, $6, $7)
-         RETURNING *`,
+ (name, plan, max_branches, current_branches, owner_id, created_by,
+ is_active, subscription_status, subscription_started_at, subscription_expires_at,
+ phone, address, pharmacy_enabled)
+ VALUES ($1, $2, $3, 0, NULL, $4, true, 'active', NOW(), NOW() + INTERVAL '365 days', $5, $6, $7)
+ RETURNING *`,
         [
           name.trim(),
           plan,
@@ -121,12 +121,12 @@ router.get('/me/current', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT o.*,
-              (SELECT s.value FROM settings s
-                WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
-              (SELECT s.value FROM settings s
-                WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
-       FROM organizations o
-       WHERE o.id = $1`,
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
+ FROM organizations o
+ WHERE o.id = $1`,
       [req.user.organization_id]
     );
     res.json({ ok: true, data: rows[0] || null });
@@ -147,13 +147,13 @@ router.get('/:id', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT o.*, u.full_name AS owner_name, u.email AS owner_email,
-              (SELECT s.value FROM settings s
-                WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
-              (SELECT s.value FROM settings s
-                WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
-       FROM organizations o
-       LEFT JOIN users u ON u.id = o.owner_id
-       WHERE o.id = $1`,
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
+ FROM organizations o
+ LEFT JOIN users u ON u.id = o.owner_id
+ WHERE o.id = $1`,
       [req.params.id]
     );
 
@@ -248,7 +248,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
     values.push(req.params.id);
 
     const { rows } = await pool.query(
-      `UPDATE organizations SET ${updates.join(', ')} WHERE id = $${values.length} RETURNING *`,
+      `UPDATE organizations SET${updates.join(', ')}WHERE id = $${values.length}RETURNING *`,
       values
     );
 
@@ -287,10 +287,10 @@ router.get('/:id/branches', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT b.*, t.name AS tenant_name, t.is_active AS tenant_active, t.subscription_plan
-       FROM branches b
-       LEFT JOIN tenants t ON t.id = b.tenant_id
-       WHERE b.organization_id = $1
-       ORDER BY b.is_hq DESC, b.name`,
+ FROM branches b
+ LEFT JOIN tenants t ON t.id = b.tenant_id
+ WHERE b.organization_id = $1
+ ORDER BY b.is_hq DESC, b.name`,
       [req.params.id]
     );
 
@@ -319,8 +319,8 @@ router.post('/:id/branches', optionalAuth, async (req, res) => {
 
     const orgRes = await client.query(
       `SELECT plan, max_branches, current_branches, subscription_status,
-              subscription_started_at, subscription_expires_at
-       FROM organizations WHERE id = $1`,
+ subscription_started_at, subscription_expires_at
+ FROM organizations WHERE id = $1`,
       [req.params.id]
     );
 
@@ -332,13 +332,13 @@ router.post('/:id/branches', optionalAuth, async (req, res) => {
     const org = orgRes.rows[0];
     if (org.current_branches >= org.max_branches) {
       await client.query('ROLLBACK');
-      return res.status(409).json({ ok: false, error: `الحد الأقصى ${org.max_branches} فروع` });
+      return res.status(409).json({ ok: false, error: `الحد الأقصى${org.max_branches}فروع` });
     }
 
     const orgCurrency = await resolveOrganizationCurrency(req.params.id, client);
 
     // ═══════════════════════════════════════════════════════════
-//  🎯 خريطة تحويل: باقة السلسلة → باقة الفرع
+// خريطة تحويل: باقة السلسلة → باقة الفرع
 //  premium    → standard_plus
 //  enterprise → standard_plus
 // ═══════════════════════════════════════════════════════════
@@ -349,13 +349,13 @@ const ORG_TO_STORE_PLAN = {
 
 const storePlan = ORG_TO_STORE_PLAN[org.plan] || 'standard_plus';
 
-console.log(`🏢 Creating branch "${name.trim()}" — org plan: ${org.plan} → store plan: ${storePlan}`);
+console.log(` Creating branch "${name.trim()}" org plan: ${org.plan} store plan: ${storePlan}`);
 
 const tenantRes = await client.query(
   `INSERT INTO tenants (name, email, phone, address, organization_id, subscription_plan,
-     subscription_status, subscription_started_at, subscription_expires_at, is_active)
-   VALUES ($1, '', $2, $3, $4, $5, $6, $7, $8, true)
-   RETURNING *`,
+ subscription_status, subscription_started_at, subscription_expires_at, is_active)
+ VALUES ($1, '', $2, $3, $4, $5, $6, $7, $8, true)
+ RETURNING *`,
   [
     name.trim(),
     phone,
@@ -378,8 +378,8 @@ const tenantRes = await client.query(
 
     const branchRes = await client.query(
       `INSERT INTO branches (organization_id, tenant_id, name, code, address, phone, is_hq, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, true)
-       RETURNING *`,
+ VALUES ($1, $2, $3, $4, $5, $6, $7, true)
+ RETURNING *`,
       [req.params.id, tenant.id, name.trim(), code, address, phone, finalHq]
     );
 
@@ -394,7 +394,7 @@ const tenantRes = await client.query(
     try {
       await ensureDefaultTreasury(servicePool, tenant.id);
     } catch (err) {
-      console.warn('⚠️ branch treasury create failed (non-fatal):', err.code, err.message);
+      console.warn('branch treasury create failed (non-fatal):', err.code, err.message);
     }
 
     res.status(201).json({ ok: true, success: true, branch: branchRes.rows[0], tenant });
@@ -427,9 +427,9 @@ router.put('/:id/branches/:branchId', optionalAuth, async (req, res) => {
 
     const branchRes = await client.query(
       `SELECT b.id, b.tenant_id
-       FROM branches b
-       WHERE b.id = $1 AND b.organization_id = $2
-       FOR UPDATE`,
+ FROM branches b
+ WHERE b.id = $1 AND b.organization_id = $2
+ FOR UPDATE`,
       [req.params.branchId, req.params.id]
     );
     if (branchRes.rows.length === 0) {
@@ -444,20 +444,20 @@ router.put('/:id/branches/:branchId', optionalAuth, async (req, res) => {
 
     const updatedBranch = await client.query(
       `UPDATE branches
-       SET name = $1, code = $2, address = $3, phone = $4, updated_at = NOW()
-       WHERE id = $5
-       RETURNING *`,
+ SET name = $1, code = $2, address = $3, phone = $4, updated_at = NOW()
+ WHERE id = $5
+ RETURNING *`,
       [name.trim(), code, address, phone, req.params.branchId]
     );
 
     if (tenantId) {
       const tenantUpdate = await client.query(
         `UPDATE tenants
-         SET name = $1,
-             phone = COALESCE($2, phone),
-             address = COALESCE($3, address),
-             updated_at = NOW()
-         WHERE id = $4`,
+ SET name = $1,
+ phone = COALESCE($2, phone),
+ address = COALESCE($3, address),
+ updated_at = NOW()
+ WHERE id = $4`,
         [name.trim(), phone, address, tenantId]
       );
 
@@ -481,7 +481,7 @@ router.put('/:id/branches/:branchId', optionalAuth, async (req, res) => {
         newData: updatedBranch.rows[0],
       });
     } catch (auditErr) {
-      console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
+      console.warn('audit failed (non-fatal):', auditErr.message);
     }
 
     res.json({ ok: true, success: true, branch: updatedBranch.rows[0] });
@@ -599,7 +599,7 @@ router.delete('/:id/branches/:branchId', optionalAuth, async (req, res) => {
 
     for (const t of tables) {
       try {
-        await client.query(`DELETE FROM ${t} WHERE tenant_id = $1`, [tenantId]);
+        await client.query(`DELETE FROM${t}WHERE tenant_id = $1`, [tenantId]);
       } catch (e) { /* skip */ }
     }
 
@@ -608,7 +608,7 @@ router.delete('/:id/branches/:branchId', optionalAuth, async (req, res) => {
     await client.query(`DELETE FROM branches WHERE id = $1`, [req.params.branchId]);
     await client.query(
       `UPDATE organizations SET current_branches = GREATEST(0, current_branches - 1), updated_at = NOW()
-       WHERE id = $1`,
+ WHERE id = $1`,
       [req.params.id]
     );
 
@@ -656,10 +656,10 @@ router.get('/:id/staff', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT id, full_name, email, phone, role, is_active, created_at,
-              invite_status, tenant_id, organization_id
-       FROM users
-       WHERE organization_id = $1 AND role = 'store_admin'
-       ORDER BY created_at DESC`,
+ invite_status, tenant_id, organization_id
+ FROM users
+ WHERE organization_id = $1 AND role = 'store_admin'
+ ORDER BY created_at DESC`,
       [req.params.id]
     );
     res.json({ ok: true, count: rows.length, data: rows });
@@ -679,10 +679,10 @@ router.delete('/:id', optionalAuth, async (req, res) => {
 
     await client.query(
       `DELETE FROM analytics_visits
-        WHERE organization_id = $1::text
-           OR tenant_id IN (
-             SELECT id::text FROM tenants WHERE organization_id = $1::uuid
-           )`,
+ WHERE organization_id = $1::text
+ OR tenant_id IN (
+ SELECT id::text FROM tenants WHERE organization_id = $1::uuid
+ )`,
       [req.params.id]
     );
 
@@ -706,7 +706,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     for (const b of branchesRes.rows) {
       for (const t of tables) {
         try {
-          await client.query(`DELETE FROM ${t} WHERE tenant_id = $1`, [b.tenant_id]);
+          await client.query(`DELETE FROM${t}WHERE tenant_id = $1`, [b.tenant_id]);
         } catch (e) { /* skip */ }
       }
       await client.query(`DELETE FROM users WHERE tenant_id = $1`, [b.tenant_id]);
@@ -771,32 +771,32 @@ router.get('/', optionalAuth, async (req, res) => {
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const { rows } = await pool.query(`
-      SELECT
-        o.id,
-        o.name,
-        o.plan,
-        o.max_branches,
-        o.current_branches,
-        o.owner_id,
-        o.is_active,
-        o.subscription_status,
-        o.subscription_started_at,
-        o.subscription_expires_at,
-        o.created_at,
-        o.updated_at,
-        o.phone,
-        o.address,
-        o.pharmacy_enabled,
-        u.full_name AS owner_name,
-        u.email AS owner_email,
-        (SELECT s.value FROM settings s
-          WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
-        (SELECT s.value FROM settings s
-          WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
-      FROM organizations o
-      LEFT JOIN users u ON u.id = o.owner_id
-      ORDER BY o.created_at DESC
-    `);
+ SELECT
+ o.id,
+ o.name,
+ o.plan,
+ o.max_branches,
+ o.current_branches,
+ o.owner_id,
+ o.is_active,
+ o.subscription_status,
+ o.subscription_started_at,
+ o.subscription_expires_at,
+ o.created_at,
+ o.updated_at,
+ o.phone,
+ o.address,
+ o.pharmacy_enabled,
+ u.full_name AS owner_name,
+ u.email AS owner_email,
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = o.id AND s.key = 'country' LIMIT 1) AS country,
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = o.id AND s.key = 'currency' LIMIT 1) AS currency
+ FROM organizations o
+ LEFT JOIN users u ON u.id = o.owner_id
+ ORDER BY o.created_at DESC
+`);
 
     res.json({ ok: true, count: rows.length, data: rows });
   } catch (err) {

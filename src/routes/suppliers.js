@@ -25,16 +25,16 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         s.id, s.name, s.phone, s.email, s.address, s.category_id,
-         s.balance, s.opening_balance, s.total_paid,
-         s.tenant_id, s.organization_id, s.created_at, s.updated_at,
-         c.name AS category_name,
-         c.color AS category_color
-       FROM suppliers s
-       LEFT JOIN categories c ON c.id = s.category_id
-       WHERE s.is_active = true
-       ORDER BY s.name
-       LIMIT 500`
+ s.id, s.name, s.phone, s.email, s.address, s.category_id,
+ s.balance, s.opening_balance, s.total_paid,
+ s.tenant_id, s.organization_id, s.created_at, s.updated_at,
+ c.name AS category_name,
+ c.color AS category_color
+ FROM suppliers s
+ LEFT JOIN categories c ON c.id = s.category_id
+ WHERE s.is_active = true
+ ORDER BY s.name
+ LIMIT 500`
     );
 
     res.json({
@@ -59,9 +59,9 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT s.*, c.name AS category_name, c.color AS category_color
-       FROM suppliers s
-       LEFT JOIN categories c ON c.id = s.category_id
-       WHERE s.id = $1`,
+ FROM suppliers s
+ LEFT JOIN categories c ON c.id = s.category_id
+ WHERE s.id = $1`,
       [req.params.id]
     );
 
@@ -114,11 +114,11 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
     const supResult = await client.query(
       `INSERT INTO suppliers
-         (name, phone, email, address, category_id,
-          opening_balance, balance, total_paid,
-          tenant_id, organization_id, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
-       RETURNING *`,
+ (name, phone, email, address, category_id,
+ opening_balance, balance, total_paid,
+ tenant_id, organization_id, is_active)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true)
+ RETURNING *`,
       [
         name.trim(), phone || null, email || null, address || null,
         category_id || null, openingBal, openingBal, 0, tenantId, organizationId,
@@ -135,14 +135,14 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1, $2, $3, 'supplier', 'opening', NULL, NULL,
-                 $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'supplier', 'opening', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
         [
           tenantId, organizationId, supplier.id, debit, credit,
-          `رصيد افتتاحي - ${supplier.name}`,
+          `رصيد افتتاحي -${supplier.name}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({ source: 'opening_balance' }),
         ]
@@ -168,7 +168,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  PUT /api/suppliers/rls/:id — تحديث (مع RLS)
-//  ✅ يدعم opening_balance + يُحدّث balance + قيد adjustment
+// يدعم opening_balance + يُحدّث balance + قيد adjustment
 // ═══════════════════════════════════════════════
 router.put('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -209,11 +209,11 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE suppliers
-       SET name = $1, phone = $2, email = $3, address = $4,
-           category_id = $5, opening_balance = $6, balance = $7,
-           updated_at = NOW()
-       WHERE id = $8
-       RETURNING *`,
+ SET name = $1, phone = $2, email = $3, address = $4,
+ category_id = $5, opening_balance = $6, balance = $7,
+ updated_at = NOW()
+ WHERE id = $8
+ RETURNING *`,
       [
         name.trim(), phone || null, email || null, address || null,
         category_id || null, newOpeningBal, newBalance, req.params.id,
@@ -227,15 +227,15 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       await queryAsUser(
         user,
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1, $2, $3, 'supplier', 'adjustment', NULL, NULL,
-                 $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'supplier', 'adjustment', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
         [
           user.tenant_id, user.organization_id || null, req.params.id,
           debit, credit,
-          `تصحيح رصيد افتتاحي - ${oldSupplier.name}: ${oldOpeningBal.toFixed(2)} → ${newOpeningBal.toFixed(2)}`,
+          `تصحيح رصيد افتتاحي -${oldSupplier.name}:${oldOpeningBal.toFixed(2)}→${newOpeningBal.toFixed(2)}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({
             source: 'opening_balance_update',
@@ -287,16 +287,16 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(409).json({
         ok: false,
         error: 'SUPPLIER_HAS_BALANCE',
-        error_description: `لا يمكن حذف "${supplier.name}" — رصيده ${balance.toFixed(2)}. سوّ الرصيد أولاً.`,
+        error_description: `لا يمكن حذف "${supplier.name}" — رصيده${balance.toFixed(2)}. سوّ الرصيد أولاً.`,
       });
     }
 
     const result = await queryAsUser(
       user,
       `UPDATE suppliers
-       SET is_active = false, deleted_at = NOW(), updated_at = NOW()
-       WHERE id = $1
-       RETURNING *`,
+ SET is_active = false, deleted_at = NOW(), updated_at = NOW()
+ WHERE id = $1
+ RETURNING *`,
       [req.params.id]
     );
 

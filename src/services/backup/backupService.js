@@ -1,7 +1,7 @@
 // src/services/backup/backupService.js
 // ═══════════════════════════════════════════════════════════
-//  🎯 Backup Service — منطق النسخ (generic)
-//  ✅ الاستعادة ذرّية: معاملة واحدة، أو تراجع كامل
+// Backup Service — منطق النسخ (generic)
+// الاستعادة ذرّية: معاملة واحدة، أو تراجع كامل
 // ═══════════════════════════════════════════════════════════
 
 const crypto = require('crypto');
@@ -38,7 +38,7 @@ const TENANT_TABLES = [
 const ORG_SCOPED_TABLES = ['branches'];
 
 // ═══════════════════════════════════════════════════════════
-//  📥 Fetch a table
+// Fetch a table
 // ═══════════════════════════════════════════════════════════
 async function fetchTable(db, table, scopeId, scopeType, tenantIds) {
   let sql, params;
@@ -49,23 +49,23 @@ async function fetchTable(db, table, scopeId, scopeType, tenantIds) {
       params = [scopeId];
     } else {
       sql = `SELECT * FROM analytics_visits
-             WHERE organization_id = $1 OR tenant_id = ANY($2::text[])`;
+ WHERE organization_id = $1 OR tenant_id = ANY($2::text[])`;
       params = [scopeId, tenantIds];
     }
   } else if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
-    sql = `SELECT * FROM ${table} WHERE organization_id = $1`;
+    sql = `SELECT * FROM${table}WHERE organization_id = $1`;
     params = [scopeId];
   } else if (scopeType === 'organization') {
     if (tenantIds.length === 0) return [];
-    sql = `SELECT * FROM ${table} WHERE tenant_id = ANY($1::uuid[])`;
+    sql = `SELECT * FROM${table}WHERE tenant_id = ANY($1::uuid[])`;
     params = [tenantIds];
   } else {
-    sql = `SELECT * FROM ${table} WHERE tenant_id = $1`;
+    sql = `SELECT * FROM${table}WHERE tenant_id = $1`;
     params = [scopeId];
   }
 
   if (table === 'users') {
-    sql += ` AND role != 'developer'`;
+    sql += `AND role!= 'developer'`;
   }
 
   const result = await db.query(sql, params);
@@ -73,7 +73,7 @@ async function fetchTable(db, table, scopeId, scopeType, tenantIds) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  💾 Create Backup
+// Create Backup
 // ═══════════════════════════════════════════════════════════
 async function createBackup(user, scopeId, scopeType, metadata = {}) {
   // Read every table inside one REPEATABLE READ RLS transaction so the
@@ -150,7 +150,7 @@ async function createBackup(user, scopeId, scopeType, metadata = {}) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📤 Import .qbak — حفظ الملف ثم استعادته
+// Import.qbak — حفظ الملف ثم استعادته
 // ═══════════════════════════════════════════════════════════
 async function importBackup(user, scopeId, scopeType, fileBuffer) {
   const backupData = await backupStorage.decodeFile(fileBuffer);
@@ -208,7 +208,7 @@ async function importBackup(user, scopeId, scopeType, fileBuffer) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📥 Restore Backup — ذرّية بالكامل
+// Restore Backup — ذرّية بالكامل
 // ═══════════════════════════════════════════════════════════
 async function restoreBackup(user, backupId, scopeId, scopeType) {
   // 1. تحميل والتحقق قبل أي حذف
@@ -251,7 +251,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
     for (const table of reverseTables) {
       if (table === 'users') continue;
 
-      // 🛡️ لا تحذف جدولًا غير موجود في النسخة المستعادة
+      // لا تحذف جدولًا غير موجود في النسخة المستعادة
      if (!Object.prototype.hasOwnProperty.call(backupData.tables || {}, table)) {
        continue;
      }
@@ -263,18 +263,18 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
           params = [scopeId];
         } else {
           sql = `DELETE FROM analytics_visits
-                 WHERE organization_id = $1 OR tenant_id = ANY($2::text[])`;
+ WHERE organization_id = $1 OR tenant_id = ANY($2::text[])`;
           params = [scopeId, tenantIds];
         }
       } else if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
-        sql = `DELETE FROM ${table} WHERE organization_id = $1`;
+        sql = `DELETE FROM${table}WHERE organization_id = $1`;
         params = [scopeId];
       } else if (scopeType === 'organization') {
         if (tenantIds.length === 0) continue;
-        sql = `DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`;
+        sql = `DELETE FROM${table}WHERE tenant_id = ANY($1::uuid[])`;
         params = [tenantIds];
       } else {
-        sql = `DELETE FROM ${table} WHERE tenant_id = $1`;
+        sql = `DELETE FROM${table}WHERE tenant_id = $1`;
         params = [scopeId];
       }
       await client.query(sql, params);
@@ -299,13 +299,13 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
           const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
           const updates = fields
             .filter((f) => f !== 'id')
-            .map((f) => `${f} = EXCLUDED.${f}`)
+            .map((f) => `${f}= EXCLUDED.${f}`)
             .join(', ');
 
           await client.query(
             `INSERT INTO users (${fields.join(', ')})
-             VALUES (${placeholders})
-             ON CONFLICT (id) DO UPDATE SET ${updates}`,
+ VALUES (${placeholders})
+ ON CONFLICT (id) DO UPDATE SET${updates}`,
             values
           );
           totalInserted++;
@@ -334,9 +334,9 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
         }
 
         await client.query(
-          `INSERT INTO ${table} (${fields.join(', ')})
-           VALUES ${valueGroups.join(', ')}
-           ON CONFLICT DO NOTHING`,
+          `INSERT INTO${table}(${fields.join(', ')})
+ VALUES${valueGroups.join(', ')}
+ ON CONFLICT DO NOTHING`,
           allValues
         );
         totalInserted += chunk.length;

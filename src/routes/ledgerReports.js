@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════
 //  src/routes/ledgerReports.js
 //  تقارير دفتر الأستاذ — 8 endpoints
-//  ✅ يتوافق مع ledgerReports.js (frontend)
+// يتوافق مع ledgerReports.js (frontend)
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -14,7 +14,7 @@ const router = express.Router();
 router.use(auditMiddleware);
 
 // ═══════════════════════════════════════════════
-//  📅 Helper: حساب نطاق التاريخ
+// Helper: حساب نطاق التاريخ
 // ═══════════════════════════════════════════════
 function getDateRange(period = 'month', startDate = null, endDate = null) {
   if (period === 'custom' && startDate && endDate) {
@@ -96,21 +96,21 @@ router.get('/journal', optionalAuth, async (req, res) => {
 
     if (entryType) {
       params.push(entryType);
-      where += ` AND entry_type = $${params.length}`;
+      where += `AND entry_type = $${params.length}`;
     }
     if (accountType) {
       params.push(accountType);
-      where += ` AND account_type = $${params.length}`;
+      where += `AND account_type = $${params.length}`;
     }
     if (accountId) {
       params.push(accountId);
-      where += ` AND account_id = $${params.length}`;
+      where += `AND account_id = $${params.length}`;
     }
 
     const result = await queryAsUser(
       user,
-      `SELECT * FROM ledger_entries ${where}
-       ORDER BY entry_date ASC, created_at ASC`,
+      `SELECT * FROM ledger_entries${where}
+ ORDER BY entry_date ASC, created_at ASC`,
       params
     );
 
@@ -155,13 +155,13 @@ router.get('/trial-balance', optionalAuth, async (req, res) => {
     const entriesRes = await queryAsUser(
       user,
       `SELECT 
-         account_id, account_type,
-         COALESCE(SUM(debit), 0)::numeric AS total_debit,
-         COALESCE(SUM(credit), 0)::numeric AS total_credit
-       FROM ledger_entries
-       WHERE tenant_id = $1
-         AND entry_date >= $2 AND entry_date <= $3
-       GROUP BY account_id, account_type`,
+ account_id, account_type,
+ COALESCE(SUM(debit), 0)::numeric AS total_debit,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND entry_date >= $2 AND entry_date <= $3
+ GROUP BY account_id, account_type`,
       [tenantId, start, end]
     );
 
@@ -229,9 +229,9 @@ router.get('/sales-purchases', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT * FROM ledger_entries
-       WHERE tenant_id = $1
-         AND entry_date >= $2 AND entry_date <= $3
-         AND entry_type IN ('invoice', 'return')`,
+ WHERE tenant_id = $1
+ AND entry_date >= $2 AND entry_date <= $3
+ AND entry_type IN ('invoice', 'return')`,
       [tenantId, start, end]
     );
 
@@ -288,14 +288,14 @@ router.get('/cash-flow', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         account_type,
-         COALESCE(debit, 0) AS debit,
-         COALESCE(credit, 0) AS credit,
-         COALESCE(metadata->>'payment_type', 'cash') AS payment_type
-       FROM ledger_entries
-       WHERE tenant_id = $1
-         AND entry_type = 'payment'
-         AND entry_date >= $2 AND entry_date <= $3`,
+ account_type,
+ COALESCE(debit, 0) AS debit,
+ COALESCE(credit, 0) AS credit,
+ COALESCE(metadata->>'payment_type', 'cash') AS payment_type
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND entry_type = 'payment'
+ AND entry_date >= $2 AND entry_date <= $3`,
       [tenantId, start, end]
     );
 
@@ -350,9 +350,9 @@ router.get('/tax', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT * FROM ledger_entries
-       WHERE tenant_id = $1
-         AND entry_date >= $2 AND entry_date <= $3
-         AND tax_amount > 0`,
+ WHERE tenant_id = $1
+ AND entry_date >= $2 AND entry_date <= $3
+ AND tax_amount > 0`,
       [tenantId, start, end]
     );
 
@@ -425,7 +425,7 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
     const assetsRes = await queryAsUser(
       user,
       `SELECT id, full_name, balance FROM customers
-       WHERE tenant_id = $1 AND balance > 0`,
+ WHERE tenant_id = $1 AND balance > 0`,
       [tenantId]
     );
 
@@ -433,7 +433,7 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
     const liabRes = await queryAsUser(
       user,
       `SELECT id, name, balance FROM suppliers
-       WHERE tenant_id = $1 AND balance > 0`,
+ WHERE tenant_id = $1 AND balance > 0`,
       [tenantId]
     );
 
@@ -441,13 +441,13 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
     const inventoryRes = await queryAsUser(
       user,
       `SELECT COALESCE(SUM(s.quantity * COALESCE(pu.cost, 0)), 0)::numeric AS value
-       FROM stock s
-       LEFT JOIN product_units pu
-         ON pu.product_id = s.product_id
-        AND pu.unit_id = s.unit_id
-        AND pu.tenant_id = s.tenant_id
-       JOIN units u ON u.id = s.unit_id
-       WHERE s.tenant_id = $1 AND u.is_base = TRUE`,
+ FROM stock s
+ LEFT JOIN product_units pu
+ ON pu.product_id = s.product_id
+ AND pu.unit_id = s.unit_id
+ AND pu.tenant_id = s.tenant_id
+ JOIN units u ON u.id = s.unit_id
+ WHERE s.tenant_id = $1 AND u.is_base = TRUE`,
       [tenantId]
     );
     const inventoryValue = Number(inventoryRes.rows[0]?.value) || 0;
@@ -456,14 +456,14 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
     const ledgerRes = await queryAsUser(
       user,
       `SELECT 
-         account_type, entry_type,
-         COALESCE(SUM(debit), 0)::numeric AS total_debit,
-         COALESCE(SUM(credit), 0)::numeric AS total_credit,
-         COALESCE(SUM(tax_amount), 0)::numeric AS total_tax
-       FROM ledger_entries
-       WHERE tenant_id = $1
-         AND entry_date >= $2 AND entry_date <= $3
-       GROUP BY account_type, entry_type`,
+ account_type, entry_type,
+ COALESCE(SUM(debit), 0)::numeric AS total_debit,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit,
+ COALESCE(SUM(tax_amount), 0)::numeric AS total_tax
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND entry_date >= $2 AND entry_date <= $3
+ GROUP BY account_type, entry_type`,
       [tenantId, start, end]
     );
 
@@ -528,27 +528,27 @@ router.get('/income-statement', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT entry_type,
-                COALESCE(SUM(debit), 0)::numeric AS total_debit,
-                COALESCE(SUM(credit), 0)::numeric AS total_credit,
-                COALESCE(SUM(tax_amount), 0)::numeric AS total_tax
-         FROM ledger_entries
-         WHERE tenant_id = $1
-           AND account_type = 'customer'
-           AND entry_date >= $2 AND entry_date <= $3
-         GROUP BY entry_type`,
+ COALESCE(SUM(debit), 0)::numeric AS total_debit,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit,
+ COALESCE(SUM(tax_amount), 0)::numeric AS total_tax
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND account_type = 'customer'
+ AND entry_date >= $2 AND entry_date <= $3
+ GROUP BY entry_type`,
         [tenantId, start, end]
       ),
       queryAsUser(
         user,
         `SELECT entry_type,
-                COALESCE(SUM(debit), 0)::numeric AS total_debit,
-                COALESCE(SUM(credit), 0)::numeric AS total_credit,
-                COALESCE(SUM(tax_amount), 0)::numeric AS total_tax
-         FROM ledger_entries
-         WHERE tenant_id = $1
-           AND account_type = 'supplier'
-           AND entry_date >= $2 AND entry_date <= $3
-         GROUP BY entry_type`,
+ COALESCE(SUM(debit), 0)::numeric AS total_debit,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit,
+ COALESCE(SUM(tax_amount), 0)::numeric AS total_tax
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND account_type = 'supplier'
+ AND entry_date >= $2 AND entry_date <= $3
+ GROUP BY entry_type`,
         [tenantId, start, end]
       ),
     ]);
@@ -618,14 +618,14 @@ router.get('/detailed', optionalAuth, async (req, res) => {
     let where = 'WHERE tenant_id = $1 AND entry_date >= $2 AND entry_date <= $3';
     const params = [tenantId, start, end];
 
-    if (entryType) { params.push(entryType); where += ` AND entry_type = $${params.length}`; }
-    if (accountType) { params.push(accountType); where += ` AND account_type = $${params.length}`; }
-    if (accountId) { params.push(accountId); where += ` AND account_id = $${params.length}`; }
+    if (entryType) { params.push(entryType); where += `AND entry_type = $${params.length}`; }
+    if (accountType) { params.push(accountType); where += `AND account_type = $${params.length}`; }
+    if (accountId) { params.push(accountId); where += `AND account_id = $${params.length}`; }
 
     const result = await queryAsUser(
       user,
-      `SELECT * FROM ledger_entries ${where}
-       ORDER BY entry_date ASC, created_at ASC`,
+      `SELECT * FROM ledger_entries${where}
+ ORDER BY entry_date ASC, created_at ASC`,
       params
     );
 

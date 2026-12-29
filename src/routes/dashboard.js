@@ -1,8 +1,8 @@
 // ═══════════════════════════════════════════════
 //  src/routes/dashboard.js
 //  لوحة Owner — 9 endpoints
-//  ✅ يتوافق مع dashboardService.js (frontend)
-//  ✅ يعتمد على organization_id من JWT
+// يتوافق مع dashboardService.js (frontend)
+// يعتمد على organization_id من JWT
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -43,7 +43,7 @@ async function getOrgTenantIds(user, organizationId) {
   const r = await queryAsUser(
     user,
     `SELECT tenant_id FROM branches
-     WHERE organization_id = $1 AND is_active = true`,
+ WHERE organization_id = $1 AND is_active = true`,
     [organizationId]
   );
   return (r.rows || []).map((b) => b.tenant_id).filter(Boolean);
@@ -62,7 +62,7 @@ router.get('/rls/overview', optionalAuth, async (req, res) => {
     const [branchesRes, productsRes, customersRes, invoicesRes] = await Promise.all([
       queryAsUser(user,
         `SELECT COUNT(*)::int AS c FROM branches
-         WHERE organization_id = $1 AND is_active = true`,
+ WHERE organization_id = $1 AND is_active = true`,
         [orgId]
       ),
       queryAsUser(user,
@@ -75,10 +75,10 @@ router.get('/rls/overview', optionalAuth, async (req, res) => {
       ),
       queryAsUser(user,
         `SELECT COALESCE(SUM(total), 0)::numeric AS revenue,
-                COUNT(*)::int AS count
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND status NOT IN ('cancelled', 'voided')`,
+ COUNT(*)::int AS count
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND status NOT IN ('cancelled', 'voided')`,
         [orgId]
       ),
     ]);
@@ -118,36 +118,36 @@ router.get('/rls/branches-stats', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         b.id, b.tenant_id, b.name, b.code, b.is_hq, b.is_active, b.created_at,
-         t.name AS tenant_name,
-         t.is_active AS tenant_active,
-         COALESCE(inv.sales_count, 0)::int AS "salesCount",
-         COALESCE(inv.total_sales, 0)::numeric AS "totalSales",
-         COALESCE(cust.customers_count, 0)::int AS "customersCount",
-         COALESCE(prod.products_count, 0)::int AS "productsCount"
-       FROM branches b
-       LEFT JOIN tenants t ON t.id = b.tenant_id
-       LEFT JOIN (
-         SELECT tenant_id,
-                COUNT(*)::int AS sales_count,
-                SUM(total) AS total_sales
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND status NOT IN ('cancelled', 'voided')
-         GROUP BY tenant_id
-       ) inv ON inv.tenant_id = b.tenant_id
-       LEFT JOIN (
-         SELECT tenant_id, COUNT(*)::int AS customers_count
-         FROM customers WHERE organization_id = $1
-         GROUP BY tenant_id
-       ) cust ON cust.tenant_id = b.tenant_id
-       LEFT JOIN (
-         SELECT tenant_id, COUNT(*)::int AS products_count
-         FROM products WHERE organization_id = $1
-         GROUP BY tenant_id
-       ) prod ON prod.tenant_id = b.tenant_id
-       WHERE b.organization_id = $1 AND b.is_active = true
-       ORDER BY b.is_hq DESC, b.name`,
+ b.id, b.tenant_id, b.name, b.code, b.is_hq, b.is_active, b.created_at,
+ t.name AS tenant_name,
+ t.is_active AS tenant_active,
+ COALESCE(inv.sales_count, 0)::int AS "salesCount",
+ COALESCE(inv.total_sales, 0)::numeric AS "totalSales",
+ COALESCE(cust.customers_count, 0)::int AS "customersCount",
+ COALESCE(prod.products_count, 0)::int AS "productsCount"
+ FROM branches b
+ LEFT JOIN tenants t ON t.id = b.tenant_id
+ LEFT JOIN (
+ SELECT tenant_id,
+ COUNT(*)::int AS sales_count,
+ SUM(total) AS total_sales
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND status NOT IN ('cancelled', 'voided')
+ GROUP BY tenant_id
+ ) inv ON inv.tenant_id = b.tenant_id
+ LEFT JOIN (
+ SELECT tenant_id, COUNT(*)::int AS customers_count
+ FROM customers WHERE organization_id = $1
+ GROUP BY tenant_id
+ ) cust ON cust.tenant_id = b.tenant_id
+ LEFT JOIN (
+ SELECT tenant_id, COUNT(*)::int AS products_count
+ FROM products WHERE organization_id = $1
+ GROUP BY tenant_id
+ ) prod ON prod.tenant_id = b.tenant_id
+ WHERE b.organization_id = $1 AND b.is_active = true
+ ORDER BY b.is_hq DESC, b.name`,
       [orgId]
     );
 
@@ -176,18 +176,18 @@ router.get('/rls/branches-sales', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         si.tenant_id,
-         b.name,
-         b.is_hq,
-         COALESCE(SUM(si.total), 0)::numeric AS total,
-         COUNT(*)::int AS count
-       FROM sales_invoices si
-       LEFT JOIN branches b ON b.tenant_id = si.tenant_id
-       WHERE si.organization_id = $1
-         AND si.date >= $2
-         AND si.status NOT IN ('cancelled', 'voided')
-       GROUP BY si.tenant_id, b.name, b.is_hq
-       ORDER BY total DESC`,
+ si.tenant_id,
+ b.name,
+ b.is_hq,
+ COALESCE(SUM(si.total), 0)::numeric AS total,
+ COUNT(*)::int AS count
+ FROM sales_invoices si
+ LEFT JOIN branches b ON b.tenant_id = si.tenant_id
+ WHERE si.organization_id = $1
+ AND si.date >= $2
+ AND si.status NOT IN ('cancelled', 'voided')
+ GROUP BY si.tenant_id, b.name, b.is_hq
+ ORDER BY total DESC`,
       [orgId, startDate]
     );
 
@@ -221,21 +221,21 @@ router.get('/rls/top-products', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         sii.product_id,
-         MAX(sii.product_name) AS name,
-         COALESCE(SUM(sii.quantity * COALESCE(pu.conversion_factor, 1)), 0)::numeric AS total_quantity,
-         COALESCE(SUM(sii.total), 0)::numeric AS total_revenue
-       FROM sales_invoice_items sii
-       INNER JOIN sales_invoices si ON si.id = sii.invoice_id
-       LEFT JOIN product_units pu
-         ON pu.product_id = sii.product_id
-        AND pu.unit_id = sii.unit_id
-        AND pu.tenant_id = sii.tenant_id
-       WHERE si.organization_id = $1
-         AND si.status NOT IN ('cancelled', 'voided')
-       GROUP BY sii.product_id
-       ORDER BY total_quantity DESC
-       LIMIT $2`,
+ sii.product_id,
+ MAX(sii.product_name) AS name,
+ COALESCE(SUM(sii.quantity * COALESCE(pu.conversion_factor, 1)), 0)::numeric AS total_quantity,
+ COALESCE(SUM(sii.total), 0)::numeric AS total_revenue
+ FROM sales_invoice_items sii
+ INNER JOIN sales_invoices si ON si.id = sii.invoice_id
+ LEFT JOIN product_units pu
+ ON pu.product_id = sii.product_id
+ AND pu.unit_id = sii.unit_id
+ AND pu.tenant_id = sii.tenant_id
+ WHERE si.organization_id = $1
+ AND si.status NOT IN ('cancelled', 'voided')
+ GROUP BY sii.product_id
+ ORDER BY total_quantity DESC
+ LIMIT $2`,
       [orgId, limit]
     );
 
@@ -270,17 +270,17 @@ router.get('/rls/top-customers', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         customer_id,
-         MAX(customer_name) AS name,
-         COALESCE(SUM(total), 0)::numeric AS total,
-         COUNT(*)::int AS count
-       FROM sales_invoices
-       WHERE organization_id = $1
-         AND date >= $2
-         AND status NOT IN ('cancelled', 'voided')
-       GROUP BY customer_id, customer_name
-       ORDER BY total DESC
-       LIMIT $3`,
+ customer_id,
+ MAX(customer_name) AS name,
+ COALESCE(SUM(total), 0)::numeric AS total,
+ COUNT(*)::int AS count
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND date >= $2
+ AND status NOT IN ('cancelled', 'voided')
+ GROUP BY customer_id, customer_name
+ ORDER BY total DESC
+ LIMIT $3`,
       [orgId, startDate, limit]
     );
 
@@ -314,12 +314,12 @@ router.get('/rls/period-stats', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT
-         COALESCE(SUM(total), 0)::numeric AS total_revenue,
-         COUNT(*)::int AS invoices_count
-       FROM sales_invoices
-       WHERE organization_id = $1
-         AND date >= $2
-         AND status NOT IN ('cancelled', 'voided')`,
+ COALESCE(SUM(total), 0)::numeric AS total_revenue,
+ COUNT(*)::int AS invoices_count
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND date >= $2
+ AND status NOT IN ('cancelled', 'voided')`,
       [orgId, startDate]
     );
 
@@ -363,12 +363,12 @@ router.get('/rls/branch-health', optionalAuth, async (req, res) => {
     const branchesRes = await queryAsUser(
       user,
       `SELECT b.id, b.tenant_id, b.name, b.code, b.is_hq
-       FROM branches b
-       INNER JOIN tenants t ON t.id = b.tenant_id
-       WHERE b.organization_id = $1
-         AND b.is_active = true
-         AND t.is_active = true
-       ORDER BY b.is_hq DESC, b.name`,
+ FROM branches b
+ INNER JOIN tenants t ON t.id = b.tenant_id
+ WHERE b.organization_id = $1
+ AND b.is_active = true
+ AND t.is_active = true
+ ORDER BY b.is_hq DESC, b.name`,
       [orgId]
     );
 
@@ -387,38 +387,38 @@ router.get('/rls/branch-health', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT tenant_id, total, paid, remaining, customer_id
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND tenant_id = ANY($2::uuid[])
-           AND date >= $3
-           AND status NOT IN ('cancelled', 'voided')`,
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND tenant_id = ANY($2::uuid[])
+ AND date >= $3
+ AND status NOT IN ('cancelled', 'voided')`,
         [orgId, tenantIds, startDate]
       ),
       queryAsUser(
         user,
         `SELECT tenant_id, total
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND tenant_id = ANY($2::uuid[])
-           AND date >= $3 AND date < $4
-           AND status NOT IN ('cancelled', 'voided')`,
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND tenant_id = ANY($2::uuid[])
+ AND date >= $3 AND date < $4
+ AND status NOT IN ('cancelled', 'voided')`,
         [orgId, tenantIds, prevStartDate, startDate]
       ),
       queryAsUser(
         user,
         `SELECT tenant_id, id
-         FROM customers
-         WHERE organization_id = $1 AND tenant_id = ANY($2::uuid[])`,
+ FROM customers
+ WHERE organization_id = $1 AND tenant_id = ANY($2::uuid[])`,
         [orgId, tenantIds]
       ),
       queryAsUser(
         user,
         `SELECT tenant_id, COUNT(*)::int AS low_count
-         FROM stock
-         WHERE tenant_id = ANY($1::uuid[])
-           AND min_quantity > 0
-           AND quantity <= min_quantity
-         GROUP BY tenant_id`,
+ FROM stock
+ WHERE tenant_id = ANY($1::uuid[])
+ AND min_quantity > 0
+ AND quantity <= min_quantity
+ GROUP BY tenant_id`,
         [tenantIds]
       ),
     ]);
@@ -520,19 +520,19 @@ router.get('/rls/comparison', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT total, paid, remaining, customer_id
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND date >= $2 AND date <= $3
-           AND status NOT IN ('cancelled', 'voided')`,
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND date >= $2 AND date <= $3
+ AND status NOT IN ('cancelled', 'voided')`,
         [orgId, startDate, endDate]
       ),
       queryAsUser(
         user,
         `SELECT total, paid, remaining, customer_id
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND date >= $2 AND date < $3
-           AND status NOT IN ('cancelled', 'voided')`,
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND date >= $2 AND date < $3
+ AND status NOT IN ('cancelled', 'voided')`,
         [orgId, prevStartDate, prevEndDate]
       ),
     ]);
@@ -605,11 +605,11 @@ router.get('/rls/alerts', optionalAuth, async (req, res) => {
     const branchesRes = await queryAsUser(
       user,
       `SELECT b.tenant_id, b.name, b.is_hq
-       FROM branches b
-       INNER JOIN tenants t ON t.id = b.tenant_id
-       WHERE b.organization_id = $1
-         AND b.is_active = true
-         AND t.is_active = true`,
+ FROM branches b
+ INNER JOIN tenants t ON t.id = b.tenant_id
+ WHERE b.organization_id = $1
+ AND b.is_active = true
+ AND t.is_active = true`,
       [orgId]
     );
 
@@ -627,43 +627,43 @@ router.get('/rls/alerts', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT tenant_id, total, paid, customer_id
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND tenant_id = ANY($2::uuid[])
-           AND date >= $3
-           AND status NOT IN ('cancelled', 'voided')`,
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND tenant_id = ANY($2::uuid[])
+ AND date >= $3
+ AND status NOT IN ('cancelled', 'voided')`,
         [orgId, tenantIds, startDate]
       ),
       queryAsUser(
         user,
         `SELECT tenant_id, total
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND tenant_id = ANY($2::uuid[])
-           AND date >= $3 AND date < $4
-           AND status NOT IN ('cancelled', 'voided')`,
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND tenant_id = ANY($2::uuid[])
+ AND date >= $3 AND date < $4
+ AND status NOT IN ('cancelled', 'voided')`,
         [orgId, tenantIds, prevStartDate, startDate]
       ),
       queryAsUser(
         user,
         `SELECT tenant_id, COUNT(*)::int AS low_count
-         FROM stock
-         WHERE tenant_id = ANY($1::uuid[])
-           AND min_quantity > 0
-           AND quantity <= min_quantity
-         GROUP BY tenant_id`,
+ FROM stock
+ WHERE tenant_id = ANY($1::uuid[])
+ AND min_quantity > 0
+ AND quantity <= min_quantity
+ GROUP BY tenant_id`,
         [tenantIds]
       ),
       queryAsUser(
         user,
         `SELECT tenant_id, COUNT(*)::int AS aging_count,
-                COALESCE(SUM(remaining), 0)::numeric AS aging_total
-         FROM sales_invoices
-         WHERE organization_id = $1
-           AND remaining > 0
-           AND date < $2
-           AND status NOT IN ('cancelled', 'voided')
-         GROUP BY tenant_id`,
+ COALESCE(SUM(remaining), 0)::numeric AS aging_total
+ FROM sales_invoices
+ WHERE organization_id = $1
+ AND remaining > 0
+ AND date < $2
+ AND status NOT IN ('cancelled', 'voided')
+ GROUP BY tenant_id`,
         [orgId, daysAgo(60)]
       ),
     ]);

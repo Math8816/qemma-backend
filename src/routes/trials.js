@@ -74,7 +74,7 @@ router.post('/convert', optionalAuth, async (req, res) => {
     if (!ALLOWED_PLANS.includes(subscriptionPlan)) {
       return res.status(400).json({
         ok: false,
-        error: `Invalid plan. Allowed: ${ALLOWED_PLANS.join(', ')}`,
+        error: `Invalid plan. Allowed:${ALLOWED_PLANS.join(', ')}`,
       });
     }
 
@@ -115,14 +115,14 @@ router.post('/convert', optionalAuth, async (req, res) => {
       userId = existingRes.rows[0].id;
       await client.query(
         `UPDATE users
-            SET role = 'store_admin',
-                is_active = true,
-                invite_status = 'accepted',
-                full_name = COALESCE(full_name, $2),
-                phone = COALESCE(phone, $3),
-                tenant_id = COALESCE(tenant_id, $4),
-                updated_at = NOW()
-          WHERE id = $1`,
+ SET role = 'store_admin',
+ is_active = true,
+ invite_status = 'accepted',
+ full_name = COALESCE(full_name, $2),
+ phone = COALESCE(phone, $3),
+ tenant_id = COALESCE(tenant_id, $4),
+ updated_at = NOW()
+ WHERE id = $1`,
         [
           userId,
           trialUser.full_name || null,
@@ -149,9 +149,9 @@ router.post('/convert', optionalAuth, async (req, res) => {
 
       await client.query(
         `INSERT INTO users
-          (id, email, full_name, phone, role, password_hash, tenant_id,
-           is_active, invite_status)
-         VALUES ($1, $2, $3, $4, 'store_admin', $5, $6, true, 'accepted')`,
+ (id, email, full_name, phone, role, password_hash, tenant_id,
+ is_active, invite_status)
+ VALUES ($1, $2, $3, $4, 'store_admin', $5, $6, true, 'accepted')`,
         [
           userId,
           trialUser.email,
@@ -170,12 +170,12 @@ router.post('/convert', optionalAuth, async (req, res) => {
 
       await client.query(
         `UPDATE tenants
-         SET subscription_plan = $1,
-             subscription_status = 'active',
-             subscription_started_at = $2,
-             subscription_expires_at = $3,
-             updated_at = NOW()
-         WHERE id = $4`,
+ SET subscription_plan = $1,
+ subscription_status = 'active',
+ subscription_started_at = $2,
+ subscription_expires_at = $3,
+ updated_at = NOW()
+ WHERE id = $4`,
         [subscriptionPlan, now, expiresAt, trialUser.tenant_id]
       );
     }
@@ -197,7 +197,7 @@ router.post('/convert', optionalAuth, async (req, res) => {
     res.json({
       ok: true,
       success: true,
-      message: '✅ تم تحويل المستخدم التجريبي إلى عميل دائم',
+      message: 'تم تحويل المستخدم التجريبي إلى عميل دائم',
       userId,
       email: trialUser.email,
       tenantId: trialUser.tenant_id,
@@ -234,12 +234,12 @@ router.post('/extend', optionalAuth, async (req, res) => {
 
     const result = await pool.query(
       `UPDATE trial_signups
-       SET trial_ends_at = GREATEST(
-         COALESCE(trial_ends_at, NOW()),
-         $1::timestamptz
-       )
-       WHERE email = $2
-       RETURNING id, email, trial_ends_at`,
+ SET trial_ends_at = GREATEST(
+ COALESCE(trial_ends_at, NOW()),
+ $1::timestamptz
+ )
+ WHERE email = $2
+ RETURNING id, email, trial_ends_at`,
       [newEnd, email.toLowerCase().trim()]
     );
 
@@ -257,7 +257,7 @@ router.post('/extend', optionalAuth, async (req, res) => {
     res.json({
       ok: true,
       success: true,
-      message: `✅ تم تمديد التجربة بمقدار ${numDays} يوم`,
+      message: `تم تمديد التجربة بمقدار${numDays}يوم`,
       trial_ends_at: result.rows[0].trial_ends_at,
     });
   } catch (err) {
@@ -281,11 +281,11 @@ router.get('/', optionalAuth, async (req, res) => {
 
     if (status) {
       params.push(status);
-      where += ` AND status = $${params.length}`;
+      where += `AND status = $${params.length}`;
     }
 
     const result = await pool.query(
-      `SELECT * FROM trial_signups ${where} ORDER BY created_at DESC LIMIT 200`,
+      `SELECT * FROM trial_signups${where}ORDER BY created_at DESC LIMIT 200`,
       params
     );
 
@@ -399,22 +399,22 @@ router.delete('/:email', optionalAuth, async (req, res) => {
       const trialIds = trials.rows.map((r) => r.id);
       const usersRes = await client.query(
         `SELECT id FROM users
-          WHERE role <> 'developer'
-            AND (
-              id = ANY($1::uuid[])
-              OR (
-                role = 'trial_store_admin'
-                AND lower(trim(email)) = $2
-              )
-            )`,
+ WHERE role <> 'developer'
+ AND (
+ id = ANY($1::uuid[])
+ OR (
+ role = 'trial_store_admin'
+ AND lower(trim(email)) = $2
+ )
+ )`,
         [trialIds, email]
       );
       const userIds = usersRes.rows.map((r) => r.id);
 
       await client.query(
         `DELETE FROM trial_signups
-          WHERE lower(trim(email)) = $1
-             OR id = ANY($2::uuid[])`,
+ WHERE lower(trim(email)) = $1
+ OR id = ANY($2::uuid[])`,
         [email, trialIds]
       );
 
@@ -458,9 +458,9 @@ router.get('/:email', optionalAuth, async (req, res) => {
 
     const result = await pool.query(
       `SELECT * FROM trial_signups
-        WHERE lower(trim(email)) = lower(trim($1))
-        ORDER BY created_at DESC
-        LIMIT 1`,
+ WHERE lower(trim(email)) = lower(trim($1))
+ ORDER BY created_at DESC
+ LIMIT 1`,
       [req.params.email]
     );
 

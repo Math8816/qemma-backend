@@ -30,7 +30,7 @@ const rawPool = new Pool({
 });
 
 rawPool.on('error', (err) => {
-  console.error('❌ DB Pool Error:', err.message);
+  console.error('DB Pool Error:', err.message);
 });
 
 // بعض مُجمّعات الاتصال (مثل Neon pooler) تُرجع search_path فارغًا
@@ -39,20 +39,20 @@ rawPool.on('connect', (client) => {
   // the pool. Without this listener a backend termination (e.g. Neon
   // idle-in-transaction timeout) raises an uncaught 'error' event.
   client.on('error', (err) => {
-    console.error('❌ DB client error:', err.message);
+    console.error('DB client error:', err.message);
   });
   client
     .query('SET search_path TO public, auth, storage')
-    .catch((err) => console.error('❌ search_path:', err.message));
+    .catch((err) => console.error('search_path:', err.message));
 });
 
 console.log(
-  `🔐 DB pool role: ${useAppRole ? 'qemma_app (limited)' : 'owner (privileged)'}`
+  ` DB pool role: ${useAppRole ? 'qemma_app (limited)' : 'owner (privileged)'}`
 );
 
 if (!useAppRole && process.env.NODE_ENV === 'production') {
   console.warn(
-    '⚠️ DB_APP_USER غير مضبوط — الاتصال بصلاحية owner: RLS لا يُطبَّق على استعلامات pool. ' +
+    'DB_APP_USER غير مضبوط الاتصال بصلاحية owner: RLS لا يُطبَّق على استعلامات pool.' +
     'اضبط DB_APP_USER وDB_APP_PASSWORD في بيئة الإنتاج.'
   );
 }
@@ -190,7 +190,7 @@ async function finalizeRequest(store, aborted) {
   try {
     await tx.client.query(aborted ? 'ROLLBACK' : 'COMMIT');
   } catch (err) {
-    console.error('❌ RLS tx finalize error:', err.message);
+    console.error('RLS tx finalize error:', err.message);
     try {
       await tx.client.query('ROLLBACK');
     } catch {

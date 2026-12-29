@@ -28,20 +28,20 @@ const servicePool = new Pool({
 });
 
 servicePool.on('error', (err) => {
-  console.error('❌ Service DB Pool Error:', err.message);
+  console.error('Service DB Pool Error:', err.message);
 });
 
 servicePool.on('connect', (client) => {
   client.on('error', (err) => {
-    console.error('❌ Service DB client error:', err.message);
+    console.error('Service DB client error:', err.message);
   });
   client
     .query('SET search_path TO public, auth, storage')
-    .catch((err) => console.error('❌ service search_path:', err.message));
+    .catch((err) => console.error('service search_path:', err.message));
 });
 
 console.log(
-  `🔐 Service pool user: ${user}${process.env.DB_SERVICE_USER ? ' (explicit)' : ' (fallback)'}`
+  ` Service pool user: ${user}${process.env.DB_SERVICE_USER ? ' (explicit)' : ' (fallback)'}`
 );
 
 module.exports = servicePool;

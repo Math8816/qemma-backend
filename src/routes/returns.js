@@ -2,13 +2,13 @@
 //  src/routes/returns.js  —  v2 (الجولة 2)
 //  المرتجعات + الأصناف — RLS + حساب على الخادم + ذرّية كاملة
 //
-//  ✅ كل الإجماليات تُحسب من البنود (لا total من العميل)
-//  ✅ الرأس + البنود في معاملة واحدة
-//  ✅ لا اعتماد عند الإنشاء (يُنشأ pending دائمًا)
-//  ✅ PUT للمسودات فقط، وتغيير الحالة عبر /status فقط
-//  ✅ FOR UPDATE + idempotent على تغيير الحالة
-//  ✅ منع الإرجاع الزائد (Σ returned ≤ sold)
-//  ✅ inventory_log = المصدر الوحيد
+// كل الإجماليات تُحسب من البنود (لا total من العميل)
+// الرأس + البنود في معاملة واحدة
+// لا اعتماد عند الإنشاء (يُنشأ pending دائمًا)
+// PUT للمسودات فقط، وتغيير الحالة عبر /status فقط
+// FOR UPDATE + idempotent على تغيير الحالة
+// منع الإرجاع الزائد (Σ returned ≤ sold)
+// inventory_log = المصدر الوحيد
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -37,7 +37,7 @@ const RETURN_TYPES = ['sales_return', 'purchase_return'];
 const STATUSES = ['pending', 'approved', 'rejected'];
 
 // ───────────────────────────────────────────────
-//  🕒 تاريخ محلي (بدل UTC ⇒ لا انزياح يوم)
+// تاريخ محلي (بدل UTC ⇒ لا انزياح يوم)
 // ───────────────────────────────────────────────
 function todayLocal() {
   const d = new Date();
@@ -68,7 +68,7 @@ const UUID_RE =
 function requireUuid(value, field) {
   if (!value) return null;
   if (!UUID_RE.test(String(value))) {
-    const e = new Error(`معرّف غير صالح: ${field}`);
+    const e = new Error(`معرّف غير صالح:${field}`);
     e.statusCode = 400;
     e.code = 'invalid_identifier';
     e.field = field;
@@ -77,12 +77,12 @@ function requireUuid(value, field) {
   return value;
 }
 
-// 🔁 أثناء الترحيل: الواجهة ترسل النسب داخل discount/tax
+// أثناء الترحيل: الواجهة ترسل النسب داخل discount/tax
 const LEGACY_FIELDS_ARE_PERCENT =
   String(process.env.LEGACY_DISCOUNT_IS_PERCENT ?? 'true') === 'true';
 
 // ───────────────────────────────────────────────
-//  🧮 حساب إجماليات المرتجع من البنود
+// حساب إجماليات المرتجع من البنود
 // ───────────────────────────────────────────────
 function computeReturnTotals(items, body) {
   const hasDiscountPercent = body.discount_percent !== undefined && body.discount_percent !== null;
@@ -118,20 +118,20 @@ async function loadSourceInvoicePercents(user, type, invoiceId, purchaseInvoiceI
     const result = await queryAsUser(
       user,
       `SELECT subtotal, discount, tax, discount_percent, tax_percent
-         FROM ${table}
-        WHERE id = $1`,
+ FROM${table}
+ WHERE id = $1`,
       [sourceId]
     );
     const invoice = result.rows?.[0];
     return invoice ? deriveInvoicePercentages(invoice) : null;
   } catch (err) {
-    console.warn('⚠️ source invoice percents fallback failed:', err.message);
+    console.warn('source invoice percents fallback failed:', err.message);
     return null;
   }
 }
 
 // ───────────────────────────────────────────────
-//  🔒 التحقق من الكميات المرجعية (منع الإرجاع الزائد)
+// التحقق من الكميات المرجعية (منع الإرجاع الزائد)
 //  sold: من بنود الفاتورة الأصلية
 //  returned: من المرتجعات غير المرفوضة لنفس الفاتورة
 // ───────────────────────────────────────────────
@@ -144,16 +144,16 @@ async function assertNoOverReturn(client, user, { type, invoiceId, purchaseInvoi
   const itemInvoiceFk = isSales ? 'invoice_id' : 'invoice_id';
   const returnsJoin = isSales
     ? `JOIN returns r ON r.id = ri.return_id
-       WHERE r.invoice_id = $1 AND r.type = 'sales_return'`
+ WHERE r.invoice_id = $1 AND r.type = 'sales_return'`
     : `JOIN returns r ON r.id = ri.return_id
-       WHERE r.purchase_invoice_id = $1 AND r.type = 'purchase_return'`;
+ WHERE r.purchase_invoice_id = $1 AND r.type = 'purchase_return'`;
 
   // 1) الكميات المُباعة
   const soldRes = await client.query(
     `SELECT product_id, unit_id, COALESCE(SUM(quantity), 0)::numeric AS qty
-     FROM ${itemsTable}
-     WHERE ${itemInvoiceFk} = $1
-     GROUP BY product_id, unit_id`,
+ FROM${itemsTable}
+ WHERE${itemInvoiceFk}= $1
+ GROUP BY product_id, unit_id`,
     [sourceId]
   );
   const sold = new Map();
@@ -166,15 +166,15 @@ async function assertNoOverReturn(client, user, { type, invoiceId, purchaseInvoi
   let exclude = '';
   if (currentReturnId) {
     params.push(currentReturnId);
-    exclude = ` AND r.id <> $${params.length}`;
+    exclude = `AND r.id <> $${params.length}`;
   }
   const returnedRes = await client.query(
     `SELECT ri.product_id, ri.unit_id, COALESCE(SUM(ri.quantity), 0)::numeric AS qty
-     FROM return_items ri
-     ${returnsJoin}
-       AND r.tenant_id = $${params.length + 1}
-       AND r.status <> 'rejected'${exclude}
-     GROUP BY ri.product_id, ri.unit_id`,
+ FROM return_items ri
+${returnsJoin}
+ AND r.tenant_id = $${params.length + 1}
+ AND r.status <> 'rejected'${exclude}
+ GROUP BY ri.product_id, ri.unit_id`,
     [...params, user.tenant_id]
   );
   const returned = new Map();
@@ -207,7 +207,7 @@ async function assertNoOverReturn(client, user, { type, invoiceId, purchaseInvoi
 }
 
 // ───────────────────────────────────────────────
-//  📦 تطبيع البنود والتحقق منها
+// تطبيع البنود والتحقق منها
 // ───────────────────────────────────────────────
 function normalizeItems(rawItems) {
   if (!Array.isArray(rawItems) || rawItems.length === 0) {
@@ -249,7 +249,7 @@ function normalizeItems(rawItems) {
 }
 
 // ───────────────────────────────────────────────
-//  ↩️ إرجاع كميات المرتجع إلى الشحنات الأصلية (FEFO sale)
+// إرجاع كميات المرتجع إلى الشحنات الأصلية (FEFO sale)
 // ───────────────────────────────────────────────
 async function restoreSaleBatchesForReturn(client, {
   tenantId,
@@ -267,18 +267,18 @@ async function restoreSaleBatchesForReturn(client, {
 
   const consumed = await client.query(
     `SELECT a.batch_id,
-            pb.expiry_date,
-            pb.created_at,
-            SUM(a.quantity_base)::numeric AS consumed_base
-       FROM inventory_batch_allocations a
-       JOIN product_batches pb ON pb.id = a.batch_id
-      WHERE a.tenant_id = $1
-        AND a.source_type = 'sale'
-        AND a.source_id = $2
-        AND a.direction = 'consume'
-        AND a.product_id = $3
-      GROUP BY a.batch_id, pb.expiry_date, pb.created_at
-      ORDER BY pb.expiry_date DESC, pb.created_at DESC`,
+ pb.expiry_date,
+ pb.created_at,
+ SUM(a.quantity_base)::numeric AS consumed_base
+ FROM inventory_batch_allocations a
+ JOIN product_batches pb ON pb.id = a.batch_id
+ WHERE a.tenant_id = $1
+ AND a.source_type = 'sale'
+ AND a.source_id = $2
+ AND a.direction = 'consume'
+ AND a.product_id = $3
+ GROUP BY a.batch_id, pb.expiry_date, pb.created_at
+ ORDER BY pb.expiry_date DESC, pb.created_at DESC`,
     [tenantId, invoiceId, productId]
   );
 
@@ -286,16 +286,16 @@ async function restoreSaleBatchesForReturn(client, {
 
   const restored = await client.query(
     `SELECT a.batch_id, SUM(a.quantity_base)::numeric AS restored_base
-       FROM inventory_batch_allocations a
-       JOIN returns r ON r.id = a.source_id
-      WHERE a.tenant_id = $1
-        AND a.source_type = 'sale_return'
-        AND a.direction = 'restore'
-        AND r.type = 'sales_return'
-        AND r.invoice_id = $2
-        AND a.product_id = $3
-        AND (r.status = 'approved' OR r.id = $4)
-      GROUP BY a.batch_id`,
+ FROM inventory_batch_allocations a
+ JOIN returns r ON r.id = a.source_id
+ WHERE a.tenant_id = $1
+ AND a.source_type = 'sale_return'
+ AND a.direction = 'restore'
+ AND r.type = 'sales_return'
+ AND r.invoice_id = $2
+ AND a.product_id = $3
+ AND (r.status = 'approved' OR r.id = $4)
+ GROUP BY a.batch_id`,
     [tenantId, invoiceId, productId, returnId]
   );
 
@@ -316,16 +316,16 @@ async function restoreSaleBatchesForReturn(client, {
 
     await client.query(
       `UPDATE product_batches
-          SET quantity_base = quantity_base + $1, updated_at = NOW()
-        WHERE id = $2 AND tenant_id = $3`,
+ SET quantity_base = quantity_base + $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
       [take, batch.batch_id, tenantId]
     );
 
     await client.query(
       `INSERT INTO inventory_batch_allocations
-        (tenant_id, organization_id, product_id, batch_id,
-         source_type, source_id, source_item_id, direction, quantity_base, created_by)
-       VALUES ($1, $2, $3, $4, 'sale_return', $5, $6, 'restore', $7, $8)`,
+ (tenant_id, organization_id, product_id, batch_id,
+ source_type, source_id, source_item_id, direction, quantity_base, created_by)
+ VALUES ($1, $2, $3, $4, 'sale_return', $5, $6, 'restore', $7, $8)`,
       [
         tenantId,
         organizationId,
@@ -377,19 +377,19 @@ async function consumePurchaseBatchesForReturn(client, {
 
   const received = await client.query(
     `SELECT a.batch_id,
-            pb.expiry_date,
-            pb.created_at,
-            pb.quantity_base AS stock_base,
-            SUM(a.quantity_base)::numeric AS received_base
-       FROM inventory_batch_allocations a
-       JOIN product_batches pb ON pb.id = a.batch_id
-      WHERE a.tenant_id = $1
-        AND a.source_type = 'purchase'
-        AND a.source_id = $2
-        AND a.direction = 'receive'
-        AND a.product_id = $3
-      GROUP BY a.batch_id, pb.expiry_date, pb.created_at, pb.quantity_base
-      ORDER BY pb.created_at ASC, pb.expiry_date ASC`,
+ pb.expiry_date,
+ pb.created_at,
+ pb.quantity_base AS stock_base,
+ SUM(a.quantity_base)::numeric AS received_base
+ FROM inventory_batch_allocations a
+ JOIN product_batches pb ON pb.id = a.batch_id
+ WHERE a.tenant_id = $1
+ AND a.source_type = 'purchase'
+ AND a.source_id = $2
+ AND a.direction = 'receive'
+ AND a.product_id = $3
+ GROUP BY a.batch_id, pb.expiry_date, pb.created_at, pb.quantity_base
+ ORDER BY pb.created_at ASC, pb.expiry_date ASC`,
     [tenantId, purchaseInvoiceId, productId]
   );
 
@@ -397,16 +397,16 @@ async function consumePurchaseBatchesForReturn(client, {
 
   const returned = await client.query(
     `SELECT a.batch_id, SUM(a.quantity_base)::numeric AS returned_base
-       FROM inventory_batch_allocations a
-       JOIN returns r ON r.id = a.source_id
-      WHERE a.tenant_id = $1
-        AND a.source_type = 'purchase_return'
-        AND a.direction = 'consume'
-        AND r.type = 'purchase_return'
-        AND r.purchase_invoice_id = $2
-        AND a.product_id = $3
-        AND (r.status = 'approved' OR r.id = $4)
-      GROUP BY a.batch_id`,
+ FROM inventory_batch_allocations a
+ JOIN returns r ON r.id = a.source_id
+ WHERE a.tenant_id = $1
+ AND a.source_type = 'purchase_return'
+ AND a.direction = 'consume'
+ AND r.type = 'purchase_return'
+ AND r.purchase_invoice_id = $2
+ AND a.product_id = $3
+ AND (r.status = 'approved' OR r.id = $4)
+ GROUP BY a.batch_id`,
     [tenantId, purchaseInvoiceId, productId, returnId]
   );
 
@@ -431,16 +431,16 @@ async function consumePurchaseBatchesForReturn(client, {
 
     await client.query(
       `UPDATE product_batches
-          SET quantity_base = quantity_base - $1, updated_at = NOW()
-        WHERE id = $2 AND tenant_id = $3`,
+ SET quantity_base = quantity_base - $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
       [take, batch.batch_id, tenantId]
     );
 
     await client.query(
       `INSERT INTO inventory_batch_allocations
-        (tenant_id, organization_id, product_id, batch_id,
-         source_type, source_id, source_item_id, direction, quantity_base, created_by)
-       VALUES ($1, $2, $3, $4, 'purchase_return', $5, $6, 'consume', $7, $8)`,
+ (tenant_id, organization_id, product_id, batch_id,
+ source_type, source_id, source_item_id, direction, quantity_base, created_by)
+ VALUES ($1, $2, $3, $4, 'purchase_return', $5, $6, 'consume', $7, $8)`,
       [
         tenantId,
         organizationId,
@@ -482,32 +482,32 @@ async function reverseReturnBatchRestorations(client, {
 }) {
   const saleAllocations = await client.query(
     `SELECT batch_id, SUM(quantity_base)::numeric AS quantity_base
-       FROM inventory_batch_allocations
-      WHERE tenant_id = $1
-        AND source_type = 'sale_return'
-        AND source_id = $2
-        AND direction = 'restore'
-      GROUP BY batch_id`,
+ FROM inventory_batch_allocations
+ WHERE tenant_id = $1
+ AND source_type = 'sale_return'
+ AND source_id = $2
+ AND direction = 'restore'
+ GROUP BY batch_id`,
     [tenantId, returnId]
   );
 
   const purchaseAllocations = await client.query(
     `SELECT batch_id, SUM(quantity_base)::numeric AS quantity_base
-       FROM inventory_batch_allocations
-      WHERE tenant_id = $1
-        AND source_type = 'purchase_return'
-        AND source_id = $2
-        AND direction = 'consume'
-      GROUP BY batch_id`,
+ FROM inventory_batch_allocations
+ WHERE tenant_id = $1
+ AND source_type = 'purchase_return'
+ AND source_id = $2
+ AND direction = 'consume'
+ GROUP BY batch_id`,
     [tenantId, returnId]
   );
 
   for (const allocation of saleAllocations.rows) {
     const batch = await client.query(
       `SELECT quantity_base
-         FROM product_batches
-        WHERE id = $1 AND tenant_id = $2
-        FOR UPDATE`,
+ FROM product_batches
+ WHERE id = $1 AND tenant_id = $2
+ FOR UPDATE`,
       [allocation.batch_id, tenantId]
     );
     const available = Number(batch.rows[0]?.quantity_base || 0);
@@ -527,8 +527,8 @@ async function reverseReturnBatchRestorations(client, {
   for (const allocation of saleAllocations.rows) {
     await client.query(
       `UPDATE product_batches
-          SET quantity_base = quantity_base - $1, updated_at = NOW()
-        WHERE id = $2 AND tenant_id = $3`,
+ SET quantity_base = quantity_base - $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
       [allocation.quantity_base, allocation.batch_id, tenantId]
     );
   }
@@ -536,8 +536,8 @@ async function reverseReturnBatchRestorations(client, {
   for (const allocation of purchaseAllocations.rows) {
     await client.query(
       `UPDATE product_batches
-          SET quantity_base = quantity_base + $1, updated_at = NOW()
-        WHERE id = $2 AND tenant_id = $3`,
+ SET quantity_base = quantity_base + $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
       [allocation.quantity_base, allocation.batch_id, tenantId]
     );
   }
@@ -545,12 +545,12 @@ async function reverseReturnBatchRestorations(client, {
   if (saleAllocations.rows.length > 0 || purchaseAllocations.rows.length > 0) {
     await client.query(
       `DELETE FROM inventory_batch_allocations
-        WHERE tenant_id = $1
-          AND source_id = $2
-          AND (
-            (source_type = 'sale_return' AND direction = 'restore')
-            OR (source_type = 'purchase_return' AND direction = 'consume')
-          )`,
+ WHERE tenant_id = $1
+ AND source_id = $2
+ AND (
+ (source_type = 'sale_return' AND direction = 'restore')
+ OR (source_type = 'purchase_return' AND direction = 'consume')
+ )`,
       [tenantId, returnId]
     );
   }
@@ -572,9 +572,9 @@ async function restoreFreeSaleBatchForReturn(client, {
 
   const existing = await client.query(
     `SELECT id, expiry_date::text AS expiry_date
-       FROM product_batches
-      WHERE tenant_id = $1 AND product_id = $2 AND batch_number = $3
-      FOR UPDATE`,
+ FROM product_batches
+ WHERE tenant_id = $1 AND product_id = $2 AND batch_number = $3
+ FOR UPDATE`,
     [tenantId, productId, batchNumber]
   );
 
@@ -593,9 +593,9 @@ async function restoreFreeSaleBatchForReturn(client, {
   } else {
     const created = await client.query(
       `INSERT INTO product_batches
-         (tenant_id, organization_id, product_id, batch_number, expiry_date, quantity_base, created_by)
-       VALUES ($1, $2, $3, $4, $5, 0, $6)
-       RETURNING id`,
+ (tenant_id, organization_id, product_id, batch_number, expiry_date, quantity_base, created_by)
+ VALUES ($1, $2, $3, $4, $5, 0, $6)
+ RETURNING id`,
       [tenantId, organizationId, productId, batchNumber, expiryDate, createdBy]
     );
     batchId = created.rows[0].id;
@@ -603,16 +603,16 @@ async function restoreFreeSaleBatchForReturn(client, {
 
   await client.query(
     `UPDATE product_batches
-        SET quantity_base = quantity_base + $1, updated_at = NOW()
-      WHERE id = $2 AND tenant_id = $3`,
+ SET quantity_base = quantity_base + $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
     [baseQuantity, batchId, tenantId]
   );
 
   await client.query(
     `INSERT INTO inventory_batch_allocations
-      (tenant_id, organization_id, product_id, batch_id,
-       source_type, source_id, source_item_id, direction, quantity_base, created_by)
-     VALUES ($1, $2, $3, $4, 'sale_return', $5, $6, 'restore', $7, $8)`,
+ (tenant_id, organization_id, product_id, batch_id,
+ source_type, source_id, source_item_id, direction, quantity_base, created_by)
+ VALUES ($1, $2, $3, $4, 'sale_return', $5, $6, 'restore', $7, $8)`,
     [
       tenantId,
       organizationId,
@@ -644,9 +644,9 @@ async function consumeFreePurchaseBatchForReturn(client, {
 
   const batch = await client.query(
     `SELECT id, expiry_date::text AS expiry_date, quantity_base
-       FROM product_batches
-      WHERE tenant_id = $1 AND product_id = $2 AND batch_number = $3
-      FOR UPDATE`,
+ FROM product_batches
+ WHERE tenant_id = $1 AND product_id = $2 AND batch_number = $3
+ FOR UPDATE`,
     [tenantId, productId, batchNumber]
   );
 
@@ -681,16 +681,16 @@ async function consumeFreePurchaseBatchForReturn(client, {
 
   await client.query(
     `UPDATE product_batches
-        SET quantity_base = quantity_base - $1, updated_at = NOW()
-      WHERE id = $2 AND tenant_id = $3`,
+ SET quantity_base = quantity_base - $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
     [baseQuantity, batch.rows[0].id, tenantId]
   );
 
   await client.query(
     `INSERT INTO inventory_batch_allocations
-      (tenant_id, organization_id, product_id, batch_id,
-       source_type, source_id, source_item_id, direction, quantity_base, created_by)
-     VALUES ($1, $2, $3, $4, 'purchase_return', $5, $6, 'consume', $7, $8)`,
+ (tenant_id, organization_id, product_id, batch_id,
+ source_type, source_id, source_item_id, direction, quantity_base, created_by)
+ VALUES ($1, $2, $3, $4, 'purchase_return', $5, $6, 'consume', $7, $8)`,
     [
       tenantId,
       organizationId,
@@ -707,7 +707,7 @@ async function consumeFreePurchaseBatchForReturn(client, {
 }
 
 // ───────────────────────────────────────────────
-//  🧾 تطبيق أثر المرتجع (مخزون + ledger + رصيد)
+// تطبيق أثر المرتجع (مخزون + ledger + رصيد)
 // ───────────────────────────────────────────────
 async function applyReturnEffects(client, user, {
   returnId,
@@ -854,16 +854,16 @@ async function applyReturnEffects(client, user, {
 
     await client.query(
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata)
-       VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11)`,
       [
         tenantId, organizationId,
         accountId, accountType,
         returnId, returnNumber,
         debit, credit,
-        `${isSalesReturn ? 'مرتجع مبيعات' : 'مرتجع مشتريات'} ${returnNumber}`,
+        `${isSalesReturn ? 'مرتجع مبيعات' : 'مرتجع مشتريات'}${returnNumber}`,
         finalDate,
         JSON.stringify({ return_type: returnType }),
       ]
@@ -876,7 +876,7 @@ async function applyReturnEffects(client, user, {
 }
 
 // ───────────────────────────────────────────────
-//  💰 إعادة بناء رصيد الحساب من الـ ledger (المصدر)
+// إعادة بناء رصيد الحساب من الـ ledger (المصدر)
 // ───────────────────────────────────────────────
 async function refreshAccountBalance(client, { tenantId, accountId, accountType }) {
   const isCustomer = accountType === 'customer';
@@ -884,26 +884,26 @@ async function refreshAccountBalance(client, { tenantId, accountId, accountType 
   const table = isCustomer ? 'customers' : 'suppliers';
 
   await client.query(
-    `UPDATE ${table}
-     SET balance = COALESCE(
-       (SELECT COALESCE(SUM(${sign}), 0)
-        FROM ledger_entries
-        WHERE tenant_id = $1 AND account_id = $2 AND account_type = $3),
-       0
-     ), updated_at = NOW()
-     WHERE id = $2 AND tenant_id = $1`,
+    `UPDATE${table}
+ SET balance = COALESCE(
+ (SELECT COALESCE(SUM(${sign}), 0)
+ FROM ledger_entries
+ WHERE tenant_id = $1 AND account_id = $2 AND account_type = $3),
+ 0
+ ), updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $1`,
     [tenantId, accountId, accountType]
   );
 
   const res = await client.query(
-    `SELECT balance FROM ${table} WHERE id = $1 AND tenant_id = $2`,
+    `SELECT balance FROM${table}WHERE id = $1 AND tenant_id = $2`,
     [accountId, tenantId]
   );
   return Number(res.rows[0]?.balance || 0);
 }
 
 // ───────────────────────────────────────────────
-//  🔎 جلب مرتجع كامل (رأس + بنود + رصيد)
+// جلب مرتجع كامل (رأس + بنود + رصيد)
 // ───────────────────────────────────────────────
 async function fetchReturnFull(client, { tenantId, id }) {
   const headerRes = await client.query(
@@ -926,7 +926,7 @@ async function fetchReturnFull(client, { tenantId, id }) {
   let balanceAfter = null;
   if (accountId) {
     const balRes = await client.query(
-      `SELECT balance FROM ${table} WHERE id = $1 AND tenant_id = $2`,
+      `SELECT balance FROM${table}WHERE id = $1 AND tenant_id = $2`,
       [accountId, tenantId]
     );
     balanceAfter = Number(balRes.rows[0]?.balance ?? 0);
@@ -952,11 +952,11 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (type) {
       params.push(type);
-      whereClause += ` AND r.type = $${params.length}`;
+      whereClause += `AND r.type = $${params.length}`;
     }
     if (status) {
       params.push(status);
-      whereClause += ` AND r.status = $${params.length}`;
+      whereClause += `AND r.status = $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 500));
@@ -964,12 +964,12 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT r.*,
-         COALESCE((SELECT json_agg(ri ORDER BY ri.created_at)
-                   FROM return_items ri WHERE ri.return_id = r.id), '[]'::json) AS return_items
-       FROM returns r
-       ${whereClause}
-       ORDER BY r.created_at DESC
-       LIMIT $${params.length}`,
+ COALESCE((SELECT json_agg(ri ORDER BY ri.created_at)
+ FROM return_items ri WHERE ri.return_id = r.id), '[]'::json) AS return_items
+ FROM returns r
+${whereClause}
+ ORDER BY r.created_at DESC
+ LIMIT $${params.length}`,
       params
     );
 
@@ -999,26 +999,26 @@ router.get('/rls/returnable/:invoiceId', optionalAuth, async (req, res) => {
     const sold = await queryAsUser(
       user,
       `SELECT product_id,
-              MAX(product_name) AS product_name,
-              unit_id,
-              MAX(unit_name) AS unit_name,
-              SUM(quantity)::numeric AS sold_qty,
-              MAX(${priceColumn})::numeric AS price
-         FROM ${itemsTable}
-        WHERE invoice_id = $1
-        GROUP BY product_id, unit_id`,
+ MAX(product_name) AS product_name,
+ unit_id,
+ MAX(unit_name) AS unit_name,
+ SUM(quantity)::numeric AS sold_qty,
+ MAX(${priceColumn})::numeric AS price
+ FROM${itemsTable}
+ WHERE invoice_id = $1
+ GROUP BY product_id, unit_id`,
       [invoiceId]
     );
 
     const returned = await queryAsUser(
       user,
       `SELECT ri.product_id, ri.unit_id, SUM(ri.quantity)::numeric AS returned_qty
-         FROM return_items ri
-         JOIN returns r ON r.id = ri.return_id
-        WHERE r.${sourceColumn} = $1
-          AND r.type = $2
-          AND r.status <> 'rejected'
-        GROUP BY ri.product_id, ri.unit_id`,
+ FROM return_items ri
+ JOIN returns r ON r.id = ri.return_id
+ WHERE r.${sourceColumn}= $1
+ AND r.type = $2
+ AND r.status <> 'rejected'
+ GROUP BY ri.product_id, ri.unit_id`,
       [invoiceId, type]
     );
 
@@ -1058,9 +1058,9 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT r.*,
-         COALESCE((SELECT json_agg(ri ORDER BY ri.created_at)
-                   FROM return_items ri WHERE ri.return_id = r.id), '[]'::json) AS return_items
-       FROM returns r WHERE r.id = $1`,
+ COALESCE((SELECT json_agg(ri ORDER BY ri.created_at)
+ FROM return_items ri WHERE ri.return_id = r.id), '[]'::json) AS return_items
+ FROM returns r WHERE r.id = $1`,
       [req.params.id]
     );
 
@@ -1120,7 +1120,7 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
     if (!RETURN_TYPES.includes(type)) {
       return res.status(400).json({ ok: false, error: 'invalid_return_type' });
     }
-    // 🚫 لا اعتماد عند الإنشاء — يُنشأ مسودة دائمًا
+    // لا اعتماد عند الإنشاء — يُنشأ مسودة دائمًا
     if (status && status !== 'pending') {
       return res.status(400).json({
         ok: false,
@@ -1154,7 +1154,7 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
       }
     }
 
-    // ✅ الإجماليات من الخادم فقط
+    // الإجماليات من الخادم فقط
     const missingDiscountPercent =
       req.body.discount_percent === undefined ||
       req.body.discount_percent === null ||
@@ -1203,7 +1203,7 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
 
-    // 🔒 منع الإرجاع الزائد
+    // منع الإرجاع الزائد
     await assertNoOverReturn(client, user, {
       type,
       invoiceId: invoice_id,
@@ -1214,12 +1214,12 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
     // 1) الرأس
     const headerRes = await client.query(
       `INSERT INTO returns
-        (return_number, type, invoice_id, purchase_invoice_id,
-         customer_id, supplier_id, customer_name, supplier_name,
-         subtotal, discount, tax, total, reason, status, date, notes,
-         tenant_id, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-       RETURNING *`,
+ (return_number, type, invoice_id, purchase_invoice_id,
+ customer_id, supplier_id, customer_name, supplier_name,
+ subtotal, discount, tax, total, reason, status, date, notes,
+ tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+ RETURNING *`,
       [
         return_number,
         type,
@@ -1247,9 +1247,9 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
     for (const item of totals.items) {
       await client.query(
         `INSERT INTO return_items
-          (return_id, product_id, product_name, quantity, price, total, reason,
-           unit_id, tenant_id, organization_id, batch_number, expiry_date)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+ (return_id, product_id, product_name, quantity, price, total, reason,
+ unit_id, tenant_id, organization_id, batch_number, expiry_date)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
         [
           returnRow.id,
           item.product_id,
@@ -1280,8 +1280,8 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
       await notifyAdmins({
         tenantId,
         organizationId: user.organization_id || null,
-        title: isSales ? '↩️ مرتجع مبيعات جديد' : '↩️ مرتجع مشتريات جديد',
-        message: `${return_number} — ${Number(totals.total).toFixed(2)} ج.م — pending`,
+        title: isSales ? 'مرتجع مبيعات جديد' : 'مرتجع مشتريات جديد',
+        message: `${return_number}—${Number(totals.total).toFixed(2)}ج.م — pending`,
         type: 'info',
         link: isPharmacy
           ? isSales
@@ -1290,15 +1290,15 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
           : '/store/returns',
       });
     } catch (notifErr) {
-      console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+      console.warn('Notification failed (non-fatal):', notifErr.message);
     }
 
     const full = await queryAsUser(
       user,
       `SELECT r.*,
-         COALESCE((SELECT json_agg(ri ORDER BY ri.created_at)
-                   FROM return_items ri WHERE ri.return_id = r.id), '[]'::json) AS return_items
-       FROM returns r WHERE r.id = $1`,
+ COALESCE((SELECT json_agg(ri ORDER BY ri.created_at)
+ FROM return_items ri WHERE ri.return_id = r.id), '[]'::json) AS return_items
+ FROM returns r WHERE r.id = $1`,
       [returnRow.id]
     );
 
@@ -1350,7 +1350,7 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
 
-    // 🔒 قفل الصف
+    // قفل الصف
     const currentRes = await client.query(
       `SELECT * FROM returns WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
       [req.params.id, tenantId]
@@ -1381,7 +1381,7 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
       return res.status(400).json({ ok: false, error: 'invalid_return_type' });
     }
 
-    // ✅ الإجماليات من البنود الجديدة (أو القديمة إن لم تُمرَّر)
+    // الإجماليات من البنود الجديدة (أو القديمة إن لم تُمرَّر)
     let totals = null;
     let items = null;
     if (rawItems !== undefined) {
@@ -1415,23 +1415,23 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
 
     const updateRes = await client.query(
       `UPDATE returns SET
-         type = $1,
-         invoice_id = $2,
-         purchase_invoice_id = $3,
-         customer_id = COALESCE($4, customer_id),
-         supplier_id = COALESCE($5, supplier_id),
-         customer_name = COALESCE($6, customer_name),
-         supplier_name = COALESCE($7, supplier_name),
-         reason = COALESCE($8, reason),
-         date = COALESCE($9, date),
-         notes = COALESCE($10, notes),
-         subtotal = COALESCE($11, subtotal),
-         discount = COALESCE($12, discount),
-         tax = COALESCE($13, tax),
-         total = COALESCE($14, total),
-         updated_at = NOW()
-       WHERE id = $15 AND tenant_id = $16
-       RETURNING *`,
+ type = $1,
+ invoice_id = $2,
+ purchase_invoice_id = $3,
+ customer_id = COALESCE($4, customer_id),
+ supplier_id = COALESCE($5, supplier_id),
+ customer_name = COALESCE($6, customer_name),
+ supplier_name = COALESCE($7, supplier_name),
+ reason = COALESCE($8, reason),
+ date = COALESCE($9, date),
+ notes = COALESCE($10, notes),
+ subtotal = COALESCE($11, subtotal),
+ discount = COALESCE($12, discount),
+ tax = COALESCE($13, tax),
+ total = COALESCE($14, total),
+ updated_at = NOW()
+ WHERE id = $15 AND tenant_id = $16
+ RETURNING *`,
       [
         nextType,
         nextInvoiceId || null,
@@ -1458,9 +1458,9 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
       for (const item of totals.items) {
         await client.query(
           `INSERT INTO return_items
-            (return_id, product_id, product_name, quantity, price, total, reason,
-             unit_id, tenant_id, organization_id)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+ (return_id, product_id, product_name, quantity, price, total, reason,
+ unit_id, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
           [
             current.id,
             item.product_id,
@@ -1540,7 +1540,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
 
-    // 🔒 قفل الصف
+    // قفل الصف
     const fetchRes = await client.query(
       `SELECT * FROM returns WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
       [req.params.id, tenantId]
@@ -1553,13 +1553,13 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
     const returnData = fetchRes.rows[0];
     const previousStatus = returnData.status;
 
-    // ⭐ idempotent
+    // idempotent
     if (previousStatus === status) {
       await client.query('COMMIT');
       return res.json({ ok: true, data: returnData, unchanged: true });
     }
 
-    // انتقالات مسموحة: pending↔approved, pending→rejected, approved→rejected
+    // انتقالات مسموحة: pendingapproved, pending→rejected, approved→rejected
     const allowedTransitions = {
       pending: ['approved', 'rejected'],
       approved: ['pending', 'rejected'],
@@ -1570,7 +1570,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
       return res.status(409).json({
         ok: false,
         error: 'invalid_status_transition',
-        message: `لا يمكن الانتقال من ${previousStatus} إلى ${status}`,
+        message: `لا يمكن الانتقال من${previousStatus}إلى${status}`,
       });
     }
 
@@ -1654,7 +1654,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
             ? -Math.abs(Number(item.quantity || 0))
             : Math.abs(Number(item.quantity || 0)),
           entryType: 'adjustment',
-          reason: `إلغاء اعتماد المرتجع ${returnData.return_number}`,
+          reason: `إلغاء اعتماد المرتجع${returnData.return_number}`,
           referenceId: returnData.id,
           referenceNumber: `${returnData.return_number}-REVERSE`,
           unitCost: Number(item.price || 0),
@@ -1676,17 +1676,17 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
 
         await client.query(
           `INSERT INTO ledger_entries
-            (tenant_id, organization_id, account_id, account_type,
-             entry_type, reference_id, reference_number,
-             debit, credit, description, entry_date, metadata)
-           VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11)`,
           [
             tenantId, user.organization_id || null,
             accountId, accountType,
             returnData.id,
             `${returnData.return_number}-REVERSE`,
             debit, credit,
-            `إلغاء اعتماد المرتجع ${returnData.return_number}`,
+            `إلغاء اعتماد المرتجع${returnData.return_number}`,
             todayLocal(),
             JSON.stringify({ reversal: true, return_type: returnData.type }),
           ]
@@ -1698,11 +1698,11 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
 
     const updateRes = await client.query(
       `UPDATE returns SET status = $1, updated_at = NOW()
-       WHERE id = $2 AND tenant_id = $3 RETURNING *`,
+ WHERE id = $2 AND tenant_id = $3 RETURNING *`,
       [status, req.params.id, tenantId]
     );
 
-    // 🏦 الخزينة: أثر اعتماد/إلغاء اعتماد المرتجع
+    // الخزينة: أثر اعتماد/إلغاء اعتماد المرتجع
     if (Number(returnData.total) > 0) {
       const isSales = returnData.type === 'sales_return';
       if (status === 'approved' && previousStatus !== 'approved') {
@@ -1715,7 +1715,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           partyType: isSales ? 'customer' : 'supplier',
           partyId: returnData.customer_id || returnData.supplier_id || null,
           reference: returnData.return_number,
-          description: `${isSales ? 'استرداد' : 'استلام'} مرتجع ${returnData.return_number}`,
+          description: `${isSales ? 'استرداد' : 'استلام'}مرتجع${returnData.return_number}`,
           sourceType: 'return',
           sourceId: returnData.id,
           sourceKey: 'refund',
@@ -1730,7 +1730,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           partyType: isSales ? 'customer' : 'supplier',
           partyId: returnData.customer_id || returnData.supplier_id || null,
           reference: `${returnData.return_number}-REVERSE`,
-          description: `عكس أثر مرتجع ${returnData.return_number}`,
+          description: `عكس أثر مرتجع${returnData.return_number}`,
           sourceType: 'return',
           sourceId: returnData.id,
           sourceKey: 'refund_reverse',
@@ -1756,11 +1756,11 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
         tenantId,
         organizationId: user.organization_id || null,
         title: isApproved
-          ? `✅ اعتماد ${returnTypeLabel}`
+          ? `اعتماد${returnTypeLabel}`
           : isRejected
-          ? `❌ إلغاء ${returnTypeLabel}`
-          : `📝 إعادة ${returnTypeLabel} إلى المسودة`,
-        message: `${returnData.return_number} — ${Number(returnData.total || 0).toFixed(2)} ج.م`,
+          ? `إلغاء${returnTypeLabel}`
+          : `إعادة${returnTypeLabel}إلى المسودة`,
+        message: `${returnData.return_number}—${Number(returnData.total || 0).toFixed(2)}ج.م`,
         type: isApproved ? 'success' : isRejected ? 'error' : 'info',
         link: isPharmacy
           ? isSalesReturn
@@ -1769,7 +1769,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           : '/store/returns',
       });
     } catch (notifErr) {
-      console.warn('⚠️ Notification failed (non-fatal):', notifErr.message);
+      console.warn('Notification failed (non-fatal):', notifErr.message);
     }
 
     const full = await fetchReturnFull(client, { tenantId, id: req.params.id });
@@ -1818,7 +1818,7 @@ router.delete('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'p
     }
     const current = currentRes.rows[0];
 
-    // 🚫 لا حذف لمرتجع معتمد — استخدم /status لإلغائه
+    // لا حذف لمرتجع معتمد — استخدم /status لإلغائه
     if (current.status !== 'pending') {
       await client.query('ROLLBACK');
       return res.status(409).json({

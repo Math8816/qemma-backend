@@ -36,12 +36,12 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         id, user_id, tenant_id,
-         title, message, type, link, is_read, created_at
-       FROM notifications
-       ${whereClause}
-       ORDER BY created_at DESC
-       LIMIT $${params.length}`,
+ id, user_id, tenant_id,
+ title, message, type, link, is_read, created_at
+ FROM notifications
+${whereClause}
+ ORDER BY created_at DESC
+ LIMIT $${params.length}`,
       params
     );
 
@@ -58,7 +58,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/notifications/rls/count
-//  ⚠️ قبل /:id
+// قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/count', optionalAuth, async (req, res) => {
   try {
@@ -70,8 +70,8 @@ router.get('/rls/count', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT COUNT(*)::int AS count 
-       FROM notifications 
-       WHERE user_id = $1 AND is_read = false`,
+ FROM notifications 
+ WHERE user_id = $1 AND is_read = false`,
       [user.sub]
     );
 
@@ -84,7 +84,7 @@ router.get('/rls/count', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  PUT /api/notifications/rls/mark-all-read
-//  ⚠️ قبل /:id
+// قبل /:id
 // ═══════════════════════════════════════════════
 router.put('/rls/mark-all-read', optionalAuth, async (req, res) => {
   try {
@@ -96,9 +96,9 @@ router.put('/rls/mark-all-read', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE notifications
-       SET is_read = true
-       WHERE user_id = $1 AND is_read = false
-       RETURNING id`,
+ SET is_read = true
+ WHERE user_id = $1 AND is_read = false
+ RETURNING id`,
       [user.sub]
     );
 
@@ -124,9 +124,9 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE notifications
-       SET is_read = $1
-       WHERE id = $2 AND user_id = $3
-       RETURNING *`,
+ SET is_read = $1
+ WHERE id = $2 AND user_id = $3
+ RETURNING *`,
       [is_read === true, req.params.id, user.sub]
     );
 
@@ -143,7 +143,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  DELETE /api/notifications/rls/all — حذف الكل
-//  ⚠️ قبل /:id
+// قبل /:id
 // ═══════════════════════════════════════════════
 router.delete('/rls/all', optionalAuth, async (req, res) => {
   try {
@@ -178,8 +178,8 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `DELETE FROM notifications
-       WHERE id = $1 AND user_id = $2
-       RETURNING *`,
+ WHERE id = $1 AND user_id = $2
+ RETURNING *`,
       [req.params.id, user.sub]
     );
 

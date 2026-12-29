@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════
 //  src/routes/sync.js
 //  مزامنة البيانات للـ Offline
-//  ✅ 5 endpoints: full, invoices, returns, transactions, batch
+// 5 endpoints: full, invoices, returns, transactions, batch
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -12,7 +12,7 @@ const { optionalAuth } = require('../middleware/auth');
 const router = express.Router();
 
 // ═══════════════════════════════════════════════
-//  🔐 Helper: التحقق من الجلسة
+// Helper: التحقق من الجلسة
 // ═══════════════════════════════════════════════
 function requireTenant(req, res) {
   if (!req.user?.sub) {
@@ -28,7 +28,7 @@ function requireTenant(req, res) {
 
 // ═══════════════════════════════════════════════
 //  GET /api/sync/full
-//  ✅ كل البيانات الأساسية دفعة واحدة
+// كل البيانات الأساسية دفعة واحدة
 // ═══════════════════════════════════════════════
 router.get('/full', optionalAuth, async (req, res) => {
   try {
@@ -56,9 +56,9 @@ router.get('/full', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT pu.*, u.name AS unit_name, u.symbol AS unit_symbol, u.is_base
-         FROM product_units pu
-         LEFT JOIN units u ON u.id = pu.unit_id
-         WHERE pu.tenant_id = $1`,
+ FROM product_units pu
+ LEFT JOIN units u ON u.id = pu.unit_id
+ WHERE pu.tenant_id = $1`,
         [tenantId]
       ),
       queryAsUser(
@@ -89,17 +89,17 @@ router.get('/full', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT id, full_name, phone, email, is_active, tenant_id
-         FROM sales_reps
-         WHERE tenant_id = $1
-         ORDER BY full_name`,
+ FROM sales_reps
+ WHERE tenant_id = $1
+ ORDER BY full_name`,
         [tenantId]
       ),
       queryAsUser(
         user,
         `SELECT s.*, p.name AS product_name
-         FROM stock s
-         LEFT JOIN products p ON p.id = s.product_id
-         WHERE s.tenant_id = $1`,
+ FROM stock s
+ LEFT JOIN products p ON p.id = s.product_id
+ WHERE s.tenant_id = $1`,
         [tenantId]
       ),
     ]);
@@ -126,7 +126,7 @@ router.get('/full', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/sync/invoices?type=sales|purchase
-//  ✅ الفواتير + أصنافها
+// الفواتير + أصنافها
 // ═══════════════════════════════════════════════
 router.get('/invoices', optionalAuth, async (req, res) => {
   try {
@@ -141,16 +141,16 @@ router.get('/invoices', optionalAuth, async (req, res) => {
         queryAsUser(
           user,
           `SELECT * FROM sales_invoices
-           WHERE tenant_id = $1
-           ORDER BY created_at DESC
-           LIMIT 500`,
+ WHERE tenant_id = $1
+ ORDER BY created_at DESC
+ LIMIT 500`,
           [tenantId]
         ),
         queryAsUser(
           user,
           `SELECT * FROM sales_invoice_items
-           WHERE tenant_id = $1
-           LIMIT 2000`,
+ WHERE tenant_id = $1
+ LIMIT 2000`,
           [tenantId]
         ),
       ]);
@@ -168,16 +168,16 @@ router.get('/invoices', optionalAuth, async (req, res) => {
         queryAsUser(
           user,
           `SELECT * FROM purchase_invoices
-           WHERE tenant_id = $1
-           ORDER BY created_at DESC
-           LIMIT 500`,
+ WHERE tenant_id = $1
+ ORDER BY created_at DESC
+ LIMIT 500`,
           [tenantId]
         ),
         queryAsUser(
           user,
           `SELECT * FROM purchase_invoice_items
-           WHERE tenant_id = $1
-           LIMIT 2000`,
+ WHERE tenant_id = $1
+ LIMIT 2000`,
           [tenantId]
         ),
       ]);
@@ -202,7 +202,7 @@ router.get('/invoices', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/sync/returns?type=sales_return|purchase_return
-//  ✅ المرتجعات + أصنافها
+// المرتجعات + أصنافها
 // ═══════════════════════════════════════════════
 router.get('/returns', optionalAuth, async (req, res) => {
   try {
@@ -217,22 +217,22 @@ router.get('/returns', optionalAuth, async (req, res) => {
 
     if (type) {
       params.push(type);
-      where += ` AND type = $${params.length}`;
+      where += `AND type = $${params.length}`;
     }
 
     const [returnsRes, itemsRes] = await Promise.all([
       queryAsUser(
         user,
-        `SELECT * FROM returns ${where}
-         ORDER BY created_at DESC
-         LIMIT 500`,
+        `SELECT * FROM returns${where}
+ ORDER BY created_at DESC
+ LIMIT 500`,
         params
       ),
       queryAsUser(
         user,
         `SELECT * FROM return_items
-         WHERE tenant_id = $1
-         LIMIT 2000`,
+ WHERE tenant_id = $1
+ LIMIT 2000`,
         [tenantId]
       ),
     ]);
@@ -251,7 +251,7 @@ router.get('/returns', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/sync/transactions
-//  ✅ المعاملات المالية + القيود المحاسبية
+// المعاملات المالية + القيود المحاسبية
 // ═══════════════════════════════════════════════
 router.get('/transactions', optionalAuth, async (req, res) => {
   try {
@@ -264,17 +264,17 @@ router.get('/transactions', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT * FROM transactions
-         WHERE tenant_id = $1
-         ORDER BY created_at DESC
-         LIMIT 500`,
+ WHERE tenant_id = $1
+ ORDER BY created_at DESC
+ LIMIT 500`,
         [tenantId]
       ),
       queryAsUser(
         user,
         `SELECT * FROM ledger_entries
-         WHERE tenant_id = $1
-         ORDER BY entry_date DESC, created_at DESC
-         LIMIT 500`,
+ WHERE tenant_id = $1
+ ORDER BY entry_date DESC, created_at DESC
+ LIMIT 500`,
         [tenantId]
       ),
     ]);
@@ -292,7 +292,7 @@ router.get('/transactions', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /api/sync/batch
-//  ✅ استقبال دفعة عمليات offline
+// استقبال دفعة عمليات offline
 // ═══════════════════════════════════════════════
 router.post('/batch', optionalAuth, async (req, res) => {
   try {
@@ -365,9 +365,9 @@ async function processOperation(user, op) {
 
     const result = await queryAsUser(
       user,
-      `INSERT INTO ${table} (${keys.join(', ')})
-       VALUES (${placeholders})
-       RETURNING *`,
+      `INSERT INTO${table}(${keys.join(', ')})
+ VALUES (${placeholders})
+ RETURNING *`,
       values
     );
     return result.rows[0];
@@ -383,16 +383,16 @@ async function processOperation(user, op) {
     }
 
     const values = keys.map((k) => data[k]);
-    const setClause = keys.map((k, i) => `${k} = $${i + 1}`).join(', ');
+    const setClause = keys.map((k, i) => `${k}= $${i + 1}`).join(', ');
 
     values.push(recordId);
 
     const result = await queryAsUser(
       user,
-      `UPDATE ${table}
-       SET ${setClause}, updated_at = NOW()
-       WHERE id = $${values.length}
-       RETURNING *`,
+      `UPDATE${table}
+ SET${setClause}, updated_at = NOW()
+ WHERE id = $${values.length}
+ RETURNING *`,
       values
     );
 
@@ -406,7 +406,7 @@ async function processOperation(user, op) {
   if (operation === 'delete') {
     const result = await queryAsUser(
       user,
-      `DELETE FROM ${table} WHERE id = $1 RETURNING id`,
+      `DELETE FROM${table}WHERE id = $1 RETURNING id`,
       [recordId]
     );
 
@@ -417,7 +417,7 @@ async function processOperation(user, op) {
     return { deleted: true, id: recordId };
   }
 
-  throw new Error(`Unknown operation: ${operation}`);
+  throw new Error(`Unknown operation:${operation}`);
 }
 
 module.exports = router;

@@ -2,11 +2,11 @@
 //  src/routes/tenants.js
 //  بيانات المحلات — قراءة آمنة + تعديل محدود
 //
-//  🔧 إضافة: PUT /api/tenants/rls/:id
-//  ✅ tenants.name = المصدر الرسمي لاسم المتجر
-//  ✅ store_admin / store_manager يعدّلون محّلهم فقط
-//  ✅ المطوّر يعدّل أي محل
-//  ✅ الحقول المسموحة: name, phone, address, email
+// إضافة: PUT /api/tenants/rls/:id
+// tenants.name = المصدر الرسمي لاسم المتجر
+// store_admin / store_manager يعدّلون محّلهم فقط
+// المطوّر يعدّل أي محل
+// الحقول المسموحة: name, phone, address, email
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -31,15 +31,18 @@ router.use(auditMiddleware);
 // الحقول التي يسمح بتعديلها من شاشة الإعدادات
 const TENANT_EDITABLE_FIELDS = ['name', 'phone', 'address', 'email', 'logo'];
 const TENANT_EDIT_ROLES = ['store_admin', 'store_manager'];
+// Trial tenants are created only through the trial-signup flow, not the
+// paid tenants admin endpoint.
+const PAID_TENANT_PLANS = ['standard', 'standard_plus', 'premium', 'enterprise'];
 
 // ═══════════════════════════════════════════════
-//  ⚠️ مهم: /rls/list يجب أن يأتي قبل /rls/:id
+// مهم: /rls/list يجب أن يأتي قبل /rls/:id
 // ═══════════════════════════════════════════════
 
 // ═══════════════════════════════════════════════
 //  GET /api/tenants/rls/list — قائمة كل tenants
-//  ✅ يدعم فلترة ids (مفصولة بفاصلة)
-//  ✅ يستخدم pool مباشرة (للمطور — بدون RLS)
+// يدعم فلترة ids (مفصولة بفاصلة)
+// يستخدم pool مباشرة (للمطور — بدون RLS)
 // ═══════════════════════════════════════════════
 router.get('/rls/list', optionalAuth, async (req, res) => {
   try {
@@ -51,43 +54,43 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const { ids } = req.query;
 
     let query = `
-      SELECT 
-        id, name, email, phone, address, is_active,
-        pharmacy_enabled,
-        subscription_plan, subscription_status, organization_id, created_at,
-        COALESCE(
-          (SELECT value FROM settings
-            WHERE tenant_id = tenants.id AND key = 'country'
-            LIMIT 1),
-          CASE (SELECT value FROM settings
-                 WHERE tenant_id = tenants.id AND key = 'currency'
-                 LIMIT 1)
-            WHEN 'EGP' THEN 'EG'
-            WHEN 'OMR' THEN 'OM'
-            ELSE ''
-          END
-        ) AS country,
-        COALESCE((
-          SELECT value FROM settings
-           WHERE tenant_id = tenants.id AND key = 'currency'
-           LIMIT 1
-        ), '') AS currency
-      FROM tenants
-      WHERE 1=1
-    `;
+ SELECT 
+ id, name, email, phone, address, is_active,
+ pharmacy_enabled,
+ subscription_plan, subscription_status, organization_id, created_at,
+ COALESCE(
+ (SELECT value FROM settings
+ WHERE tenant_id = tenants.id AND key = 'country'
+ LIMIT 1),
+ CASE (SELECT value FROM settings
+ WHERE tenant_id = tenants.id AND key = 'currency'
+ LIMIT 1)
+ WHEN 'EGP' THEN 'EG'
+ WHEN 'OMR' THEN 'OM'
+ ELSE ''
+ END
+ ) AS country,
+ COALESCE((
+ SELECT value FROM settings
+ WHERE tenant_id = tenants.id AND key = 'currency'
+ LIMIT 1
+ ), '') AS currency
+ FROM tenants
+ WHERE 1=1
+`;
     const params = [];
 
     if (ids) {
       const idList = ids.split(',').filter(Boolean);
       if (idList.length > 0) {
         params.push(idList);
-        query += ` AND id = ANY($${params.length}::uuid[])`;
+        query += `AND id = ANY($${params.length}::uuid[])`;
       }
     }
 
-    query += ` ORDER BY name LIMIT 200`;
+    query += `ORDER BY name LIMIT 200`;
 
-    // ✅ pool مباشرة (بدون RLS) — للمطور
+    // pool مباشرة (بدون RLS) — للمطور
     const result = await pool.query(query, params);
 
     res.json({
@@ -103,7 +106,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/tenants/rls/:id — tenant واحد (آمن)
-//  ⚠️ يجب أن يأتي AFTER /rls/list
+// يجب أن يأتي AFTER /rls/list
 // ═══════════════════════════════════════════════
 router.get('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -120,29 +123,29 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         id, name, email, phone, address, logo,
-         is_active, pharmacy_enabled, subscription_plan, subscription_status,
-         subscription_started_at, subscription_expires_at,
-         organization_id, created_at, updated_at,
-         COALESCE(
-           (SELECT value FROM settings
-             WHERE tenant_id = tenants.id AND key = 'country'
-             LIMIT 1),
-           CASE (SELECT value FROM settings
-                  WHERE tenant_id = tenants.id AND key = 'currency'
-                  LIMIT 1)
-             WHEN 'EGP' THEN 'EG'
-             WHEN 'OMR' THEN 'OM'
-             ELSE ''
-           END
-         ) AS country,
-         COALESCE((
-           SELECT value FROM settings
-            WHERE tenant_id = tenants.id AND key = 'currency'
-            LIMIT 1
-         ), '') AS currency
-       FROM tenants
-       WHERE id = $1`,
+ id, name, email, phone, address, logo,
+ is_active, pharmacy_enabled, subscription_plan, subscription_status,
+ subscription_started_at, subscription_expires_at,
+ organization_id, created_at, updated_at,
+ COALESCE(
+ (SELECT value FROM settings
+ WHERE tenant_id = tenants.id AND key = 'country'
+ LIMIT 1),
+ CASE (SELECT value FROM settings
+ WHERE tenant_id = tenants.id AND key = 'currency'
+ LIMIT 1)
+ WHEN 'EGP' THEN 'EG'
+ WHEN 'OMR' THEN 'OM'
+ ELSE ''
+ END
+ ) AS country,
+ COALESCE((
+ SELECT value FROM settings
+ WHERE tenant_id = tenants.id AND key = 'currency'
+ LIMIT 1
+ ), '') AS currency
+ FROM tenants
+ WHERE id = $1`,
       [req.params.id]
     );
 
@@ -160,12 +163,12 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  PUT /api/tenants/rls/:id — تعديل بيانات المحل
 //  body: { name?, phone?, address?, email? }
-//  ✅ tenants.name = المصدر الرسمي لاسم المتجر
+// tenants.name = المصدر الرسمي لاسم المتجر
 // ═══════════════════════════════════════════════
 // ═══════════════════════════════════════════════
 //  POST /api/tenants/rls — إنشاء متجر (المطوّر فقط)
 //  + خزينة افتراضية داخل نفس المعاملة
-//  ⚠️ اتصال privileged لأن سياسة treasury_accounts تمنع
+// اتصال privileged لأن سياسة treasury_accounts تمنع
 //     الإنشاء للمطوّر (tenant_id = user_tenant_id()).
 // ═══════════════════════════════════════════════
 router.post('/rls', optionalAuth, async (req, res) => {
@@ -173,7 +176,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
   if (!user || !user.sub) {
     return res.status(401).json({ ok: false, error: 'Authentication required' });
   }
-  if (!['developer', 'dev_assistant'].includes(user.role)) {
+  if (user.role !== 'developer') {
     return res.status(403).json({ ok: false, error: 'forbidden_scope' });
   }
 
@@ -181,13 +184,22 @@ router.post('/rls', optionalAuth, async (req, res) => {
   const name = String(body.name || '').trim();
   const email = body.email ? String(body.email).trim().toLowerCase() : null;
 
-  // مساعد المطوّر: إنشاء باقة تجريبية فقط، بلا ربط بمؤسسة
-  if (user.role === 'dev_assistant') {
-    body.organization_id = null;
-    body.subscription_plan = 'trial';
-  }
-
   if (!name) return res.status(400).json({ ok: false, error: 'name_required' });
+
+  const requestedPlan =
+    body.subscription_plan === undefined ||
+    body.subscription_plan === null ||
+    String(body.subscription_plan).trim() === ''
+      ? 'standard'
+      : String(body.subscription_plan).trim().toLowerCase();
+
+  if (!PAID_TENANT_PLANS.includes(requestedPlan)) {
+    return res.status(400).json({
+      ok: false,
+      error: 'invalid_subscription_plan',
+      message: 'The trial plan is managed separately and cannot be assigned from this screen',
+    });
+  }
 
   let countryCode = null;
   try {
@@ -240,10 +252,10 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
     const { rows } = await client.query(
       `INSERT INTO tenants
-         (name, email, phone, address, is_active, pharmacy_enabled,
-          subscription_plan, subscription_status, subscription_started_at, organization_id)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,'active',NOW(),$8)
-       RETURNING *`,
+ (name, email, phone, address, is_active, pharmacy_enabled,
+ subscription_plan, subscription_status, subscription_started_at, organization_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,'active',NOW(),$8)
+ RETURNING *`,
       [
         name,
         email,
@@ -251,7 +263,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
         body.address ? String(body.address).trim() : null,
         body.is_active !== false,
         pharmacyEnabled,
-        body.subscription_plan || 'trial',
+        requestedPlan,
         body.organization_id || null,
       ]
     );
@@ -384,7 +396,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(500).json({ ok: false, error: 'internal_server_error' });
     }
 
-    // 🔒 الاسم: المطوّر ومساعده (المالك يعيد التسمية عبر مسار الفرع)
+    // الاسم: المطوّر ومساعده (المالك يعيد التسمية عبر مسار الفرع)
     if (body.name !== undefined && !isPrivileged) {
       return res.status(403).json({
         ok: false,
@@ -398,7 +410,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     // حقول إضافية (المطوّر ومساعده)
     const pushField = (field, value) => {
       values.push(value);
-      updates.push(`${field} = $${values.length}`);
+      updates.push(`${field}= $${values.length}`);
     };
 
     if (isPrivileged) {
@@ -410,7 +422,15 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     // الباقات والربط التنظيمي: المطوّر فقط (تُتجاهل بصمت لمساعد المطوّر)
     if (isDeveloper) {
       if (body.subscription_plan !== undefined) {
-        pushField('subscription_plan', body.subscription_plan || null);
+        const nextPlan = String(body.subscription_plan || '').trim().toLowerCase();
+        if (!PAID_TENANT_PLANS.includes(nextPlan)) {
+          return res.status(400).json({
+            ok: false,
+            error: 'invalid_subscription_plan',
+            message: 'The trial plan is managed separately and cannot be assigned from this screen',
+          });
+        }
+        pushField('subscription_plan', nextPlan);
       }
       if (body.subscription_status !== undefined) {
         pushField('subscription_status', body.subscription_status || null);
@@ -479,7 +499,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       if (value === '') value = null;
 
       values.push(value);
-      updates.push(`${field} = $${values.length}`);
+      updates.push(`${field}= $${values.length}`);
     }
 
     if (updates.length === 0 && !countryInputProvided) {
@@ -491,9 +511,9 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `UPDATE tenants SET ${updates.join(', ')}
-       WHERE id = $${values.length}
-       RETURNING *`,
+      `UPDATE tenants SET${updates.join(', ')}
+ WHERE id = $${values.length}
+ RETURNING *`,
       values
     );
 
@@ -522,7 +542,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
         });
       }
     } catch (auditErr) {
-      console.warn('⚠️ audit failed (non-fatal):', auditErr.message);
+      console.warn('audit failed (non-fatal):', auditErr.message);
     }
 
     res.json({ ok: true, data: tenantData });
@@ -557,11 +577,11 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     if (!force) {
       const { rows } = await servicePool.query(
         `SELECT
-           (SELECT COUNT(*)::int FROM sales_invoices       WHERE tenant_id = $1) AS invoices,
-           (SELECT COUNT(*)::int FROM purchase_invoices    WHERE tenant_id = $1) AS purchases,
-           (SELECT COUNT(*)::int FROM treasury_transactions WHERE tenant_id = $1) AS treasury,
-           (SELECT COUNT(*)::int FROM customers            WHERE tenant_id = $1) AS customers,
-           (SELECT COUNT(*)::int FROM users                WHERE tenant_id = $1) AS employees`,
+ (SELECT COUNT(*)::int FROM sales_invoices WHERE tenant_id = $1) AS invoices,
+ (SELECT COUNT(*)::int FROM purchase_invoices WHERE tenant_id = $1) AS purchases,
+ (SELECT COUNT(*)::int FROM treasury_transactions WHERE tenant_id = $1) AS treasury,
+ (SELECT COUNT(*)::int FROM customers WHERE tenant_id = $1) AS customers,
+ (SELECT COUNT(*)::int FROM users WHERE tenant_id = $1) AS employees`,
         [req.params.id]
       );
       const c = rows[0];
@@ -599,22 +619,22 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       // لمعالجة السجلات التجريبية القديمة التي قد يكون tenant_id فيها فارغًا.
       const trialRows = await client.query(
         `SELECT DISTINCT t.id, t.email
-           FROM trial_signups t
-          WHERE t.tenant_id = $1
-             OR ($2 <> '' AND lower(trim(t.email)) = $2)
-             OR EXISTS (
-                  SELECT 1
-                    FROM users u
-                   WHERE u.tenant_id = $1
-                     AND lower(trim(u.email)) = lower(trim(t.email))
-                )
-             OR (
-                  t.tenant_id IS NULL
-                  AND $3 <> ''
-                  AND lower(trim(coalesce(t.tenant_name, ''))) = $3
-                  AND $4 <> ''
-                  AND regexp_replace(coalesce(t.phone, ''), '[^0-9]', '', 'g') = $4
-                )`,
+ FROM trial_signups t
+ WHERE t.tenant_id = $1
+ OR ($2 <> '' AND lower(trim(t.email)) = $2)
+ OR EXISTS (
+ SELECT 1
+ FROM users u
+ WHERE u.tenant_id = $1
+ AND lower(trim(u.email)) = lower(trim(t.email))
+ )
+ OR (
+ t.tenant_id IS NULL
+ AND $3 <> ''
+ AND lower(trim(coalesce(t.tenant_name, ''))) = $3
+ AND $4 <> ''
+ AND regexp_replace(coalesce(t.phone, ''), '[^0-9]', '', 'g') = $4
+ )`,
         [req.params.id, tenantEmail, tenantName, tenantPhone]
       );
       const trialIds = [...new Set(trialRows.rows.map((r) => r.id))];
@@ -629,18 +649,18 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       // 1a) التقط موظفي المحل + صفوف trial_store_admin المرتبطة قبل حذف المتجر
       const { rows: staff } = await client.query(
         `SELECT id FROM users
-          WHERE role <> 'developer'
-            AND (
-              tenant_id = $1
-              OR id = ANY($2::uuid[])
-              OR (
-                role = 'trial_store_admin'
-                AND (
-                  lower(trim(email)) = ANY($3::text[])
-                  OR ($4 <> '' AND lower(trim(email)) = $4)
-                )
-              )
-            )`,
+ WHERE role <> 'developer'
+ AND (
+ tenant_id = $1
+ OR id = ANY($2::uuid[])
+ OR (
+ role = 'trial_store_admin'
+ AND (
+ lower(trim(email)) = ANY($3::text[])
+ OR ($4 <> '' AND lower(trim(email)) = $4)
+ )
+ )
+ )`,
         [req.params.id, trialIds, trialEmails, tenantEmail]
       );
       const staffIds = staff.map((s) => s.id);
@@ -648,9 +668,9 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       // 1b) المستخدم التجريبي — قبل المتجر (FK = SET NULL)
       await client.query(
         `DELETE FROM trial_signups
-          WHERE tenant_id = $1
-             OR ($2 <> '' AND lower(trim(email)) = $2)
-             OR lower(trim(email)) = ANY($3::text[])`,
+ WHERE tenant_id = $1
+ OR ($2 <> '' AND lower(trim(email)) = $2)
+ OR lower(trim(email)) = ANY($3::text[])`,
         [req.params.id, tenantEmail, trialEmails]
       );
 
@@ -688,11 +708,11 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
 
       const remaining = await client.query(
         `SELECT
-           (SELECT COUNT(*)::int FROM trial_signups
-             WHERE tenant_id = $1
-                OR ($2 <> '' AND lower(trim(email)) = $2)
-                OR lower(trim(email)) = ANY($3::text[])) AS trials,
-           (SELECT COUNT(*)::int FROM users WHERE id = ANY($4::uuid[])) AS users`,
+ (SELECT COUNT(*)::int FROM trial_signups
+ WHERE tenant_id = $1
+ OR ($2 <> '' AND lower(trim(email)) = $2)
+ OR lower(trim(email)) = ANY($3::text[])) AS trials,
+ (SELECT COUNT(*)::int FROM users WHERE id = ANY($4::uuid[])) AS users`,
         [req.params.id, tenantEmail, trialEmails, staffIds]
       );
       if (remaining.rows[0].trials !== 0 || remaining.rows[0].users !== 0) {

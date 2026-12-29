@@ -18,7 +18,7 @@ const JWT_SECRET = process.env.JWT_SECRET || 'qemma-local-dev-secret';
 const APP_NAME = 'Qemma';
 
 // ═══════════════════════════════════════════════════════════
-//  ⚙️ إعدادات TOTP
+// إعدادات TOTP
 // ═══════════════════════════════════════════════════════════
 authenticator.options = {
   window: 1,       // قبول ±30 ثانية
@@ -94,13 +94,13 @@ router.post('/enable', requireAuth, async (req, res) => {
     // ═══ حفظ في DB ═══
     await pool.query(
       `INSERT INTO two_factor_auth (user_id, secret, enabled, created_at, updated_at)
-       VALUES ($1, $2, false, NOW(), NOW())
-       ON CONFLICT (user_id) DO UPDATE
-       SET secret = $2, enabled = false, updated_at = NOW()`,
+ VALUES ($1, $2, false, NOW(), NOW())
+ ON CONFLICT (user_id) DO UPDATE
+ SET secret = $2, enabled = false, updated_at = NOW()`,
       [user.sub, secret]
     );
 
-    console.log(`🔐 2FA enable initiated for ${email}`);
+    console.log(` 2FA enable initiated for ${email}`);
 
     res.json({
       ok: true,
@@ -110,7 +110,7 @@ router.post('/enable', requireAuth, async (req, res) => {
       message: 'Scan QR code with Google Authenticator',
     });
   } catch (err) {
-    console.error('❌ 2FA enable error:', err.message);
+    console.error('2FA enable error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
@@ -171,16 +171,16 @@ router.post('/verify', requireAuth, async (req, res) => {
     // ═══ تفعيل ═══
     await pool.query(
       `UPDATE two_factor_auth
-       SET enabled = true,
-           enabled_at = NOW(),
-           disabled_at = NULL,
-           backup_codes = $1,
-           updated_at = NOW()
-       WHERE user_id = $2`,
+ SET enabled = true,
+ enabled_at = NOW(),
+ disabled_at = NULL,
+ backup_codes = $1,
+ updated_at = NOW()
+ WHERE user_id = $2`,
       [JSON.stringify(hashedCodes), user.sub]
     );
 
-    console.log(`✅ 2FA enabled for user ${user.email}`);
+    console.log(` 2FA enabled for user ${user.email}`);
 
     res.json({
       ok: true,
@@ -189,7 +189,7 @@ router.post('/verify', requireAuth, async (req, res) => {
       warning: 'احفظ هذه الرموز في مكان آمن. لن تُعرض مرة أخرى.',
     });
   } catch (err) {
-    console.error('❌ 2FA verify error:', err.message);
+    console.error('2FA verify error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
@@ -238,19 +238,19 @@ router.post('/disable', requireAuth, async (req, res) => {
     // تعطيل
     await pool.query(
       `UPDATE two_factor_auth
-       SET enabled = false,
-           disabled_at = NOW(),
-           backup_codes = '[]'::jsonb,
-           updated_at = NOW()
-       WHERE user_id = $1`,
+ SET enabled = false,
+ disabled_at = NOW(),
+ backup_codes = '[]'::jsonb,
+ updated_at = NOW()
+ WHERE user_id = $1`,
       [user.sub]
     );
 
-    console.log(`🔓 2FA disabled for user ${user.email}`);
+    console.log(` 2FA disabled for user ${user.email}`);
 
     res.json({ ok: true, message: '2FA disabled successfully' });
   } catch (err) {
-    console.error('❌ 2FA disable error:', err.message);
+    console.error('2FA disable error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
@@ -262,8 +262,8 @@ router.get('/status', requireAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT enabled, created_at, enabled_at, disabled_at,
-              jsonb_array_length(COALESCE(backup_codes, '[]'::jsonb)) AS backup_codes_count
-       FROM two_factor_auth WHERE user_id = $1`,
+ jsonb_array_length(COALESCE(backup_codes, '[]'::jsonb)) AS backup_codes_count
+ FROM two_factor_auth WHERE user_id = $1`,
       [req.user.sub]
     );
 
@@ -285,7 +285,7 @@ router.get('/status', requireAuth, async (req, res) => {
       backup_codes_count: rows[0].backup_codes_count,
     });
   } catch (err) {
-    console.error('❌ 2FA status error:', err.message);
+    console.error('2FA status error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
@@ -325,7 +325,7 @@ router.post('/verify-backup', async (req, res) => {
     // جلب backup codes
     const { rows } = await pool.query(
       `SELECT backup_codes FROM two_factor_auth
-       WHERE user_id = $1 AND enabled = true`,
+ WHERE user_id = $1 AND enabled = true`,
       [payload.sub]
     );
 
@@ -347,15 +347,15 @@ router.post('/verify-backup', async (req, res) => {
     const newCodes = storedCodes.filter((_, i) => i !== index);
     await pool.query(
       `UPDATE two_factor_auth SET backup_codes = $1, updated_at = NOW()
-       WHERE user_id = $2`,
+ WHERE user_id = $2`,
       [JSON.stringify(newCodes), payload.sub]
     );
 
     // جلب user
     const { rows: userRows } = await pool.query(
       `SELECT id, email, full_name, role, tenant_id, organization_id,
-              is_active, invite_status
-       FROM users WHERE id = $1`,
+ is_active, invite_status
+ FROM users WHERE id = $1`,
       [payload.sub]
     );
 
@@ -368,13 +368,13 @@ router.post('/verify-backup', async (req, res) => {
     // تحديث last_login
     await pool.query(
       `UPDATE users
-       SET last_login = NOW(),
-           invite_status = CASE
-             WHEN invite_status = 'pending' THEN 'accepted'
-             ELSE invite_status
-           END,
-           updated_at = NOW()
-       WHERE id = $1`,
+ SET last_login = NOW(),
+ invite_status = CASE
+ WHEN invite_status = 'pending' THEN 'accepted'
+ ELSE invite_status
+ END,
+ updated_at = NOW()
+ WHERE id = $1`,
       [user.id]
     );
 
@@ -392,7 +392,7 @@ router.post('/verify-backup', async (req, res) => {
     );
 
     // استدعاء buildAuthResponse من auth.js
-    // ⚠️ مؤقتاً نُعيد استجابة مبسطة — سنُحدّثها لاحقاً
+    // مؤقتاً نُعيد استجابة مبسطة — سنُحدّثها لاحقاً
     const authRouter = require('./auth');
     // أو نُعيد الرد مباشرة
 
@@ -417,7 +417,7 @@ router.post('/verify-backup', async (req, res) => {
       remaining_backup_codes: newCodes.length,
     });
   } catch (err) {
-    console.error('❌ 2FA verify-backup error:', err.message);
+    console.error('2FA verify-backup error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });

@@ -25,20 +25,20 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         sr.id,
-         sr.full_name,
-         sr.phone,
-         sr.email,
-         sr.is_active,
-         sr.tenant_id,
-         sr.organization_id,
-         sr.created_at,
-         sr.updated_at,
-         (SELECT COUNT(*)::int FROM customers c 
-          WHERE c.sales_rep_id = sr.id) AS customers_count
-       FROM sales_reps sr
-       ORDER BY sr.full_name
-       LIMIT 500`
+ sr.id,
+ sr.full_name,
+ sr.phone,
+ sr.email,
+ sr.is_active,
+ sr.tenant_id,
+ sr.organization_id,
+ sr.created_at,
+ sr.updated_at,
+ (SELECT COUNT(*)::int FROM customers c 
+ WHERE c.sales_rep_id = sr.id) AS customers_count
+ FROM sales_reps sr
+ ORDER BY sr.full_name
+ LIMIT 500`
     );
 
     res.json({
@@ -55,7 +55,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/sales-reps/rls/active — النشطين فقط (مع RLS)
-//  ⚠️ قبل /:id
+// قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/active', optionalAuth, async (req, res) => {
   try {
@@ -64,10 +64,10 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, full_name, phone, email, is_active,
-              tenant_id, organization_id
-       FROM sales_reps
-       WHERE is_active = true
-       ORDER BY full_name`
+ tenant_id, organization_id
+ FROM sales_reps
+ WHERE is_active = true
+ ORDER BY full_name`
     );
 
     res.json({
@@ -91,11 +91,11 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         sr.*,
-         (SELECT COUNT(*)::int FROM customers c 
-          WHERE c.sales_rep_id = sr.id) AS customers_count
-       FROM sales_reps sr
-       WHERE sr.id = $1`,
+ sr.*,
+ (SELECT COUNT(*)::int FROM customers c 
+ WHERE c.sales_rep_id = sr.id) AS customers_count
+ FROM sales_reps sr
+ WHERE sr.id = $1`,
       [req.params.id]
     );
 
@@ -139,9 +139,9 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO sales_reps
-         (full_name, phone, email, is_active, tenant_id, organization_id)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
+ (full_name, phone, email, is_active, tenant_id, organization_id)
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING *`,
       [
         full_name.trim(),
         phone || null,
@@ -195,13 +195,13 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE sales_reps
-       SET full_name = $1,
-           phone = $2,
-           email = $3,
-           is_active = $4,
-           updated_at = NOW()
-       WHERE id = $5
-       RETURNING *`,
+ SET full_name = $1,
+ phone = $2,
+ email = $3,
+ is_active = $4,
+ updated_at = NOW()
+ WHERE id = $5
+ RETURNING *`,
       [
         full_name.trim(),
         phone || null,
@@ -228,7 +228,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  DELETE /api/sales-reps/rls/:id — حذف (مع RLS)
-//  ⚠️ منع الحذف إن كان هناك عملاء مرتبطون
+// منع الحذف إن كان هناك عملاء مرتبطون
 // ═══════════════════════════════════════════════
 router.delete('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -248,7 +248,7 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     if (customerCount > 0) {
       return res.status(409).json({
         ok: false,
-        error: `لا يمكن حذف هذا المندوب لأنه مرتبط بـ ${customerCount} عميل`,
+        error: `لا يمكن حذف هذا المندوب لأنه مرتبط بـ${customerCount}عميل`,
       });
     }
 

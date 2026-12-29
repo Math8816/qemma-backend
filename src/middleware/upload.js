@@ -54,7 +54,7 @@ function validateBuffer(buffer, declaredMime) {
   const actual = sniffType(buffer);
   if (!actual) return { ok: false, actual, reason: 'unknown_content' };
   if (actual !== declaredMime) {
-    return { ok: false, actual, reason: `declared=${declaredMime} actual=${actual}` };
+    return { ok: false, actual, reason: `declared=${declaredMime}actual=${actual}` };
   }
   return { ok: true, actual };
 }
@@ -64,7 +64,7 @@ function fileFilter(_req, file, cb) {
   if (ALLOWED_MIME.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error(`File type not allowed: ${file.mimetype}`));
+    cb(new Error(`File type not allowed:${file.mimetype}`));
   }
 }
 

@@ -21,16 +21,16 @@ const rlsPool = new Pool({
 });
 
 rlsPool.on('error', (err) => {
-  console.error('❌ RLS DB Pool Error:', err.message);
+  console.error('RLS DB Pool Error:', err.message);
 });
 
 rlsPool.on('connect', (client) => {
   client.on('error', (err) => {
-    console.error('❌ RLS DB client error:', err.message);
+    console.error('RLS DB client error:', err.message);
   });
   client
     .query('SET search_path TO public, auth, storage')
-    .catch((err) => console.error('❌ rls search_path:', err.message));
+    .catch((err) => console.error('rls search_path:', err.message));
 });
 
 async function applyUserContext(client, user) {

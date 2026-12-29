@@ -1,5 +1,5 @@
 // ═══════════════════════════════════════════════════════════
-//  💾 Platform-wide backups (stored through the existing backup adapter)
+// Platform-wide backups (stored through the existing backup adapter)
 //  The current DB adapter is used until an external storage is configured.
 // ═══════════════════════════════════════════════════════════
 
@@ -30,10 +30,10 @@ const q = (table) => `"${String(table).replace(/"/g, '""')}"`;
 async function getPlatformTables(db = servicePool) {
   const { rows } = await db.query(
     `SELECT tablename
-       FROM pg_tables
-      WHERE schemaname = 'public'
-        AND tablename <> ALL($1::text[])
-      ORDER BY tablename`,
+ FROM pg_tables
+ WHERE schemaname = 'public'
+ AND tablename <> ALL($1::text[])
+ ORDER BY tablename`,
     [EXCLUDED_TABLES]
   );
   return rows.map((r) => r.tablename);
@@ -46,7 +46,7 @@ async function readPlatformTables(db = servicePool) {
   let totalRecords = 0;
 
   for (const table of tables) {
-    const { rows } = await db.query(`SELECT * FROM ${q(table)}`);
+    const { rows } = await db.query(`SELECT * FROM${q(table)}`);
     data[table] = rows;
     counts[table] = rows.length;
     totalRecords += rows.length;
@@ -232,7 +232,7 @@ function buildInsert(table, row, generatedSet = new Set(), jsonSet = new Set()) 
   const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
   const values = fields.map((f) => restoreValue(row[f], jsonSet.has(f)));
   return {
-    sql: `INSERT INTO ${q(table)} (${columns}) VALUES (${placeholders})`,
+    sql: `INSERT INTO${q(table)}(${columns}) VALUES (${placeholders})`,
     values,
   };
 }
@@ -249,11 +249,11 @@ function buildUpsert(
   const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
   const updates = fields
     .filter((f) => f !== conflictColumn)
-    .map((f) => `${q(f)} = EXCLUDED.${q(f)}`)
+    .map((f) => `${q(f)}= EXCLUDED.${q(f)}`)
     .join(', ');
   return {
-    sql: `INSERT INTO ${q(table)} (${columns}) VALUES (${placeholders})
-          ON CONFLICT (${q(conflictColumn)}) DO UPDATE SET ${updates}`,
+    sql: `INSERT INTO${q(table)}(${columns}) VALUES (${placeholders})
+ ON CONFLICT (${q(conflictColumn)}) DO UPDATE SET${updates}`,
     values: fields.map((f) => restoreValue(row[f], jsonSet.has(f))),
   };
 }
@@ -282,7 +282,7 @@ async function insertRows(
       groups.push(`(${placeholders.join(', ')})`);
     }
     await client.query(
-      `INSERT INTO ${q(table)} (${columns}) VALUES ${groups.join(', ')}`,
+      `INSERT INTO${q(table)}(${columns}) VALUES${groups.join(', ')}`,
       values
     );
   }
@@ -290,7 +290,7 @@ async function insertRows(
 
 function restorePermissionError(err, action) {
   const e = new Error(
-    `Platform restore requires ALTER TABLE / DISABLE/ENABLE TRIGGER privileges (${action}). ` +
+    `Platform restore requires ALTER TABLE / DISABLE/ENABLE TRIGGER privileges (${action}).` +
     `${err?.message || ''}`.trim()
   );
   e.code = 'restore_permission_denied';
@@ -321,42 +321,42 @@ function qualifiedTable(schemaName, tableName) {
 
 async function readRestoreForeignKeys(client) {
   const { rows } = await client.query(`
-    SELECT n.nspname AS schema_name,
-           c.relname AS table_name,
-           con.conname,
-           con.confdeltype AS on_delete,
-           (con.confrelid = 'public.users'::regclass) AS references_users,
-           ARRAY(
-             SELECT a.attname::text
-               FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
-               JOIN pg_attribute a
-                 ON a.attrelid = con.conrelid AND a.attnum = k.attnum
-              ORDER BY k.ord
-           ) AS column_names,
-           (SELECT a.attnotnull
-              FROM pg_attribute a
-             WHERE a.attrelid = con.conrelid AND a.attnum = con.conkey[1]) AS column_not_null,
-           pg_get_constraintdef(con.oid) AS definition
-      FROM pg_constraint con
-      JOIN pg_class c ON c.oid = con.conrelid
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE con.contype = 'f' AND n.nspname = 'public'
-     ORDER BY n.nspname, c.relname, con.conname`
+ SELECT n.nspname AS schema_name,
+ c.relname AS table_name,
+ con.conname,
+ con.confdeltype AS on_delete,
+ (con.confrelid = 'public.users'::regclass) AS references_users,
+ ARRAY(
+ SELECT a.attname::text
+ FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+ JOIN pg_attribute a
+ ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+ ORDER BY k.ord
+ ) AS column_names,
+ (SELECT a.attnotnull
+ FROM pg_attribute a
+ WHERE a.attrelid = con.conrelid AND a.attnum = con.conkey[1]) AS column_not_null,
+ pg_get_constraintdef(con.oid) AS definition
+ FROM pg_constraint con
+ JOIN pg_class c ON c.oid = con.conrelid
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE con.contype = 'f' AND n.nspname = 'public'
+ ORDER BY n.nspname, c.relname, con.conname`
   );
   return rows;
 }
 
 async function readUserTriggers(client) {
   const { rows } = await client.query(`
-    SELECT n.nspname AS schema_name,
-           c.relname AS table_name,
-           t.tgname,
-           t.tgenabled
-      FROM pg_trigger t
-      JOIN pg_class c ON c.oid = t.tgrelid
-      JOIN pg_namespace n ON n.oid = c.relnamespace
-     WHERE NOT t.tgisinternal AND n.nspname = 'public'
-     ORDER BY n.nspname, c.relname, t.tgname`
+ SELECT n.nspname AS schema_name,
+ c.relname AS table_name,
+ t.tgname,
+ t.tgenabled
+ FROM pg_trigger t
+ JOIN pg_class c ON c.oid = t.tgrelid
+ JOIN pg_namespace n ON n.oid = c.relnamespace
+ WHERE NOT t.tgisinternal AND n.nspname = 'public'
+ ORDER BY n.nspname, c.relname, t.tgname`
   );
   return rows;
 }
@@ -366,7 +366,7 @@ async function disableUserTriggers(client, triggers) {
     .filter((tr) => tr.tgenabled !== 'D')
     .map(
       (tr) =>
-        `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} DISABLE TRIGGER ${q(tr.tgname)}`
+        `ALTER TABLE${qualifiedTable(tr.schema_name, tr.table_name)}DISABLE TRIGGER${q(tr.tgname)}`
     );
   await restoreDdlBatch(client, statements, 'disable trigger');
 }
@@ -381,7 +381,7 @@ async function enableUserTriggers(client, triggers) {
     .filter((tr) => tr.tgenabled !== 'D')
     .map(
       (tr) =>
-        `ALTER TABLE ${qualifiedTable(tr.schema_name, tr.table_name)} ${verbs[tr.tgenabled] || 'ENABLE TRIGGER'} ${q(tr.tgname)}`
+        `ALTER TABLE${qualifiedTable(tr.schema_name, tr.table_name)}${verbs[tr.tgenabled] || 'ENABLE TRIGGER'}${q(tr.tgname)}`
     );
   await restoreDdlBatch(client, statements, 'enable trigger');
 }
@@ -390,22 +390,22 @@ async function cleanupRestoreOrphans(client, foreignKeys) {
   // The backups table is not part of the snapshot, so its tenant/organization
   // references may point at rows that the restore replaced.
   await client.query(
-    `UPDATE ${q('backups')} AS b
-        SET tenant_id = NULL
-      WHERE b.tenant_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM ${q('tenants')} t WHERE t.id = b.tenant_id)`
+    `UPDATE${q('backups')}AS b
+ SET tenant_id = NULL
+ WHERE b.tenant_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM${q('tenants')}t WHERE t.id = b.tenant_id)`
   );
   await client.query(
-    `UPDATE ${q('backups')} AS b
-        SET organization_id = NULL
-      WHERE b.organization_id IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM ${q('organizations')} o WHERE o.id = b.organization_id)`
+    `UPDATE${q('backups')}AS b
+ SET organization_id = NULL
+ WHERE b.organization_id IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM${q('organizations')}o WHERE o.id = b.organization_id)`
   );
   await client.query(
-    `UPDATE ${q('backups')} AS b
-        SET created_by = NULL
-      WHERE b.created_by IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM ${q('users')} u WHERE u.id = b.created_by)`
+    `UPDATE${q('backups')}AS b
+ SET created_by = NULL
+ WHERE b.created_by IS NOT NULL
+ AND NOT EXISTS (SELECT 1 FROM${q('users')}u WHERE u.id = b.created_by)`
   );
 
   // When the snapshot contains a different account with the developer's email,
@@ -421,13 +421,13 @@ async function cleanupRestoreOrphans(client, foreignKeys) {
     }
     const table = qualifiedTable(fk.schema_name, fk.table_name);
     const col = q(fk.column_names[0]);
-    const orphan = `t.${col} IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${q('users')} u WHERE u.id = t.${col})`;
+    const orphan = `t.${col}IS NOT NULL AND NOT EXISTS (SELECT 1 FROM${q('users')}u WHERE u.id = t.${col})`;
 
     if (fk.on_delete === 'c' || fk.column_not_null) {
-      await client.query(`DELETE FROM ${table} AS t WHERE ${orphan}`);
+      await client.query(`DELETE FROM${table}AS t WHERE${orphan}`);
     } else {
       await client.query(
-        `UPDATE ${table} AS t SET ${col} = NULL WHERE ${orphan}`
+        `UPDATE${table}AS t SET${col}= NULL WHERE${orphan}`
       );
     }
   }
@@ -449,7 +449,7 @@ async function enterBulkRestoreMode(client, forceFallback = false) {
     await client.query('RELEASE SAVEPOINT restore_replica_mode').catch(() => {});
     if (err.code === '42501') {
       console.warn(
-        '⚠️ session_replication_role not permitted; using FK/trigger fallback for platform restore'
+        'session_replication_role not permitted; using FK/trigger fallback for platform restore'
       );
       return true;
     }
@@ -475,7 +475,7 @@ async function applyPlatformBackup(client, backupData, {
   const developerIds = developerUsers.rows.map((r) => r.id);
   const developerTwoFactor = await client.query(
     `SELECT * FROM two_factor_auth
-      WHERE user_id = ANY($1::uuid[])`,
+ WHERE user_id = ANY($1::uuid[])`,
     [developerIds]
   );
 
@@ -489,7 +489,7 @@ async function applyPlatformBackup(client, backupData, {
       client,
       foreignKeys.map(
         (fk) =>
-          `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} DROP CONSTRAINT ${q(fk.conname)}`
+          `ALTER TABLE${qualifiedTable(fk.schema_name, fk.table_name)}DROP CONSTRAINT${q(fk.conname)}`
       ),
       'drop foreign key'
     );
@@ -503,7 +503,7 @@ async function applyPlatformBackup(client, backupData, {
   // Clear all backed-up data. Current developer auth/session rows are
   // restored separately below to avoid locking the developer out.
   for (const table of currentTables) {
-    await client.query(`DELETE FROM ${q(table)}`);
+    await client.query(`DELETE FROM${q(table)}`);
   }
   await client.query(
     `DELETE FROM refresh_tokens WHERE user_id <> ALL($1::uuid[])`,
@@ -557,9 +557,9 @@ async function applyPlatformBackup(client, backupData, {
 
   await client.query(
     `INSERT INTO audit_log
-       (user_id, user_email, tenant_id, action, table_name, record_id,
-        new_data, ip_address, user_agent)
-     VALUES ($1, $2, NULL, 'restore_platform_backup', 'system', NULL, $3, $4, $5)`,
+ (user_id, user_email, tenant_id, action, table_name, record_id,
+ new_data, ip_address, user_agent)
+ VALUES ($1, $2, NULL, 'restore_platform_backup', 'system', NULL, $3, $4, $5)`,
     [
       developerId,
       developerEmail,
@@ -579,8 +579,8 @@ async function applyPlatformBackup(client, backupData, {
 
   const verify = await client.query(
     `SELECT COUNT(*)::int AS developer
-       FROM users
-      WHERE id = $1 AND role = 'developer'`,
+ FROM users
+ WHERE id = $1 AND role = 'developer'`,
     [developerId]
   );
   if (verify.rows[0]?.developer !== 1) {
@@ -593,7 +593,7 @@ async function applyPlatformBackup(client, backupData, {
       client,
       foreignKeys.map(
         (fk) =>
-          `ALTER TABLE ${qualifiedTable(fk.schema_name, fk.table_name)} ADD CONSTRAINT ${q(fk.conname)} ${fk.definition}`
+          `ALTER TABLE${qualifiedTable(fk.schema_name, fk.table_name)}ADD CONSTRAINT${q(fk.conname)}${fk.definition}`
       ),
       'recreate foreign key'
     );
@@ -675,7 +675,7 @@ async function runScheduledPlatformBackupIfDue() {
 
 function startPlatformBackupScheduler(intervalMs = 5 * 60 * 1000) {
   if (process.env.ADMIN_AUTO_BACKUP_DISABLED === 'true') {
-    console.log('⏸️  platform auto-backup scheduler disabled');
+    console.log('platform auto-backup scheduler disabled');
     return null;
   }
 
@@ -683,17 +683,17 @@ function startPlatformBackupScheduler(intervalMs = 5 * 60 * 1000) {
     try {
       const result = await runScheduledPlatformBackupIfDue();
       if (result && result.skipped === false) {
-        console.log(`💾 automatic platform backup created: ${result.id}`);
+        console.log(` automatic platform backup created: ${result.id}`);
       }
     } catch (err) {
-      console.error('⚠️ platform auto-backup scheduler error:', err.message);
+      console.error('platform auto-backup scheduler error:', err.message);
     }
   };
 
   const timer = setInterval(tick, intervalMs);
   timer.unref?.();
   setTimeout(tick, 10 * 1000).unref?.();
-  console.log('⏱️  platform auto-backup scheduler started');
+  console.log('platform auto-backup scheduler started');
   return timer;
 }
 

@@ -25,20 +25,20 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         c.id, c.full_name, c.phone, c.email, c.address,
-         c.region_id, r.name AS region_name,
-         c.balance, c.opening_balance, c.credit_limit,
-         c.total_purchases, c.total_paid,
-         c.sales_rep_id, c.tenant_id, c.organization_id,
-         c.created_at, c.updated_at,
-         sr.full_name AS sales_rep_name,
-         sr.phone AS sales_rep_phone
-       FROM customers c
-       LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id
-       LEFT JOIN regions r ON r.id = c.region_id
-       WHERE c.is_active = true
-       ORDER BY c.full_name
-       LIMIT 500`
+ c.id, c.full_name, c.phone, c.email, c.address,
+ c.region_id, r.name AS region_name,
+ c.balance, c.opening_balance, c.credit_limit,
+ c.total_purchases, c.total_paid,
+ c.sales_rep_id, c.tenant_id, c.organization_id,
+ c.created_at, c.updated_at,
+ sr.full_name AS sales_rep_name,
+ sr.phone AS sales_rep_phone
+ FROM customers c
+ LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id
+ LEFT JOIN regions r ON r.id = c.region_id
+ WHERE c.is_active = true
+ ORDER BY c.full_name
+ LIMIT 500`
     );
 
     res.json({
@@ -63,14 +63,14 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         c.*,
-         r.name AS region_name,
-         sr.full_name AS sales_rep_name,
-         sr.phone AS sales_rep_phone
-       FROM customers c
-       LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id
-       LEFT JOIN regions r ON r.id = c.region_id
-       WHERE c.id = $1`,
+ c.*,
+ r.name AS region_name,
+ sr.full_name AS sales_rep_name,
+ sr.phone AS sales_rep_phone
+ FROM customers c
+ LEFT JOIN sales_reps sr ON sr.id = c.sales_rep_id
+ LEFT JOIN regions r ON r.id = c.region_id
+ WHERE c.id = $1`,
       [req.params.id]
     );
 
@@ -153,11 +153,11 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
     const custResult = await client.query(
       `INSERT INTO customers
-         (full_name, phone, email, address,
-          opening_balance, balance, total_purchases,
-          sales_rep_id, region_id, credit_limit, tenant_id, organization_id, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
-       RETURNING *`,
+ (full_name, phone, email, address,
+ opening_balance, balance, total_purchases,
+ sales_rep_id, region_id, credit_limit, tenant_id, organization_id, is_active)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, true)
+ RETURNING *`,
       [
         full_name.trim(), phone || null, email || null, address || null,
         openingBal, openingBal, 0, sales_rep_id || null, regionId,
@@ -175,14 +175,14 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
       await client.query(
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1, $2, $3, 'customer', 'opening', NULL, NULL,
-                 $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'customer', 'opening', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
         [
           tenantId, organizationId, customer.id, debit, credit,
-          `رصيد افتتاحي - ${customer.full_name}`,
+          `رصيد افتتاحي -${customer.full_name}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({ source: 'opening_balance' }),
         ]
@@ -208,7 +208,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  PUT /api/customers/rls/:id — تحديث (مع RLS)
-//  ✅ يدعم opening_balance + يُحدّث balance + قيد adjustment
+// يدعم opening_balance + يُحدّث balance + قيد adjustment
 // ═══════════════════════════════════════════════
 router.put('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -289,12 +289,12 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE customers
-       SET full_name = $1, phone = $2, email = $3, address = $4,
-           sales_rep_id = $5, region_id = $6, credit_limit = $7,
-           opening_balance = $8, balance = $9,
-           updated_at = NOW()
-       WHERE id = $10
-       RETURNING *`,
+ SET full_name = $1, phone = $2, email = $3, address = $4,
+ sales_rep_id = $5, region_id = $6, credit_limit = $7,
+ opening_balance = $8, balance = $9,
+ updated_at = NOW()
+ WHERE id = $10
+ RETURNING *`,
       [
         full_name.trim(), phone || null, email || null, address || null,
         sales_rep_id || null, newRegionId, newCreditLimit,
@@ -309,15 +309,15 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       await queryAsUser(
         user,
         `INSERT INTO ledger_entries
-          (tenant_id, organization_id, account_id, account_type,
-           entry_type, reference_id, reference_number,
-           debit, credit, description, entry_date, metadata)
-         VALUES ($1, $2, $3, 'customer', 'adjustment', NULL, NULL,
-                 $4, $5, $6, $7, $8)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'customer', 'adjustment', NULL, NULL,
+ $4, $5, $6, $7, $8)`,
         [
           user.tenant_id, user.organization_id || null, req.params.id,
           debit, credit,
-          `تصحيح رصيد افتتاحي - ${oldCustomer.full_name}: ${oldOpeningBal.toFixed(2)} → ${newOpeningBal.toFixed(2)}`,
+          `تصحيح رصيد افتتاحي -${oldCustomer.full_name}:${oldOpeningBal.toFixed(2)}→${newOpeningBal.toFixed(2)}`,
           new Date().toISOString().split('T')[0],
           JSON.stringify({
             source: 'opening_balance_update',
@@ -369,16 +369,16 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(409).json({
         ok: false,
         error: 'CUSTOMER_HAS_BALANCE',
-        error_description: `لا يمكن حذف "${customer.full_name}" — رصيده ${balance.toFixed(2)}. سوّ الرصيد أولاً.`,
+        error_description: `لا يمكن حذف "${customer.full_name}" — رصيده${balance.toFixed(2)}. سوّ الرصيد أولاً.`,
       });
     }
 
     const result = await queryAsUser(
       user,
       `UPDATE customers
-       SET is_active = false, deleted_at = NOW(), updated_at = NOW()
-       WHERE id = $1
-       RETURNING *`,
+ SET is_active = false, deleted_at = NOW(), updated_at = NOW()
+ WHERE id = $1
+ RETURNING *`,
       [req.params.id]
     );
 

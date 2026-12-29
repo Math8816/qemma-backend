@@ -1,6 +1,6 @@
 // src/routes/backup.js
 // ═══════════════════════════════════════════════════════════
-//  💾 Backup Routes — Adapter Pattern
+// Backup Routes — Adapter Pattern
 // ═══════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -74,13 +74,13 @@ function authorizeBackupScope(req, res, scopeType) {
   return true;
 }
 
-// ⭐ فحص الخطة
+// فحص الخطة
 async function checkBackupAllowed(user) {
   const planRes = await pool.query(
     `SELECT subscription_plan FROM tenants WHERE id = $1
-     UNION
-     SELECT plan AS subscription_plan FROM organizations WHERE id = $2
-     LIMIT 1`,
+ UNION
+ SELECT plan AS subscription_plan FROM organizations WHERE id = $2
+ LIMIT 1`,
     [user.tenant_id || '00000000-0000-0000-0000-000000000000',
      user.organization_id || '00000000-0000-0000-0000-000000000000']
   );
@@ -114,7 +114,7 @@ router.post('/create', optionalAuth, async (req, res) => {
   try {
     if (!requireAuth(req, res)) return;
 
-    // ⭐ فحص الخطة
+    // فحص الخطة
     const allowed = await checkBackupAllowed(req.user);
     if (!allowed) {
       return res.status(403).json({
@@ -230,7 +230,7 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
   try {
     if (!requireAuth(req, res)) return;
 
-    // ⚠️ الاستعادة تحذف البيانات الحالية — تأكيد صريح إلزامي
+    // الاستعادة تحذف البيانات الحالية — تأكيد صريح إلزامي
     if (req.body?.confirm !== true) {
       return res.status(400).json({
         ok: false,
@@ -248,7 +248,7 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
     if (!authorizeBackupScope(req, res, scopeType)) return;
     const { id } = req.params;
 
-    // ⭐ تحقق مبكر
+    // تحقق مبكر
     if (!id || id === 'undefined' || id === 'null') {
       return res.status(400).json({ ok: false, error: 'Backup ID required' });
     }
@@ -276,7 +276,7 @@ router.post('/restore/:id', optionalAuth, async (req, res) => {
       message: 'تمت الاستعادة بنجاح',
     });
   } catch (err) {
-    // ⭐ حوّل "not found" إلى 404
+    // حوّل "not found" إلى 404
     if (err.code === 'maintenance_in_progress') {
       return res.status(409).json({
         ok: false,
@@ -321,13 +321,13 @@ router.get('/download/:id', optionalAuth, async (req, res) => {
 
     const { id } = req.params;
 
-    // ⭐ تحقق مبكر
+    // تحقق مبكر
     if (!id || id === 'undefined' || id === 'null') {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
 
     const scope = await backupStorage.scopeOf(id);
-    // ⭐ التحقق من الملكية: النسخة يجب أن تخص نطاق الطالب
+    // التحقق من الملكية: النسخة يجب أن تخص نطاق الطالب
     if (!scope || scope.scope_type !== scopeType || scope.scope_id !== scopeId) {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
@@ -339,7 +339,7 @@ router.get('/download/:id', optionalAuth, async (req, res) => {
     res.set('X-Backup-Format', 'qbak-aes-256-gcm-gzip');
     res.send(file);
   } catch (err) {
-    // ⭐ حوّل "not found" إلى 404
+    // حوّل "not found" إلى 404
     if (err.message === 'Backup not found') {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
@@ -359,7 +359,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     const { id: scopeId, type: scopeType } = getScope(req);
     if (!authorizeBackupScope(req, res, scopeType)) return;
 
-    // ⭐ تحقق مبكر
+    // تحقق مبكر
     if (!id || id === 'undefined' || id === 'null') {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
@@ -369,7 +369,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
       return res.status(404).json({ ok: false, error: 'Backup not found' });
     }
 
-    // ⭐ التحقق من الملكية قبل الحذف
+    // التحقق من الملكية قبل الحذف
     const scope = await backupStorage.scopeOf(id);
     if (!scope || scope.scope_type !== scopeType || scope.scope_id !== scopeId) {
       return res.status(404).json({ ok: false, error: 'Backup not found' });

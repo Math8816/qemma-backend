@@ -1,13 +1,14 @@
 // ═══════════════════════════════════════════════════════════════
 //  src/services/settings/registry.js
 //  عقد مفاتيح الإعدادات: النوع · الافتراضي · التحقق · المستهلك
-//  ⚠️ أي مفتاح جديد يُضاف هنا فقط.
+// أي مفتاح جديد يُضاف هنا فقط.
 // ═══════════════════════════════════════════════════════════════
 
 const isNonEmptyString = (v, max = 255) =>
   typeof v === 'string' && v.trim().length > 0 && v.length <= max;
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
 
-// 💱 عملة المنصة الواحدة (يغيّرها المطوّر)
+// عملة المنصة الواحدة (يغيّرها المطوّر)
 const CURRENCIES = {
   EGP: { code: 'EGP', ar: 'ج.م', en: 'EGP', decimals: 2 },
   AED: { code: 'AED', ar: 'د.إ', en: 'AED', decimals: 2 },
@@ -16,7 +17,7 @@ const CURRENCIES = {
 
 const CURRENCY_CODES = Object.keys(CURRENCIES);
 
-// 💰 أسعار الباقات لكل عملة — يحرّرها المطوّر من لوحة الإدارة
+// أسعار الباقات لكل عملة — يحرّرها المطوّر من لوحة الإدارة
 const DEFAULT_PLAN_PRICES = {
   EGP: {
     trial: { monthly: 0, annual: 0 },
@@ -27,10 +28,10 @@ const DEFAULT_PLAN_PRICES = {
   },
   AED: {
     trial: { monthly: 0, annual: 0 },
-    standard: { monthly: 47.74, annual: 572.91 },
-    standard_plus: { monthly: 80.8, annual: 954.85 },
-    premium: { monthly: 121.19, annual: 1432.28 },
-    enterprise: { monthly: 157.92, annual: 1909.7 },
+    standard: { monthly: 50, annual: 600 },
+    standard_plus: { monthly: 83.3, annual: 1000 },
+    premium: { monthly: 125, annual: 1500 },
+    enterprise: { monthly: 166.7, annual: 2000 },
   },
   OMR: {
     trial: { monthly: 0, annual: 0 },
@@ -71,6 +72,25 @@ const PLATFORM = {
       ),
     error: 'invalid_plan_prices',
     consumers: ['pricing page', 'subscription renewal', 'org billing'],
+  },
+  themeColors: {
+    type: 'object',
+    default: {},
+    check: (v) => {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
+      return Object.entries(v).every(
+        ([mode, colors]) =>
+          ['light', 'dark'].includes(mode) &&
+          colors &&
+          typeof colors === 'object' &&
+          !Array.isArray(colors) &&
+          Object.values(colors).every(
+            (color) => typeof color === 'string' && HEX_COLOR_RE.test(color)
+          )
+      );
+    },
+    error: 'invalid_theme_colors',
+    consumers: ['public settings', 'theme'],
   },
   currency: {
     type: 'string',

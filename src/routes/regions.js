@@ -27,10 +27,10 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, code, description, is_active,
-              tenant_id, organization_id, created_at, updated_at
-       FROM regions
-       ORDER BY name
-       LIMIT 500`
+ tenant_id, organization_id, created_at, updated_at
+ FROM regions
+ ORDER BY name
+ LIMIT 500`
     );
 
     res.json({
@@ -47,7 +47,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  GET /api/regions/rls/active — النشطة فقط
-//  ⚠️ يجب أن يكون قبل /:id
+// يجب أن يكون قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/active', optionalAuth, async (req, res) => {
   try {
@@ -56,10 +56,10 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT id, name, code, description, is_active,
-              tenant_id, organization_id
-       FROM regions
-       WHERE is_active = true
-       ORDER BY name`
+ tenant_id, organization_id
+ FROM regions
+ WHERE is_active = true
+ ORDER BY name`
     );
 
     res.json({
@@ -100,9 +100,9 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO regions
-         (name, code, description, is_active, tenant_id, organization_id)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING *`,
+ (name, code, description, is_active, tenant_id, organization_id)
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING *`,
       [
         cleanName,
         normalizeText(code),
@@ -153,10 +153,10 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE regions
-       SET name = $1, code = $2, description = $3,
-           is_active = $4, updated_at = NOW()
-       WHERE id = $5
-       RETURNING *`,
+ SET name = $1, code = $2, description = $3,
+ is_active = $4, updated_at = NOW()
+ WHERE id = $5
+ RETURNING *`,
       [
         cleanName,
         normalizeText(code),
@@ -187,7 +187,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  DELETE /api/regions/rls/:id — حذف (مع RLS)
-//  ⚠️ منع الحذف إن كان هناك عملاء مرتبطون
+// منع الحذف إن كان هناك عملاء مرتبطون
 // ═══════════════════════════════════════════════
 router.delete('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -208,8 +208,8 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
       return res.status(409).json({
         ok: false,
         error: 'REGION_IN_USE',
-        error_description: `لا يمكن حذف هذه المنطقة لأنها مرتبطة بـ ${customerCount} عميل`,
-        message: `لا يمكن حذف هذه المنطقة لأنها مرتبطة بـ ${customerCount} عميل`,
+        error_description: `لا يمكن حذف هذه المنطقة لأنها مرتبطة بـ${customerCount}عميل`,
+        message: `لا يمكن حذف هذه المنطقة لأنها مرتبطة بـ${customerCount}عميل`,
       });
     }
 

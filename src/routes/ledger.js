@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════
 //  src/routes/ledger.js
 //  دفتر الأستاذ — Ledger API
-//  ✅ inventory_log = المصدر الوحيد (void-invoice)
+// inventory_log = المصدر الوحيد (void-invoice)
 // ═══════════════════════════════════════════════
 
 const express = require('express');
@@ -55,18 +55,18 @@ function buildStatementShareToken({
 }
 
 // ═══════════════════════════════════════════════
-//  🧮 Helper: حساب رصيد حساب من ledger_entries
+// Helper: حساب رصيد حساب من ledger_entries
 // ═══════════════════════════════════════════════
 async function calculateBalance(user, tenantId, accountId, accountType) {
   const result = await queryAsUser(
     user,
     `SELECT 
-       COALESCE(SUM(debit), 0)::numeric AS total_debit,
-       COALESCE(SUM(credit), 0)::numeric AS total_credit
-     FROM ledger_entries
-     WHERE tenant_id = $1
-       AND account_id = $2
-       AND account_type = $3`,
+ COALESCE(SUM(debit), 0)::numeric AS total_debit,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND account_id = $2
+ AND account_type = $3`,
     [tenantId, accountId, accountType]
   );
 
@@ -80,7 +80,7 @@ async function calculateBalance(user, tenantId, accountId, accountType) {
 }
 
 // ═══════════════════════════════════════════════
-//  🔄 Helper: تحديث cache الرصيد في customers/suppliers
+// Helper: تحديث cache الرصيد في customers/suppliers
 // ═══════════════════════════════════════════════
 async function refreshAccountCache(user, tenantId, accountId, accountType) {
   try {
@@ -93,21 +93,21 @@ async function refreshAccountCache(user, tenantId, accountId, accountType) {
 
     await queryAsUser(
       user,
-      `UPDATE ${table}
-       SET balance = $1, updated_at = NOW()
-       WHERE id = $2 AND tenant_id = $3`,
+      `UPDATE${table}
+ SET balance = $1, updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $3`,
       [balance, accountId, tenantId]
     );
 
     return { success: true, balance };
   } catch (err) {
-    console.error('⚠️ refreshAccountCache error:', err.message);
+    console.error('refreshAccountCache error:', err.message);
     return { success: false, error: err.message };
   }
 }
 
 // ═══════════════════════════════════════════════
-//  🧮 Helper: تحديث cache رصيد (عبر client — للـ transaction)
+// Helper: تحديث cache رصيد (عبر client — للـ transaction)
 // ═══════════════════════════════════════════════
 async function refreshBalanceCache(client, user, tenantId, accountId, accountType) {
   const table = accountType === 'customer' ? 'customers' : 'suppliers';
@@ -118,31 +118,31 @@ async function refreshBalanceCache(client, user, tenantId, accountId, accountTyp
     : 'credit - debit';
 
   await client.query(
-    `UPDATE ${table}
-     SET balance = COALESCE(
-       (SELECT COALESCE(SUM(${sign}), 0)
-        FROM ledger_entries
-        WHERE tenant_id = $1 AND account_id = $2 AND account_type = $3),
-       0
-     ), updated_at = NOW()
-     WHERE id = $2 AND tenant_id = $1`,
+    `UPDATE${table}
+ SET balance = COALESCE(
+ (SELECT COALESCE(SUM(${sign}), 0)
+ FROM ledger_entries
+ WHERE tenant_id = $1 AND account_id = $2 AND account_type = $3),
+ 0
+ ), updated_at = NOW()
+ WHERE id = $2 AND tenant_id = $1`,
     [tenantId, accountId, accountType]
   );
 }
 
 // ═══════════════════════════════════════════════
-//  🔒 Helper: التحقق من قفل الفترة
+// Helper: التحقق من قفل الفترة
 // ═══════════════════════════════════════════════
 async function checkPeriodLock(user, tenantId, entryDate) {
   const result = await queryAsUser(
     user,
     `SELECT id, period_start, period_end, status
-     FROM accounting_periods
-     WHERE tenant_id = $1
-       AND period_start <= $2
-       AND period_end >= $2
-       AND status IN ('closed', 'locked')
-     LIMIT 1`,
+ FROM accounting_periods
+ WHERE tenant_id = $1
+ AND period_start <= $2
+ AND period_end >= $2
+ AND status IN ('closed', 'locked')
+ LIMIT 1`,
     [tenantId, entryDate]
   );
 
@@ -169,23 +169,23 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (entry_type) {
       params.push(entry_type);
-      whereClause += ` AND entry_type = $${params.length}`;
+      whereClause += `AND entry_type = $${params.length}`;
     }
     if (account_type) {
       params.push(account_type);
-      whereClause += ` AND account_type = $${params.length}`;
+      whereClause += `AND account_type = $${params.length}`;
     }
     if (account_id) {
       params.push(account_id);
-      whereClause += ` AND account_id = $${params.length}`;
+      whereClause += `AND account_id = $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      whereClause += ` AND entry_date >= $${params.length}`;
+      whereClause += `AND entry_date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      whereClause += ` AND entry_date <= $${params.length}`;
+      whereClause += `AND entry_date <= $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 500));
@@ -193,10 +193,10 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT *
-       FROM ledger_entries
-       ${whereClause}
-       ORDER BY entry_date DESC, created_at DESC
-       LIMIT $${params.length}`,
+ FROM ledger_entries
+${whereClause}
+ ORDER BY entry_date DESC, created_at DESC
+ LIMIT $${params.length}`,
       params
     );
 
@@ -239,11 +239,11 @@ router.get('/rls/accounts', optionalAuth, async (req, res) => {
       queryAsUser(
         user,
         `SELECT account_id, account_type,
-                COALESCE(SUM(debit), 0)  AS total_debit,
-                COALESCE(SUM(credit), 0) AS total_credit
-         FROM ledger_entries
-         WHERE tenant_id = $1
-         GROUP BY account_id, account_type`,
+ COALESCE(SUM(debit), 0) AS total_debit,
+ COALESCE(SUM(credit), 0) AS total_credit
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ GROUP BY account_id, account_type`,
         [tenantId]
       ),
     ]);
@@ -349,13 +349,13 @@ router.get('/rls/statement/:accountId', optionalAuth, async (req, res) => {
       const openingRes = await queryAsUser(
         user,
         `SELECT
-           COALESCE(SUM(debit), 0)::numeric AS total_debit,
-           COALESCE(SUM(credit), 0)::numeric AS total_credit
-         FROM ledger_entries
-         WHERE tenant_id = $1
-           AND account_id = $2
-           AND account_type = $3
-           AND entry_date < $4`,
+ COALESCE(SUM(debit), 0)::numeric AS total_debit,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND account_id = $2
+ AND account_type = $3
+ AND entry_date < $4`,
         [tenantId, req.params.accountId, accountType, start_date]
       );
 
@@ -377,19 +377,19 @@ router.get('/rls/statement/:accountId', optionalAuth, async (req, res) => {
 
     if (start_date) {
       params.push(start_date);
-      whereClause += ` AND entry_date >= $${params.length}`;
+      whereClause += `AND entry_date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      whereClause += ` AND entry_date <= $${params.length}`;
+      whereClause += `AND entry_date <= $${params.length}`;
     }
 
     const result = await queryAsUser(
       user,
       `SELECT *
-       FROM ledger_entries
-       ${whereClause}
-       ORDER BY entry_date ASC, created_at ASC`,
+ FROM ledger_entries
+${whereClause}
+ ORDER BY entry_date ASC, created_at ASC`,
       params
     );
 
@@ -496,9 +496,9 @@ router.get('/public/statement/:token', async (req, res) => {
 
     const customerRes = await servicePool.query(
       `SELECT id, full_name, phone
-       FROM customers
-       WHERE id = $1 AND tenant_id = $2
-       LIMIT 1`,
+ FROM customers
+ WHERE id = $1 AND tenant_id = $2
+ LIMIT 1`,
       [accountId, tenantId]
     );
 
@@ -512,13 +512,13 @@ router.get('/public/statement/:token', async (req, res) => {
     if (startDate) {
       const openingRes = await servicePool.query(
         `SELECT
-           COALESCE(SUM(debit), 0)::numeric AS total_debit,
-           COALESCE(SUM(credit), 0)::numeric AS total_credit
-         FROM ledger_entries
-         WHERE tenant_id = $1
-           AND account_id = $2
-           AND account_type = $3
-           AND entry_date < $4`,
+ COALESCE(SUM(debit), 0)::numeric AS total_debit,
+ COALESCE(SUM(credit), 0)::numeric AS total_credit
+ FROM ledger_entries
+ WHERE tenant_id = $1
+ AND account_id = $2
+ AND account_type = $3
+ AND entry_date < $4`,
         [tenantId, accountId, accountType, startDate]
       );
 
@@ -533,18 +533,18 @@ router.get('/public/statement/:token', async (req, res) => {
 
     if (startDate) {
       params.push(startDate);
-      whereClause += ` AND entry_date >= $${params.length}`;
+      whereClause += `AND entry_date >= $${params.length}`;
     }
     if (endDate) {
       params.push(endDate);
-      whereClause += ` AND entry_date <= $${params.length}`;
+      whereClause += `AND entry_date <= $${params.length}`;
     }
 
     const result = await servicePool.query(
       `SELECT *
-       FROM ledger_entries
-       ${whereClause}
-       ORDER BY entry_date ASC, created_at ASC`,
+ FROM ledger_entries
+${whereClause}
+ ORDER BY entry_date ASC, created_at ASC`,
       params
     );
 
@@ -708,19 +708,19 @@ router.post('/rls', optionalAuth, idempotencyMiddleware, async (req, res) => {
       return res.status(409).json({
         ok: false,
         error: 'LOCKED_PERIOD',
-        message: `الفترة من ${lockedPeriod.period_start} إلى ${lockedPeriod.period_end} مقفولة`,
+        message: `الفترة من${lockedPeriod.period_start}إلى${lockedPeriod.period_end}مقفولة`,
       });
     }
 
     const result = await queryAsUser(
       user,
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type, account_category,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata,
-         tax_amount, tax_rate, subtotal)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
-       RETURNING *`,
+ (tenant_id, organization_id, account_id, account_type, account_category,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata,
+ tax_amount, tax_rate, subtotal)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+ RETURNING *`,
       [
         tenantId,
         organizationId,
@@ -805,12 +805,12 @@ router.post('/rls/record-invoice', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata,
-         tax_amount, tax_rate, subtotal)
-       VALUES ($1, $2, $3, $4, 'invoice', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-       RETURNING *`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata,
+ tax_amount, tax_rate, subtotal)
+ VALUES ($1, $2, $3, $4, 'invoice', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+ RETURNING *`,
       [
         tenantId,
         organizationId,
@@ -820,7 +820,7 @@ router.post('/rls/record-invoice', optionalAuth, async (req, res) => {
         invoiceNumber || null,
         isCustomer ? Number(total) : 0,
         isCustomer ? 0 : Number(total),
-        description || `${isCustomer ? 'فاتورة مبيعات' : 'فاتورة مشتريات'} ${invoiceNumber || ''}`,
+        description || `${isCustomer ? 'فاتورة مبيعات' : 'فاتورة مشتريات'}${invoiceNumber || ''}`,
         finalDate,
         JSON.stringify({
           invoice_number: invoiceNumber,
@@ -900,11 +900,11 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
     // ─── 1. إدراج القيد ───
     const entryRes = await client.query(
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata)
-       VALUES ($1, $2, $3, $4, 'payment', $5, $6, $7, $8, $9, $10, $11)
-       RETURNING *`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, $4, 'payment', $5, $6, $7, $8, $9, $10, $11)
+ RETURNING *`,
       [
         tenantId,
         organizationId,
@@ -934,8 +934,8 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
 
       const invRes = await client.query(
         `SELECT id, paid, total, remaining
-         FROM ${table}
-         WHERE invoice_number = $1 AND tenant_id = $2`,
+ FROM${table}
+ WHERE invoice_number = $1 AND tenant_id = $2`,
         [invoiceNumber, tenantId]
       );
 
@@ -946,12 +946,12 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
         const newStatus = newRemaining <= 0 ? 'paid' : 'pending';
 
         await client.query(
-          `UPDATE ${table}
-           SET paid = $1,
-               remaining = $2,
-               status = $3,
-               updated_at = NOW()
-           WHERE id = $4 AND tenant_id = $5`,
+          `UPDATE${table}
+ SET paid = $1,
+ remaining = $2,
+ status = $3,
+ updated_at = NOW()
+ WHERE id = $4 AND tenant_id = $5`,
           [newPaid, newRemaining, newStatus, inv.id, tenantId]
         );
 
@@ -969,13 +969,13 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
     await refreshBalanceCache(client, user, tenantId, accountId, accountType);
 
     const balanceRes = await client.query(
-      `SELECT balance FROM ${isCustomer ? 'customers' : 'suppliers'}
-       WHERE id = $1 AND tenant_id = $2`,
+      `SELECT balance FROM${isCustomer ? 'customers' : 'suppliers'}
+ WHERE id = $1 AND tenant_id = $2`,
       [accountId, tenantId]
     );
     const newBalance = balanceRes.rows[0]?.balance || 0;
 
-    // 🏦 الخزينة: ترحيل دفعة التسوية (عميل ⇒ قبض · مورد ⇒ صرف)
+    // الخزينة: ترحيل دفعة التسوية (عميل ⇒ قبض · مورد ⇒ صرف)
     await postTreasuryEntry(client, {
       tenantId,
       userId: user.sub,
@@ -1056,11 +1056,11 @@ router.post('/rls/record-return', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata)
-       VALUES ($1, $2, $3, $4, 'return', $5, $6, $7, $8, $9, $10, $11)
-       RETURNING *`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, $4, 'return', $5, $6, $7, $8, $9, $10, $11)
+ RETURNING *`,
       [
         tenantId,
         organizationId,
@@ -1070,7 +1070,7 @@ router.post('/rls/record-return', optionalAuth, async (req, res) => {
         returnNumber || null,
         isCustomer ? 0 : Number(total),
         isCustomer ? Number(total) : 0,
-        description || `${isCustomer ? 'مرتجع مبيعات' : 'مرتجع مشتريات'} ${returnNumber || ''}`,
+        description || `${isCustomer ? 'مرتجع مبيعات' : 'مرتجع مشتريات'}${returnNumber || ''}`,
         finalDate,
         JSON.stringify({ return_type: returnType || (isCustomer ? 'sales_return' : 'purchase_return') }),
       ]
@@ -1098,8 +1098,8 @@ router.post('/rls/record-return', optionalAuth, async (req, res) => {
 
 // ═══════════════════════════════════════════════
 //  POST /api/ledger/rls/void-invoice
-//  ✅ إلغاء فاتورة (قيد عكسي + إرجاع مخزون + تحديث حالة)
-//  ✅ inventory_log = المصدر الوحيد
+// إلغاء فاتورة (قيد عكسي + إرجاع مخزون + تحديث حالة)
+// inventory_log = المصدر الوحيد
 // ═══════════════════════════════════════════════
 router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
   const client = await pool.connect();
@@ -1141,11 +1141,11 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
     // 1. التحقق من قفل الفترة
     const lockRes = await client.query(
       `SELECT id FROM accounting_periods
-       WHERE tenant_id = $1
-         AND period_start <= $2
-         AND period_end >= $2
-         AND status IN ('closed', 'locked')
-       LIMIT 1`,
+ WHERE tenant_id = $1
+ AND period_start <= $2
+ AND period_end >= $2
+ AND status IN ('closed', 'locked')
+ LIMIT 1`,
       [tenantId, finalDate]
     );
     if (lockRes.rows.length > 0) {
@@ -1162,11 +1162,11 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
     // 3. قيد عكسي (credit على العميل)
     await client.query(
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata)
-       VALUES ($1, $2, $3, 'customer', 'return', $4, $5,
-               0, $6, $7, $8, $9)`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, $3, 'customer', 'return', $4, $5,
+ 0, $6, $7, $8, $9)`,
       [
         tenantId,
         user.organization_id || null,
@@ -1174,7 +1174,7 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
         invoiceId,
         invoiceNumber,
         Number(total),
-        `إلغاء فاتورة ${invoiceNumber} — ${reason}`,
+        `إلغاء فاتورة${invoiceNumber}—${reason}`,
         finalDate,
         JSON.stringify({
           type: 'void',
@@ -1186,8 +1186,8 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
     );
 
     // 4. إرجاع المخزون (void = إرجاع)
-    // ✅ inventory_log = المصدر الوحيد
-    // ✅ stock + product_units يُزامنان تلقائياً
+    // inventory_log = المصدر الوحيد
+    // stock + product_units يُزامنان تلقائياً
     for (const item of itemsRes.rows) {
       if (!item.product_id || !item.unit_id) continue;
 
@@ -1199,7 +1199,7 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
         unitId: item.unit_id,
         changeAmount: Math.abs(Number(item.quantity || 0)),  // ← إرجاع
         entryType: 'void_sale',
-        reason: `إلغاء فاتورة ${invoiceNumber} — ${reason}`,
+        reason: `إلغاء فاتورة${invoiceNumber}—${reason}`,
         referenceId: invoiceId,
         referenceNumber: invoiceNumber,
         unitCost: Number(item.price || 0),
@@ -1212,11 +1212,11 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
     // 5. تحديث حالة الفاتورة
     await client.query(
       `UPDATE sales_invoices
-       SET status = 'cancelled',
-           remaining = 0,
-           notes = COALESCE(notes, '') || ' [ملغاة]',
-           updated_at = NOW()
-       WHERE id = $1 AND tenant_id = $2`,
+ SET status = 'cancelled',
+ remaining = 0,
+ notes = COALESCE(notes, '') || ' [ملغاة]',
+ updated_at = NOW()
+ WHERE id = $1 AND tenant_id = $2`,
       [invoiceId, tenantId]
     );
 
@@ -1237,7 +1237,7 @@ router.post('/rls/void-invoice', optionalAuth, async (req, res) => {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /ledger/rls/void-invoice error:', err.message);
 
-    // ✅ Business errors
+    // Business errors
     if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
       return res.status(err.statusCode).json({
         ok: false,
@@ -1287,12 +1287,12 @@ router.post('/rls/expense', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO ledger_entries
-        (tenant_id, organization_id, account_id, account_type,
-         entry_type, reference_id, reference_number,
-         debit, credit, description, entry_date, metadata)
-       VALUES ($1, $2, NULL, 'expense', 'expense', $3, $4,
-               $5, 0, $6, $7, $8)
-       RETURNING *`,
+ (tenant_id, organization_id, account_id, account_type,
+ entry_type, reference_id, reference_number,
+ debit, credit, description, entry_date, metadata)
+ VALUES ($1, $2, NULL, 'expense', 'expense', $3, $4,
+ $5, 0, $6, $7, $8)
+ RETURNING *`,
       [
         tenantId,
         user.organization_id || null,
@@ -1333,8 +1333,8 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
     const fetchRes = await queryAsUser(
       user,
       `SELECT id, account_id, account_type, is_locked
-       FROM ledger_entries
-       WHERE id = $1 AND tenant_id = $2`,
+ FROM ledger_entries
+ WHERE id = $1 AND tenant_id = $2`,
       [req.params.id, tenantId]
     );
 
@@ -1408,7 +1408,7 @@ router.post('/rls/recalc-all', optionalAuth, async (req, res) => {
       ok: true,
       processed,
       errors,
-      message: `تم تحديث ${processed} حساب`,
+      message: `تم تحديث${processed}حساب`,
     });
   } catch (err) {
     console.error('POST /ledger/rls/recalc-all error:', err.message);

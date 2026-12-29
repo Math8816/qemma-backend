@@ -15,7 +15,7 @@ const { getPlatformSettings } = require('../services/platformSettings');
 const router = express.Router();
 
 // ═══════════════════════════════════════════════
-//  🔑 كلمة مرور مؤقتة موحّدة الشكل مع التجريبية: Pass + 4 أرقام
+// كلمة مرور مؤقتة موحّدة الشكل مع التجريبية: Pass + 4 أرقام
 //  مثال: Pass4821
 // ═══════════════════════════════════════════════
 function generateInvitePassword() {
@@ -24,7 +24,7 @@ function generateInvitePassword() {
 router.use(auditMiddleware);
 
 // ═══════════════════════════════════════════════════════════
-//  🎯 مصفوفة الدعوات الهرمية
+// مصفوفة الدعوات الهرمية
 //  مَن يستطيع دعوة مَن؟
 // ═══════════════════════════════════════════════════════════
 const INVITE_PERMISSIONS = {
@@ -70,12 +70,12 @@ const INVITE_PERMISSIONS = {
 };
 
 // ═══════════════════════════════════════════════════════════
-//  🎯 الأدوار التي تحتاج organization_id
+// الأدوار التي تحتاج organization_id
 // ═══════════════════════════════════════════════════════════
 const ORG_SCOPED_ROLES = ['owner', 'org_admin', 'org_accountant'];
 
 // ═══════════════════════════════════════════════════════════
-//  🎯 فحص صلاحية الدعوة
+// فحص صلاحية الدعوة
 // ═══════════════════════════════════════════════════════════
 function canInvite(inviterRole, targetRole) {
   const allowed = INVITE_PERMISSIONS[inviterRole] || [];
@@ -122,7 +122,7 @@ function requireInvitePermission(user, targetRole) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  🎯 التحقق من السياق (organization / tenant)
+// التحقق من السياق (organization / tenant)
 // ═══════════════════════════════════════════════════════════
 async function validateContext(inviter, targetRole, organizationId, tenantId) {
   const inviterRole = inviter.role;
@@ -178,7 +178,7 @@ async function validateContext(inviter, targetRole, organizationId, tenantId) {
 
       const { rows } = await pool.query(
         `SELECT id FROM branches
-         WHERE tenant_id = $1 AND organization_id = $2`,
+ WHERE tenant_id = $1 AND organization_id = $2`,
         [tenantId, inviterOrgId]
       );
 
@@ -231,7 +231,7 @@ async function validateContext(inviter, targetRole, organizationId, tenantId) {
 }
 
 // ═══════════════════════════════════════════════════════════
-//  📧 Helper — بناء HTML الدعوة
+// Helper — بناء HTML الدعوة
 // ═══════════════════════════════════════════════════════════
 function buildInviteHtml({ name, email, role, contextName, tempPassword, loginUrl }) {
   const roleLabel = {
@@ -255,56 +255,56 @@ function buildInviteHtml({ name, email, role, contextName, tempPassword, loginUr
   }[role] || role;
 
   return `
-    <!DOCTYPE html>
-    <html dir="rtl" lang="ar">
-    <head>
-      <meta charset="UTF-8">
-      <style>
-        body { font-family: 'Cairo', Arial, sans-serif; background: #f4f7fc; margin: 0; padding: 0; direction: rtl; }
-        .container { max-width: 600px; margin: 40px auto; background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
-        .header { background: linear-gradient(135deg, #1a5276, #1a8cff); color: #fff; padding: 30px; text-align: center; }
-        .header h1 { margin: 0; font-size: 26px; }
-        .header p { margin: 8px 0 0; opacity: 0.85; }
-        .content { padding: 30px; color: #333; }
-        .content h2 { color: #1a5276; margin-top: 0; }
-        .button { display: inline-block; background: #1a8cff; color: #fff !important; padding: 14px 32px; border-radius: 50px; text-decoration: none; font-weight: 600; margin: 20px 0; }
-        .info-box { background: #f0f7ff; border-right: 4px solid #1a8cff; border-radius: 8px; padding: 16px 20px; margin: 16px 0; }
-        .info-box strong { color: #1a5276; }
-        .footer { text-align: center; padding: 20px; background: #f8f9fa; color: #999; font-size: 13px; border-top: 1px solid #eee; }
-      </style>
-    </head>
-    <body>
-      <div class="container">
-        <div class="header">
-          <h1>🏢 منصة القمة</h1>
-          <p>نظام إدارة المحلات المتكامل</p>
-        </div>
-        <div class="content">
-          <h2>مرحباً ${name || email}،</h2>
-          <p>تمت دعوتك للانضمام إلى <strong>${contextName}</strong> كـ <strong>${roleLabel}</strong>.</p>
-          <p>لتفعيل حسابك، اضغط على الزر أدناه:</p>
-          <div style="text-align: center;">
-            <a href="${loginUrl}" class="button">🔑 تسجيل الدخول</a>
-          </div>
-          <div class="info-box">
-            <strong>📋 معلومات الدخول:</strong><br />
-            البريد الإلكتروني: <strong>${email}</strong><br />
-            كلمة المرور المؤقتة: <strong>${tempPassword}</strong>
-          </div>
-          <p style="font-size: 13px; color: #666;">
-            💡 نوصي بتغيير كلمة المرور فور تسجيل الدخول.
-          </p>
-          <p style="font-size: 12px; color: #999;">
-            إذا لم تكن تتوقع هذه الدعوة، يمكنك تجاهل هذا البريد الإلكتروني.
-          </p>
-        </div>
-        <div class="footer">
-          © 2026 منصة القمة — جميع الحقوق محفوظة
-        </div>
-      </div>
-    </body>
-    </html>
-  `;
+ <!DOCTYPE html>
+ <html dir="rtl" lang="ar">
+ <head>
+ <meta charset="UTF-8">
+ <style>
+ body { font-family: 'Cairo', Arial, sans-serif; background: #f4f7fc; margin: 0; padding: 0; direction: rtl; }
+.container { max-width: 600px; margin: 40px auto; background: #fff; border-radius: 16px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.08); }
+.header { background: linear-gradient(135deg, #1a5276, #1a8cff); color: #fff; padding: 30px; text-align: center; }
+.header h1 { margin: 0; font-size: 26px; }
+.header p { margin: 8px 0 0; opacity: 0.85; }
+.content { padding: 30px; color: #333; }
+.content h2 { color: #1a5276; margin-top: 0; }
+.button { display: inline-block; background: #1a8cff; color: #fff!important; padding: 14px 32px; border-radius: 50px; text-decoration: none; font-weight: 600; margin: 20px 0; }
+.info-box { background: #f0f7ff; border-right: 4px solid #1a8cff; border-radius: 8px; padding: 16px 20px; margin: 16px 0; }
+.info-box strong { color: #1a5276; }
+.footer { text-align: center; padding: 20px; background: #f8f9fa; color: #999; font-size: 13px; border-top: 1px solid #eee; }
+ </style>
+ </head>
+ <body>
+ <div class="container">
+ <div class="header">
+ <h1> منصة القمة</h1>
+ <p>نظام إدارة المحلات المتكامل</p>
+ </div>
+ <div class="content">
+ <h2>مرحباً${name || email}،</h2>
+ <p>تمت دعوتك للانضمام إلى <strong>${contextName}</strong> كـ <strong>${roleLabel}</strong>.</p>
+ <p>لتفعيل حسابك، اضغط على الزر أدناه:</p>
+ <div style="text-align: center;">
+ <a href="${loginUrl}" class="button"> تسجيل الدخول</a>
+ </div>
+ <div class="info-box">
+ <strong> معلومات الدخول:</strong><br />
+ البريد الإلكتروني: <strong>${email}</strong><br />
+ كلمة المرور المؤقتة: <strong>${tempPassword}</strong>
+ </div>
+ <p style="font-size: 13px; color: #666;">
+ نوصي بتغيير كلمة المرور فور تسجيل الدخول.
+ </p>
+ <p style="font-size: 12px; color: #999;">
+ إذا لم تكن تتوقع هذه الدعوة، يمكنك تجاهل هذا البريد الإلكتروني.
+ </p>
+ </div>
+ <div class="footer">
+ 2026 منصة القمة — جميع الحقوق محفوظة
+ </div>
+ </div>
+ </body>
+ </html>
+`;
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -389,8 +389,8 @@ router.post('/', optionalAuth, async (req, res) => {
         const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
         await pool.query(
           `UPDATE users
-              SET invite_sent_at = NOW(), invite_expires_at = $1, phone = $3, updated_at = NOW()
-            WHERE id = $2`,
+ SET invite_sent_at = NOW(), invite_expires_at = $1, phone = $3, updated_at = NOW()
+ WHERE id = $2`,
           [expiresAt, existing.id, normalizedPhone]
         );
         return res.json({
@@ -413,9 +413,9 @@ router.post('/', optionalAuth, async (req, res) => {
 
     await pool.query(
       `INSERT INTO users
-        (id, email, full_name, phone, role, password_hash, tenant_id, organization_id,
-         is_active, invite_status, invite_sent_at, invite_expires_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, 'pending', NOW(), $9)`,
+ (id, email, full_name, phone, role, password_hash, tenant_id, organization_id,
+ is_active, invite_status, invite_sent_at, invite_expires_at)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, 'pending', NOW(), $9)`,
       [
         userId,
         normalizedEmail,
@@ -454,7 +454,7 @@ router.post('/', optionalAuth, async (req, res) => {
         if (tenRes.rows.length > 0) contextName = tenRes.rows[0].name;
       }
     } catch (e) {
-      console.warn('⚠️ Failed to get context name:', e.message);
+      console.warn('Failed to get context name:', e.message);
     }
 
     // ═══ 8. إرسال الإيميل ═══
@@ -472,20 +472,20 @@ router.post('/', optionalAuth, async (req, res) => {
 
       await sendEmail({
         to: normalizedEmail,
-        subject: `📧 دعوة للانضمام إلى ${contextName} — منصة القمة`,
+        subject: `دعوة للانضمام إلى${contextName}— منصة القمة`,
         html,
-        text: `مرحباً ${fullName || normalizedEmail}،
+        text: `مرحباً${fullName || normalizedEmail}،
 
-تمت دعوتك للانضمام إلى ${contextName}.
+تمت دعوتك للانضمام إلى${contextName}.
 
-رابط الدخول: ${loginUrl}
-البريد: ${normalizedEmail}
-كلمة المرور المؤقتة: ${tempPassword}`,
+رابط الدخول:${loginUrl}
+البريد:${normalizedEmail}
+كلمة المرور المؤقتة:${tempPassword}`,
       });
 
-      console.log(`📧 Invitation sent to ${normalizedEmail}`);
+      console.log(` Invitation sent to ${normalizedEmail}`);
     } catch (emailError) {
-      console.error('❌ Failed to send email:', emailError.message);
+      console.error('Failed to send email:', emailError.message);
     }
 
     // ═══ 9. Audit ═══
@@ -530,48 +530,48 @@ router.get('/pending', optionalAuth, async (req, res) => {
     if (!check.ok) return res.status(check.code).json({ ok: false, error: check.error });
 
     const { rows } = await pool.query(`
-      SELECT
-        u.id,
-        u.full_name,
-        u.email,
-        u.phone,
-        u.role,
-        u.tenant_id,
-        u.organization_id,
-        u.invite_status,
-        u.invite_sent_at,
-        u.invite_expires_at,
-        u.created_at,
-        t.name AS tenant_name,
-        o.name AS organization_name,
-        COALESCE(
-          (SELECT s.value FROM settings s
-            WHERE s.tenant_id = u.tenant_id AND s.key = 'country' LIMIT 1),
-          (SELECT s.value FROM settings s
-            WHERE s.organization_id = u.organization_id AND s.key = 'country' LIMIT 1),
-          ''
-        ) AS country,
-        COALESCE(
-          (SELECT s.value FROM settings s
-            WHERE s.tenant_id = u.tenant_id AND s.key = 'currency' LIMIT 1),
-          (SELECT s.value FROM settings s
-            WHERE s.organization_id = u.organization_id AND s.key = 'currency' LIMIT 1),
-          ''
-        ) AS currency
-      FROM users u
-      LEFT JOIN tenants t ON t.id = u.tenant_id
-      LEFT JOIN organizations o ON o.id = u.organization_id
-      WHERE u.invite_status = 'pending'
-        AND u.invite_sent_at IS NOT NULL
-      ORDER BY u.invite_sent_at DESC
-    `);
+ SELECT
+ u.id,
+ u.full_name,
+ u.email,
+ u.phone,
+ u.role,
+ u.tenant_id,
+ u.organization_id,
+ u.invite_status,
+ u.invite_sent_at,
+ u.invite_expires_at,
+ u.created_at,
+ t.name AS tenant_name,
+ o.name AS organization_name,
+ COALESCE(
+ (SELECT s.value FROM settings s
+ WHERE s.tenant_id = u.tenant_id AND s.key = 'country' LIMIT 1),
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = u.organization_id AND s.key = 'country' LIMIT 1),
+ ''
+ ) AS country,
+ COALESCE(
+ (SELECT s.value FROM settings s
+ WHERE s.tenant_id = u.tenant_id AND s.key = 'currency' LIMIT 1),
+ (SELECT s.value FROM settings s
+ WHERE s.organization_id = u.organization_id AND s.key = 'currency' LIMIT 1),
+ ''
+ ) AS currency
+ FROM users u
+ LEFT JOIN tenants t ON t.id = u.tenant_id
+ LEFT JOIN organizations o ON o.id = u.organization_id
+ WHERE u.invite_status = 'pending'
+ AND u.invite_sent_at IS NOT NULL
+ ORDER BY u.invite_sent_at DESC
+`);
 
     let platformCurrency = '';
     try {
       const platform = await getPlatformSettings();
       platformCurrency = platform?.currency || '';
     } catch (e) {
-      console.warn('⚠️ Pending invites platform settings fallback failed:', e.message);
+      console.warn('Pending invites platform settings fallback failed:', e.message);
     }
 
     const data = rows.map((row) => ({
@@ -598,7 +598,7 @@ router.post('/:userId/activate', optionalAuth, async (req, res) => {
 
     const targetRes = await pool.query(
       `SELECT id, email, full_name, invite_status
-         FROM users WHERE id = $1`,
+ FROM users WHERE id = $1`,
       [req.params.userId]
     );
     if (!targetRes.rows.length) {
@@ -616,9 +616,9 @@ router.post('/:userId/activate', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `UPDATE users
-          SET invite_status = 'accepted', updated_at = NOW()
-        WHERE id = $1 AND invite_status = 'pending'
-        RETURNING id, email, full_name, invite_status`,
+ SET invite_status = 'accepted', updated_at = NOW()
+ WHERE id = $1 AND invite_status = 'pending'
+ RETURNING id, email, full_name, invite_status`,
       [req.params.userId]
     );
 
@@ -668,7 +668,7 @@ router.post('/:userId/temp-password', optionalAuth, async (req, res) => {
 
     const targetRes = await pool.query(
       `SELECT id, email, full_name, invite_status
-         FROM users WHERE id = $1`,
+ FROM users WHERE id = $1`,
       [req.params.userId]
     );
     if (!targetRes.rows.length) {
@@ -689,9 +689,9 @@ router.post('/:userId/temp-password', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `UPDATE users
-          SET password_hash = $1, updated_at = NOW()
-        WHERE id = $2 AND invite_status = 'pending'
-        RETURNING id, email, full_name`,
+ SET password_hash = $1, updated_at = NOW()
+ WHERE id = $2 AND invite_status = 'pending'
+ RETURNING id, email, full_name`,
       [passwordHash, req.params.userId]
     );
 
@@ -747,8 +747,8 @@ router.post('/:userId/accept', optionalAuth, async (req, res) => {
 
     await pool.query(
       `UPDATE users
-       SET invite_status = 'accepted', last_login = NOW(), updated_at = NOW()
-       WHERE id = $1`,
+ SET invite_status = 'accepted', last_login = NOW(), updated_at = NOW()
+ WHERE id = $1`,
       [req.params.userId]
     );
 
@@ -770,7 +770,7 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
 
     const { rows } = await pool.query(
       `SELECT id, email, full_name, role, tenant_id, organization_id, invite_status
-       FROM users WHERE id = $1`,
+ FROM users WHERE id = $1`,
       [req.params.userId]
     );
 
@@ -806,8 +806,8 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
 
     await pool.query(
       `UPDATE users
-       SET password_hash = $1, invite_sent_at = NOW(), invite_expires_at = $2
-       WHERE id = $3`,
+ SET password_hash = $1, invite_sent_at = NOW(), invite_expires_at = $2
+ WHERE id = $3`,
       [hash, expiresAt, req.params.userId]
     );
 
@@ -842,12 +842,12 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
     try {
       await sendEmail({
         to: targetUser.email,
-        subject: `📧 إعادة إرسال: دعوة للانضمام إلى ${contextName}`,
+        subject: `إعادة إرسال: دعوة للانضمام إلى${contextName}`,
         html,
       });
-      console.log(`📧 Resend invitation to ${targetUser.email}`);
+      console.log(` Resend invitation to ${targetUser.email}`);
     } catch (e) {
-      console.error('❌ Resend email failed:', e.message);
+      console.error('Resend email failed:', e.message);
     }
 
     await req.audit({

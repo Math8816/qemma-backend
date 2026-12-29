@@ -15,7 +15,7 @@ router.use(auditMiddleware);
 
 // ═══════════════════════════════════════════════
 //  GET /api/products/rls/list — قائمة كاملة (مع RLS + Joins)
-//  ✅ يجلب: التصنيف + الشركة + الوحدات + الأسعار
+// يجلب: التصنيف + الشركة + الوحدات + الأسعار
 // ═══════════════════════════════════════════════
 router.get('/rls/list', optionalAuth, async (req, res) => {
   try {
@@ -24,55 +24,55 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         p.id,
-         p.name,
-         p.category_id,
-         p.company_id,
-         p.tenant_id,
-         p.organization_id,
-         p.created_at,
-         p.updated_at,
+ p.id,
+ p.name,
+ p.category_id,
+ p.company_id,
+ p.tenant_id,
+ p.organization_id,
+ p.created_at,
+ p.updated_at,
 
-         -- التصنيف
-         c.name AS category_name,
-         c.color AS category_color,
+ -- التصنيف
+ c.name AS category_name,
+ c.color AS category_color,
 
-         -- الشركة
-         co.name AS company_name,
+ -- الشركة
+ co.name AS company_name,
 
-         -- الوحدات (JSON array)
-         COALESCE(
-           (
-             SELECT json_agg(
-               json_build_object(
-                 'id', pu.id,
-                 'product_id', pu.product_id,
-                 'unit_id', pu.unit_id,
-                 'quantity', pu.quantity,
-                 'min_quantity', pu.min_quantity,
-                 'barcode', pu.barcode,
-                 'cost', pu.cost,
-                 'wholesale_price', pu.wholesale_price,
-                 'retail_price', pu.retail_price,
-                 'conversion_factor', pu.conversion_factor,
-                 'is_base', u.is_base,
-                 'unit_name', u.name,
-                 'unit_symbol', u.symbol
-               )
-               ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
-             )
-             FROM product_units pu
-             LEFT JOIN units u ON u.id = pu.unit_id
-             WHERE pu.product_id = p.id
-           ),
-           '[]'::json
-         ) AS product_units
+ -- الوحدات (JSON array)
+ COALESCE(
+ (
+ SELECT json_agg(
+ json_build_object(
+ 'id', pu.id,
+ 'product_id', pu.product_id,
+ 'unit_id', pu.unit_id,
+ 'quantity', pu.quantity,
+ 'min_quantity', pu.min_quantity,
+ 'barcode', pu.barcode,
+ 'cost', pu.cost,
+ 'wholesale_price', pu.wholesale_price,
+ 'retail_price', pu.retail_price,
+ 'conversion_factor', pu.conversion_factor,
+ 'is_base', u.is_base,
+ 'unit_name', u.name,
+ 'unit_symbol', u.symbol
+ )
+ ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
+ )
+ FROM product_units pu
+ LEFT JOIN units u ON u.id = pu.unit_id
+ WHERE pu.product_id = p.id
+ ),
+ '[]'::json
+ ) AS product_units
 
-       FROM products p
-       LEFT JOIN categories c ON c.id = p.category_id
-       LEFT JOIN companies co ON co.id = p.company_id
-       ORDER BY p.name
-       LIMIT 200`
+ FROM products p
+ LEFT JOIN categories c ON c.id = p.category_id
+ LEFT JOIN companies co ON co.id = p.company_id
+ ORDER BY p.name
+ LIMIT 200`
     );
 
     // ─── إضافة حقول مسطحة من أول وحدة (للتوافق مع Frontend القديم) ───
@@ -113,40 +113,40 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `SELECT 
-         p.*,
-         c.name AS category_name,
-         c.color AS category_color,
-         co.name AS company_name,
-         COALESCE(
-           (
-             SELECT json_agg(
-               json_build_object(
-                 'id', pu.id,
-                 'product_id', pu.product_id,
-                 'unit_id', pu.unit_id,
-                 'quantity', pu.quantity,
-                 'min_quantity', pu.min_quantity,
-                 'barcode', pu.barcode,
-                 'cost', pu.cost,
-                 'wholesale_price', pu.wholesale_price,
-                 'retail_price', pu.retail_price,
-                 'conversion_factor', pu.conversion_factor,
-                 'is_base', u.is_base,
-                 'unit_name', u.name,
-                 'unit_symbol', u.symbol
-               )
-               ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
-             )
-             FROM product_units pu
-             LEFT JOIN units u ON u.id = pu.unit_id
-             WHERE pu.product_id = p.id
-           ),
-           '[]'::json
-         ) AS product_units
-       FROM products p
-       LEFT JOIN categories c ON c.id = p.category_id
-       LEFT JOIN companies co ON co.id = p.company_id
-       WHERE p.id = $1`,
+ p.*,
+ c.name AS category_name,
+ c.color AS category_color,
+ co.name AS company_name,
+ COALESCE(
+ (
+ SELECT json_agg(
+ json_build_object(
+ 'id', pu.id,
+ 'product_id', pu.product_id,
+ 'unit_id', pu.unit_id,
+ 'quantity', pu.quantity,
+ 'min_quantity', pu.min_quantity,
+ 'barcode', pu.barcode,
+ 'cost', pu.cost,
+ 'wholesale_price', pu.wholesale_price,
+ 'retail_price', pu.retail_price,
+ 'conversion_factor', pu.conversion_factor,
+ 'is_base', u.is_base,
+ 'unit_name', u.name,
+ 'unit_symbol', u.symbol
+ )
+ ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
+ )
+ FROM product_units pu
+ LEFT JOIN units u ON u.id = pu.unit_id
+ WHERE pu.product_id = p.id
+ ),
+ '[]'::json
+ ) AS product_units
+ FROM products p
+ LEFT JOIN categories c ON c.id = p.category_id
+ LEFT JOIN companies co ON co.id = p.company_id
+ WHERE p.id = $1`,
       [req.params.id]
     );
 
@@ -187,8 +187,8 @@ router.post('/rls', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `INSERT INTO products (name, category_id, company_id, tenant_id, organization_id)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING *`,
+ VALUES ($1, $2, $3, $4, $5)
+ RETURNING *`,
       [name.trim(), category_id || null, company_id || null, tenantId, organizationId]
     );
 
@@ -231,9 +231,9 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       user,
       `UPDATE products
-       SET name = $1, category_id = $2, company_id = $3, updated_at = NOW()
-       WHERE id = $4
-       RETURNING *`,
+ SET name = $1, category_id = $2, company_id = $3, updated_at = NOW()
+ WHERE id = $4
+ RETURNING *`,
       [name.trim(), category_id || null, company_id || null, req.params.id]
     );
 

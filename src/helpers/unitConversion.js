@@ -10,10 +10,10 @@
 async function factorOf(client, productId, unitId) {
   const res = await client.query(
     `SELECT COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS factor
-       FROM product_units pu
-       JOIN units u ON u.id = pu.unit_id
-      WHERE pu.product_id = $1 AND pu.unit_id = $2
-      LIMIT 1`,
+ FROM product_units pu
+ JOIN units u ON u.id = pu.unit_id
+ WHERE pu.product_id = $1 AND pu.unit_id = $2
+ LIMIT 1`,
     [productId, unitId]
   );
 
@@ -25,9 +25,9 @@ async function factorOf(client, productId, unitId) {
 async function baseUnitIdOf(client, tenantId) {
   const res = await client.query(
     `SELECT id FROM units
-      WHERE tenant_id = $1 AND is_base = true
-      ORDER BY created_at
-      LIMIT 1`,
+ WHERE tenant_id = $1 AND is_base = true
+ ORDER BY created_at
+ LIMIT 1`,
     [tenantId]
   );
   return res.rows[0]?.id || null;
@@ -40,7 +40,7 @@ async function availableOf(client, productId, unitId, tenantId) {
   if (!baseUnitId) {
     const own = await client.query(
       `SELECT quantity FROM product_units
-        WHERE product_id = $1 AND unit_id = $2 LIMIT 1`,
+ WHERE product_id = $1 AND unit_id = $2 LIMIT 1`,
       [productId, unitId]
     );
     return Math.floor(Number(own.rows[0]?.quantity) || 0);
@@ -50,7 +50,7 @@ async function availableOf(client, productId, unitId, tenantId) {
 
   const base = await client.query(
     `SELECT quantity FROM product_units
-      WHERE product_id = $1 AND unit_id = $2 LIMIT 1`,
+ WHERE product_id = $1 AND unit_id = $2 LIMIT 1`,
     [productId, baseUnitId]
   );
 

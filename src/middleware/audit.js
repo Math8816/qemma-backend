@@ -26,9 +26,9 @@ async function logAudit({
     // ─── 1. إدراج في audit_log ───
     await pool.query(
       `INSERT INTO audit_log
-       (user_id, user_email, tenant_id, action, table_name, record_id, 
-        old_data, new_data, ip_address, user_agent)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+ (user_id, user_email, tenant_id, action, table_name, record_id, 
+ old_data, new_data, ip_address, user_agent)
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
       [
         userId || null,
         userEmail || null,
@@ -53,7 +53,7 @@ async function logAudit({
       timestamp: new Date().toISOString(),
     };
 
-    // ✅ البث لكل مستخدمي الفرع (store_admin يرى عمليات فريقه)
+    // البث لكل مستخدمي الفرع (store_admin يرى عمليات فريقه)
     if (tenantId) {
       emitToTenant(tenantId, 'audit:new', eventData);
     } else if (userId) {
@@ -61,7 +61,7 @@ async function logAudit({
       emitToUser(userId, 'audit:new', eventData);
     }
   } catch (err) {
-    console.error('❌ Audit log error:', err.message);
+    console.error('Audit log error:', err.message);
     // لا نُفشل العملية الأساسية
   }
 }

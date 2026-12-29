@@ -2,8 +2,8 @@
 const { types } = require('pg');
 
 // ═══════════════════════════════════════════════════════════
-//  🔢 Type Parsers — تحويل NUMERIC/BIGINT إلى Number
-//  ⚠️ ملاحظة: NUMERIC يُحوَّل إلى float لأغراض التوافق مع الواجهة.
+// Type Parsers — تحويل NUMERIC/BIGINT إلى Number
+// ملاحظة: NUMERIC يُحوَّل إلى float لأغراض التوافق مع الواجهة.
 //  الحسابات المالية الحساسة تتم في src/utils/money.js (3 خانات عشرية).
 //  لتحويل NUMERIC إلى نص دقيق (Decimal): PG_NUMERIC_AS_STRING=true
 // ═══════════════════════════════════════════════════════════
@@ -23,8 +23,8 @@ types.setTypeParser(1700, (v) => {
 types.setTypeParser(1082, (v) => v);
 
 // ═══════════════════════════════════════════════════════════
-//  📅 Date/Time — الإبقاء كما هي (string ISO)
+// Date/Time — الإبقاء كما هي (string ISO)
 // ═══════════════════════════════════════════════════════════
 // (لا تعديل — الافتراضي جيد)
 
-console.log('✅ pg type parsers configured');
+console.log('pg type parsers configured');

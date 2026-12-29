@@ -1,6 +1,6 @@
 // src/middleware/permissions.js
 // ═══════════════════════════════════════════════════════════
-//  🔐 فرض الصلاحيات الديناميكية على الخادم
+// فرض الصلاحيات الديناميكية على الخادم
 //
 //  المصدر: settings.role_permissions لكل متجر
 //  - developer: يتجاوز كل شيء
@@ -27,8 +27,8 @@ async function loadTenantPermissions(tenantId) {
   try {
     const { rows } = await dbService.query(
       `SELECT value FROM settings
-       WHERE tenant_id = $1 AND key = 'role_permissions'
-       LIMIT 1`,
+ WHERE tenant_id = $1 AND key = 'role_permissions'
+ LIMIT 1`,
       [tenantId]
     );
 
@@ -42,7 +42,7 @@ async function loadTenantPermissions(tenantId) {
     cache.set(tenantId, { at: Date.now(), map });
     return map;
   } catch (err) {
-    console.error('⚠️ permissions load failed:', err.message);
+    console.error('permissions load failed:', err.message);
     return {};
   }
 }

@@ -1,10 +1,10 @@
 ﻿// ═══════════════════════════════════════════════════════════════════
 //  src/routes/treasury.js
-//  🏦 الخزينة — صناديق + سندات قبض/صرف (MVP)
-//  ✅ Transaction ذرّي لكل سند + فحص الرصيد
-//  ✅ ترقيم تلقائي RCV/PAY
-//  ✅ عزل بالمنشأة (tenant_id)
-//  ✅ صلاحية accounts الحالية (بدون كسر الأدوار)
+// الخزينة — صناديق + سندات قبض/صرف (MVP)
+// Transaction ذرّي لكل سند + فحص الرصيد
+// ترقيم تلقائي RCV/PAY
+// عزل بالمنشأة (tenant_id)
+// صلاحية accounts الحالية (بدون كسر الأدوار)
 // ═══════════════════════════════════════════════════════════════════
 
 const express = require('express');
@@ -17,7 +17,7 @@ const router = express.Router();
 router.use(auditMiddleware);
 router.use(optionalAuth);
 
-// 🔐 صلاحيات الخزينة المستقلة
+// صلاحيات الخزينة المستقلة
 const voucherPermission = (req, res, next) =>
   requirePermission(
     req.body?.type === 'payment' ? 'treasury_payment' : 'treasury_receipt'
@@ -51,17 +51,17 @@ async function nextVoucherNo(client, tenantId, type) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const { rows } = await client.query(
       `SELECT COALESCE(MAX(
-         NULLIF(regexp_replace(voucher_no, '^[A-Z]+-', ''), '')::int
-       ), 0) AS last
-       FROM public.treasury_transactions
-       WHERE tenant_id = $1 AND type = $2`,
+ NULLIF(regexp_replace(voucher_no, '^[A-Z]+-', ''), '')::int
+ ), 0) AS last
+ FROM public.treasury_transactions
+ WHERE tenant_id = $1 AND type = $2`,
       [tenantId, type]
     );
     const next = Number(rows[0]?.last || 0) + 1 + attempt;
     const candidate = `${prefix}-${String(next).padStart(5, '0')}`;
     const { rows: exists } = await client.query(
       `SELECT 1 FROM public.treasury_transactions
-       WHERE tenant_id = $1 AND type = $2 AND voucher_no = $3`,
+ WHERE tenant_id = $1 AND type = $2 AND voucher_no = $3`,
       [tenantId, type, candidate]
     );
     if (exists.length === 0) return candidate;
@@ -77,15 +77,15 @@ router.get('/accounts', requirePermission('treasury_view'), async (req, res) => 
   try {
     const { rows } = await pool.query(
       `SELECT id, name, type, opening_balance, current_balance,
-              min_balance, is_active, notes, created_at
-       FROM public.treasury_accounts
-       WHERE tenant_id = $1
-       ORDER BY is_active DESC, created_at ASC`,
+ min_balance, is_active, notes, created_at
+ FROM public.treasury_accounts
+ WHERE tenant_id = $1
+ ORDER BY is_active DESC, created_at ASC`,
       [req.user.tenant_id]
     );
     res.json({ ok: true, data: rows });
   } catch (err) {
-    console.error('❌ treasury/accounts GET:', err.message);
+    console.error('treasury/accounts GET:', err.message);
     res.status(500).json({ ok: false, error: 'ACCOUNTS_FETCH_FAILED' });
   }
 });
@@ -103,10 +103,10 @@ router.post('/accounts', requirePermission('treasury_manage'), async (req, res) 
     const opening = num(opening_balance);
     const { rows } = await pool.query(
       `INSERT INTO public.treasury_accounts
-         (tenant_id, name, type, opening_balance, current_balance,
-          min_balance, notes, created_by)
-       VALUES ($1,$2,$3,$4,$4,$5,$6,$7)
-       RETURNING *`,
+ (tenant_id, name, type, opening_balance, current_balance,
+ min_balance, notes, created_by)
+ VALUES ($1,$2,$3,$4,$4,$5,$6,$7)
+ RETURNING *`,
       [
         req.user.tenant_id,
         String(name).trim(),
@@ -119,7 +119,7 @@ router.post('/accounts', requirePermission('treasury_manage'), async (req, res) 
     );
     res.status(201).json({ ok: true, data: rows[0] });
   } catch (err) {
-    console.error('❌ treasury/accounts POST:', err.message);
+    console.error('treasury/accounts POST:', err.message);
     res.status(500).json({ ok: false, error: 'ACCOUNT_CREATE_FAILED' });
   }
 });
@@ -133,13 +133,13 @@ router.put('/accounts/:id', requirePermission('treasury_manage'), async (req, re
   try {
     const { rows } = await pool.query(
       `UPDATE public.treasury_accounts
-       SET name = COALESCE($3, name),
-           type = COALESCE($4, type),
-           min_balance = COALESCE($5, min_balance),
-           is_active = COALESCE($6, is_active),
-           notes = COALESCE($7, notes)
-       WHERE id = $1 AND tenant_id = $2
-       RETURNING *`,
+ SET name = COALESCE($3, name),
+ type = COALESCE($4, type),
+ min_balance = COALESCE($5, min_balance),
+ is_active = COALESCE($6, is_active),
+ notes = COALESCE($7, notes)
+ WHERE id = $1 AND tenant_id = $2
+ RETURNING *`,
       [
         req.params.id,
         req.user.tenant_id,
@@ -153,7 +153,7 @@ router.put('/accounts/:id', requirePermission('treasury_manage'), async (req, re
     if (!rows[0]) return fail(res, 404, 'ACCOUNT_NOT_FOUND');
     res.json({ ok: true, data: rows[0] });
   } catch (err) {
-    console.error('❌ treasury/accounts PUT:', err.message);
+    console.error('treasury/accounts PUT:', err.message);
     res.status(500).json({ ok: false, error: 'ACCOUNT_UPDATE_FAILED' });
   }
 });
@@ -185,16 +185,16 @@ router.get('/transactions', requirePermission('treasury_view'), async (req, res)
 
     const { rows } = await pool.query(
       `SELECT t.*, a.name AS account_name
-       FROM public.treasury_transactions t
-       JOIN public.treasury_accounts a ON a.id = t.account_id
-       WHERE ${where.join(' AND ')}
-       ORDER BY t.txn_date DESC, t.created_at DESC
-       LIMIT $${params.length}`,
+ FROM public.treasury_transactions t
+ JOIN public.treasury_accounts a ON a.id = t.account_id
+ WHERE${where.join(' AND ')}
+ ORDER BY t.txn_date DESC, t.created_at DESC
+ LIMIT $${params.length}`,
       params
     );
     res.json({ ok: true, data: rows });
   } catch (err) {
-    console.error('❌ treasury/transactions GET:', err.message);
+    console.error('treasury/transactions GET:', err.message);
     res.status(500).json({ ok: false, error: 'TRANSACTIONS_FETCH_FAILED' });
   }
 });
@@ -234,9 +234,9 @@ router.post('/transactions', voucherPermission, async (req, res) => {
 
     const { rows: accRows } = await client.query(
       `SELECT id, name, current_balance
-       FROM public.treasury_accounts
-       WHERE id = $1 AND tenant_id = $2 AND is_active = true
-       FOR UPDATE`,
+ FROM public.treasury_accounts
+ WHERE id = $1 AND tenant_id = $2 AND is_active = true
+ FOR UPDATE`,
       [account_id, req.user.tenant_id]
     );
     if (!accRows[0]) {
@@ -260,12 +260,12 @@ router.post('/transactions', voucherPermission, async (req, res) => {
 
     const { rows } = await client.query(
       `INSERT INTO public.treasury_transactions
-         (tenant_id, account_id, voucher_no, type, amount, method,
-          party_type, party_id, party_name, reference, description,
-          txn_date, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
-               COALESCE($12::date, CURRENT_DATE), $13)
-       RETURNING *`,
+ (tenant_id, account_id, voucher_no, type, amount, method,
+ party_type, party_id, party_name, reference, description,
+ txn_date, created_by)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,
+ COALESCE($12::date, CURRENT_DATE), $13)
+ RETURNING *`,
       [
         req.user.tenant_id,
         account_id,
@@ -286,8 +286,8 @@ router.post('/transactions', voucherPermission, async (req, res) => {
     const delta = type === 'receipt' ? value : -value;
     await client.query(
       `UPDATE public.treasury_accounts
-       SET current_balance = current_balance + $3
-       WHERE id = $1 AND tenant_id = $2`,
+ SET current_balance = current_balance + $3
+ WHERE id = $1 AND tenant_id = $2`,
       [account_id, req.user.tenant_id, delta]
     );
 
@@ -298,7 +298,7 @@ router.post('/transactions', voucherPermission, async (req, res) => {
     });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('❌ treasury/transactions POST:', err.message);
+    console.error('treasury/transactions POST:', err.message);
     if (err.code === '23505') return fail(res, 409, 'VOUCHER_DUPLICATE');
     res.status(500).json({ ok: false, error: 'TRANSACTION_CREATE_FAILED' });
   } finally {
@@ -316,46 +316,46 @@ router.get('/summary', requirePermission('treasury_view'), async (req, res) => {
     const [balances, today, recent, shifts, lowBalance] = await Promise.all([
       pool.query(
         `SELECT COALESCE(SUM(current_balance), 0) AS total,
-                COUNT(*) FILTER (WHERE is_active) AS active_count
-         FROM public.treasury_accounts
-         WHERE tenant_id = $1`,
+ COUNT(*) FILTER (WHERE is_active) AS active_count
+ FROM public.treasury_accounts
+ WHERE tenant_id = $1`,
         [tenantId]
       ),
       pool.query(
         `SELECT
-           COALESCE(SUM(amount) FILTER (WHERE type = 'receipt'), 0) AS receipts,
-           COALESCE(SUM(amount) FILTER (WHERE type = 'payment'), 0) AS payments
-         FROM public.treasury_transactions
-         WHERE tenant_id = $1 AND txn_date = CURRENT_DATE AND status = 'posted'`,
+ COALESCE(SUM(amount) FILTER (WHERE type = 'receipt'), 0) AS receipts,
+ COALESCE(SUM(amount) FILTER (WHERE type = 'payment'), 0) AS payments
+ FROM public.treasury_transactions
+ WHERE tenant_id = $1 AND txn_date = CURRENT_DATE AND status = 'posted'`,
         [tenantId]
       ),
       pool.query(
         `SELECT t.id, t.voucher_no, t.type, t.amount, t.txn_date,
-                t.description, t.source_type, t.party_name,
-                a.name AS account_name
-         FROM public.treasury_transactions t
-         JOIN public.treasury_accounts a ON a.id = t.account_id
-         WHERE t.tenant_id = $1 AND t.status = 'posted'
-         ORDER BY t.created_at DESC
-         LIMIT 15`,
+ t.description, t.source_type, t.party_name,
+ a.name AS account_name
+ FROM public.treasury_transactions t
+ JOIN public.treasury_accounts a ON a.id = t.account_id
+ WHERE t.tenant_id = $1 AND t.status = 'posted'
+ ORDER BY t.created_at DESC
+ LIMIT 15`,
         [tenantId]
       ),
       pool.query(
         `SELECT s.id, s.account_id, s.opening_balance, s.opened_at,
-                a.name AS account_name
-         FROM public.cash_shifts s
-         JOIN public.treasury_accounts a ON a.id = s.account_id
-         WHERE s.tenant_id = $1 AND s.status = 'open'
-         ORDER BY s.opened_at DESC`,
+ a.name AS account_name
+ FROM public.cash_shifts s
+ JOIN public.treasury_accounts a ON a.id = s.account_id
+ WHERE s.tenant_id = $1 AND s.status = 'open'
+ ORDER BY s.opened_at DESC`,
         [tenantId]
       ),
       pool.query(
         `SELECT id, name, current_balance, min_balance
-         FROM public.treasury_accounts
-         WHERE tenant_id = $1 AND is_active = true
-           AND current_balance <= min_balance
-         ORDER BY current_balance ASC
-         LIMIT 5`,
+ FROM public.treasury_accounts
+ WHERE tenant_id = $1 AND is_active = true
+ AND current_balance <= min_balance
+ ORDER BY current_balance ASC
+ LIMIT 5`,
         [tenantId]
       ),
     ]);
@@ -377,7 +377,7 @@ router.get('/summary', requirePermission('treasury_view'), async (req, res) => {
       },
     });
   } catch (err) {
-    console.error('❌ treasury/summary GET:', err.message);
+    console.error('treasury/summary GET:', err.message);
     res.status(500).json({ ok: false, error: 'SUMMARY_FETCH_FAILED' });
   }
 });
@@ -390,16 +390,16 @@ router.get('/transfers', requirePermission('treasury_view'), async (req, res) =>
   try {
     const { rows } = await pool.query(
       `SELECT t.*, f.name AS from_name, a.name AS to_name
-       FROM public.treasury_transfers t
-       JOIN public.treasury_accounts f ON f.id = t.from_account_id
-       JOIN public.treasury_accounts a ON a.id = t.to_account_id
-       WHERE t.tenant_id = $1
-       ORDER BY t.created_at DESC LIMIT 200`,
+ FROM public.treasury_transfers t
+ JOIN public.treasury_accounts f ON f.id = t.from_account_id
+ JOIN public.treasury_accounts a ON a.id = t.to_account_id
+ WHERE t.tenant_id = $1
+ ORDER BY t.created_at DESC LIMIT 200`,
       [req.user.tenant_id]
     );
     res.json({ ok: true, data: rows });
   } catch (err) {
-    console.error('❌ treasury/transfers GET:', err.message);
+    console.error('treasury/transfers GET:', err.message);
     res.status(500).json({ ok: false, error: 'TRANSFERS_FETCH_FAILED' });
   }
 });
@@ -420,8 +420,8 @@ router.post('/transfers', requirePermission('treasury_manage'), async (req, res)
     await client.query('BEGIN');
     const { rows } = await client.query(
       `SELECT id, name, current_balance FROM public.treasury_accounts
-       WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND is_active = true
-       FOR UPDATE`,
+ WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND is_active = true
+ FOR UPDATE`,
       [req.user.tenant_id, [from_account_id, to_account_id]]
     );
     if (rows.length !== 2) {
@@ -436,8 +436,8 @@ router.post('/transfers', requirePermission('treasury_manage'), async (req, res)
 
     const { rows: tr } = await client.query(
       `INSERT INTO public.treasury_transfers
-         (tenant_id, from_account_id, to_account_id, amount, note, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
+ (tenant_id, from_account_id, to_account_id, amount, note, created_by)
+ VALUES ($1,$2,$3,$4,$5,$6) RETURNING *`,
       [req.user.tenant_id, from_account_id, to_account_id, value, note || null, req.user.sub]
     );
     const transfer = tr[0];
@@ -447,31 +447,31 @@ router.post('/transfers', requirePermission('treasury_manage'), async (req, res)
 
     await client.query(
       `INSERT INTO public.treasury_transactions
-         (tenant_id, account_id, voucher_no, type, amount, method,
-          party_type, description, txn_date, created_by,
-          source_type, source_id, source_key)
-       VALUES ($1,$2,$3,'payment',$4,'transfer','other',$5,CURRENT_DATE,$6,
-               'transfer',$7,'out')`,
+ (tenant_id, account_id, voucher_no, type, amount, method,
+ party_type, description, txn_date, created_by,
+ source_type, source_id, source_key)
+ VALUES ($1,$2,$3,'payment',$4,'transfer','other',$5,CURRENT_DATE,$6,
+ 'transfer',$7,'out')`,
       [req.user.tenant_id, from_account_id, outNo, value, note || 'تحويل بين الصناديق', req.user.sub, transfer.id]
     );
     await client.query(
       `INSERT INTO public.treasury_transactions
-         (tenant_id, account_id, voucher_no, type, amount, method,
-          party_type, description, txn_date, created_by,
-          source_type, source_id, source_key)
-       VALUES ($1,$2,$3,'receipt',$4,'transfer','other',$5,CURRENT_DATE,$6,
-               'transfer',$7,'in')`,
+ (tenant_id, account_id, voucher_no, type, amount, method,
+ party_type, description, txn_date, created_by,
+ source_type, source_id, source_key)
+ VALUES ($1,$2,$3,'receipt',$4,'transfer','other',$5,CURRENT_DATE,$6,
+ 'transfer',$7,'in')`,
       [req.user.tenant_id, to_account_id, inNo, value, note || 'تحويل بين الصناديق', req.user.sub, transfer.id]
     );
 
     await client.query(
       `UPDATE public.treasury_accounts SET current_balance = current_balance - $3
-       WHERE id = $1 AND tenant_id = $2`,
+ WHERE id = $1 AND tenant_id = $2`,
       [from_account_id, req.user.tenant_id, value]
     );
     await client.query(
       `UPDATE public.treasury_accounts SET current_balance = current_balance + $3
-       WHERE id = $1 AND tenant_id = $2`,
+ WHERE id = $1 AND tenant_id = $2`,
       [to_account_id, req.user.tenant_id, value]
     );
 
@@ -479,7 +479,7 @@ router.post('/transfers', requirePermission('treasury_manage'), async (req, res)
     res.status(201).json({ ok: true, data: transfer });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('❌ treasury/transfers POST:', err.message);
+    console.error('treasury/transfers POST:', err.message);
     res.status(500).json({ ok: false, error: 'TRANSFER_FAILED' });
   } finally {
     client.release();
@@ -494,15 +494,15 @@ router.get('/counts', requirePermission('treasury_view'), async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT c.*, a.name AS account_name
-       FROM public.cash_counts c
-       JOIN public.treasury_accounts a ON a.id = c.account_id
-       WHERE c.tenant_id = $1
-       ORDER BY c.created_at DESC LIMIT 200`,
+ FROM public.cash_counts c
+ JOIN public.treasury_accounts a ON a.id = c.account_id
+ WHERE c.tenant_id = $1
+ ORDER BY c.created_at DESC LIMIT 200`,
       [req.user.tenant_id]
     );
     res.json({ ok: true, data: rows });
   } catch (err) {
-    console.error('❌ treasury/counts GET:', err.message);
+    console.error('treasury/counts GET:', err.message);
     res.status(500).json({ ok: false, error: 'COUNTS_FETCH_FAILED' });
   }
 });
@@ -521,7 +521,7 @@ router.post('/counts', requirePermission('treasury_count'), async (req, res) => 
     await client.query('BEGIN');
     const { rows } = await client.query(
       `SELECT id, name, current_balance FROM public.treasury_accounts
-       WHERE id = $1 AND tenant_id = $2 AND is_active = true FOR UPDATE`,
+ WHERE id = $1 AND tenant_id = $2 AND is_active = true FOR UPDATE`,
       [account_id, req.user.tenant_id]
     );
     if (!rows[0]) {
@@ -538,9 +538,9 @@ router.post('/counts', requirePermission('treasury_count'), async (req, res) => 
 
     const { rows: countRows } = await client.query(
       `INSERT INTO public.cash_counts
-         (tenant_id, account_id, book_balance, actual_balance, difference,
-          reason, counted_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+ (tenant_id, account_id, book_balance, actual_balance, difference,
+ reason, counted_by)
+ VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
       [
         req.user.tenant_id, account_id, book, actual, diff,
         reason || null, req.user.sub,
@@ -552,19 +552,19 @@ router.post('/counts', requirePermission('treasury_count'), async (req, res) => 
       const voucherNo = await nextVoucherNo(client, req.user.tenant_id, type);
       await client.query(
         `INSERT INTO public.treasury_transactions
-           (tenant_id, account_id, voucher_no, type, amount, method,
-            party_type, description, txn_date, created_by,
-            source_type, source_id, source_key)
-         VALUES ($1,$2,$3,$4,$5,'cash','other',$6,CURRENT_DATE,$7,
-                 'count',$8,'adjust')`,
+ (tenant_id, account_id, voucher_no, type, amount, method,
+ party_type, description, txn_date, created_by,
+ source_type, source_id, source_key)
+ VALUES ($1,$2,$3,$4,$5,'cash','other',$6,CURRENT_DATE,$7,
+ 'count',$8,'adjust')`,
         [
           req.user.tenant_id, account_id, voucherNo, type, Math.abs(diff),
-          `تسوية جرد: ${reason || ''}`.trim(), req.user.sub, countRows[0].id,
+          `تسوية جرد:${reason || ''}`.trim(), req.user.sub, countRows[0].id,
         ]
       );
       await client.query(
         `UPDATE public.treasury_accounts SET current_balance = $3
-         WHERE id = $1 AND tenant_id = $2`,
+ WHERE id = $1 AND tenant_id = $2`,
         [account_id, req.user.tenant_id, actual]
       );
     }
@@ -573,7 +573,7 @@ router.post('/counts', requirePermission('treasury_count'), async (req, res) => 
     res.status(201).json({ ok: true, data: countRows[0] });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('❌ treasury/counts POST:', err.message);
+    console.error('treasury/counts POST:', err.message);
     res.status(500).json({ ok: false, error: 'COUNT_FAILED' });
   } finally {
     client.release();
@@ -588,25 +588,25 @@ router.get('/shifts', requirePermission('treasury_view'), async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT s.*, a.name AS account_name,
-              CASE WHEN s.status = 'open' THEN
-                s.opening_balance + COALESCE((
-                  SELECT SUM(CASE WHEN t.type = 'receipt' THEN t.amount ELSE -t.amount END)
-                  FROM public.treasury_transactions t
-                  WHERE t.account_id = s.account_id
-                    AND t.tenant_id = s.tenant_id
-                    AND t.status = 'posted'
-                    AND t.created_at >= s.opened_at
-                ), 0)
-              ELSE s.expected_balance END AS expected_balance
-       FROM public.cash_shifts s
-       JOIN public.treasury_accounts a ON a.id = s.account_id
-       WHERE s.tenant_id = $1
-       ORDER BY s.opened_at DESC LIMIT 100`,
+ CASE WHEN s.status = 'open' THEN
+ s.opening_balance + COALESCE((
+ SELECT SUM(CASE WHEN t.type = 'receipt' THEN t.amount ELSE -t.amount END)
+ FROM public.treasury_transactions t
+ WHERE t.account_id = s.account_id
+ AND t.tenant_id = s.tenant_id
+ AND t.status = 'posted'
+ AND t.created_at >= s.opened_at
+ ), 0)
+ ELSE s.expected_balance END AS expected_balance
+ FROM public.cash_shifts s
+ JOIN public.treasury_accounts a ON a.id = s.account_id
+ WHERE s.tenant_id = $1
+ ORDER BY s.opened_at DESC LIMIT 100`,
       [req.user.tenant_id]
     );
     res.json({ ok: true, data: rows });
   } catch (err) {
-    console.error('❌ treasury/shifts GET:', err.message);
+    console.error('treasury/shifts GET:', err.message);
     res.status(500).json({ ok: false, error: 'SHIFTS_FETCH_FAILED' });
   }
 });
@@ -622,7 +622,7 @@ router.post('/shifts/open', requirePermission('treasury_shift'), async (req, res
   try {
     const { rows: accRows } = await pool.query(
       `SELECT id, current_balance FROM public.treasury_accounts
-       WHERE id = $1 AND tenant_id = $2 AND is_active = true`,
+ WHERE id = $1 AND tenant_id = $2 AND is_active = true`,
       [account_id, req.user.tenant_id]
     );
     if (!accRows[0]) return fail(res, 404, 'ACCOUNT_NOT_FOUND');
@@ -634,14 +634,14 @@ router.post('/shifts/open', requirePermission('treasury_shift'), async (req, res
 
     const { rows } = await pool.query(
       `INSERT INTO public.cash_shifts
-         (tenant_id, account_id, user_id, opening_balance, status)
-       VALUES ($1,$2,$3,$4,'open') RETURNING *`,
+ (tenant_id, account_id, user_id, opening_balance, status)
+ VALUES ($1,$2,$3,$4,'open') RETURNING *`,
       [req.user.tenant_id, account_id, req.user.sub, opening]
     );
     res.status(201).json({ ok: true, data: rows[0] });
   } catch (err) {
     if (err.code === '23505') return fail(res, 409, 'SHIFT_ALREADY_OPEN');
-    console.error('❌ treasury/shifts open:', err.message);
+    console.error('treasury/shifts open:', err.message);
     res.status(500).json({ ok: false, error: 'SHIFT_OPEN_FAILED' });
   }
 });
@@ -658,7 +658,7 @@ router.post('/shifts/:id/close', requirePermission('treasury_shift'), async (req
     await client.query('BEGIN');
     const { rows: shiftRows } = await client.query(
       `SELECT * FROM public.cash_shifts
-       WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+ WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
       [req.params.id, req.user.tenant_id]
     );
     const shift = shiftRows[0];
@@ -673,7 +673,7 @@ router.post('/shifts/:id/close', requirePermission('treasury_shift'), async (req
 
     const { rows: accRows } = await client.query(
       `SELECT id, current_balance FROM public.treasury_accounts
-       WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
+ WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
       [shift.account_id, req.user.tenant_id]
     );
     if (!accRows[0]) {
@@ -683,11 +683,11 @@ router.post('/shifts/:id/close', requirePermission('treasury_shift'), async (req
 
     const { rows: sumRows } = await client.query(
       `SELECT
-         COALESCE(SUM(amount) FILTER (WHERE type = 'receipt'), 0) AS receipts,
-         COALESCE(SUM(amount) FILTER (WHERE type = 'payment'), 0) AS payments
-       FROM public.treasury_transactions
-       WHERE tenant_id = $1 AND account_id = $2 AND status = 'posted'
-         AND created_at >= $3`,
+ COALESCE(SUM(amount) FILTER (WHERE type = 'receipt'), 0) AS receipts,
+ COALESCE(SUM(amount) FILTER (WHERE type = 'payment'), 0) AS payments
+ FROM public.treasury_transactions
+ WHERE tenant_id = $1 AND account_id = $2 AND status = 'posted'
+ AND created_at >= $3`,
       [req.user.tenant_id, shift.account_id, shift.opened_at]
     );
 
@@ -708,29 +708,29 @@ router.post('/shifts/:id/close', requirePermission('treasury_shift'), async (req
       const voucherNo = await nextVoucherNo(client, req.user.tenant_id, type);
       await client.query(
         `INSERT INTO public.treasury_transactions
-           (tenant_id, account_id, voucher_no, type, amount, method,
-            party_type, description, txn_date, created_by,
-            source_type, source_id, source_key)
-         VALUES ($1,$2,$3,$4,$5,'cash','other',$6,CURRENT_DATE,$7,
-                 'shift',$8,'close')`,
+ (tenant_id, account_id, voucher_no, type, amount, method,
+ party_type, description, txn_date, created_by,
+ source_type, source_id, source_key)
+ VALUES ($1,$2,$3,$4,$5,'cash','other',$6,CURRENT_DATE,$7,
+ 'shift',$8,'close')`,
         [
           req.user.tenant_id, shift.account_id, voucherNo, type,
-          Math.abs(diff), `تسوية وردية: ${reason || ''}`.trim(),
+          Math.abs(diff), `تسوية وردية:${reason || ''}`.trim(),
           req.user.sub, shift.id,
         ]
       );
       await client.query(
         `UPDATE public.treasury_accounts SET current_balance = $3
-         WHERE id = $1 AND tenant_id = $2`,
+ WHERE id = $1 AND tenant_id = $2`,
         [shift.account_id, req.user.tenant_id, actual]
       );
     }
 
     const { rows } = await client.query(
       `UPDATE public.cash_shifts
-       SET status = 'closed', expected_balance = $3, actual_balance = $4,
-           difference = $5, reason = $6, closed_at = now()
-       WHERE id = $1 AND tenant_id = $2 RETURNING *`,
+ SET status = 'closed', expected_balance = $3, actual_balance = $4,
+ difference = $5, reason = $6, closed_at = now()
+ WHERE id = $1 AND tenant_id = $2 RETURNING *`,
       [
         shift.id, req.user.tenant_id, expected, actual, diff,
         reason || null,
@@ -741,7 +741,7 @@ router.post('/shifts/:id/close', requirePermission('treasury_shift'), async (req
     res.json({ ok: true, data: rows[0] });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
-    console.error('❌ treasury/shifts close:', err.message);
+    console.error('treasury/shifts close:', err.message);
     res.status(500).json({ ok: false, error: 'SHIFT_CLOSE_FAILED' });
   } finally {
     client.release();
@@ -774,37 +774,37 @@ router.get('/report', requirePermission('treasury_report'), async (req, res) => 
     const [summary, byAccount, daily] = await Promise.all([
       pool.query(
         `SELECT
-           COALESCE(SUM(amount) FILTER (WHERE type = 'receipt'), 0) AS receipts,
-           COALESCE(SUM(amount) FILTER (WHERE type = 'payment'), 0) AS payments,
-           COUNT(*) AS count
-         FROM public.treasury_transactions t
-         WHERE ${where.join(' AND ')}`,
+ COALESCE(SUM(amount) FILTER (WHERE type = 'receipt'), 0) AS receipts,
+ COALESCE(SUM(amount) FILTER (WHERE type = 'payment'), 0) AS payments,
+ COUNT(*) AS count
+ FROM public.treasury_transactions t
+ WHERE${where.join(' AND ')}`,
         params
       ),
       pool.query(
         `SELECT a.id, a.name, a.current_balance,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'receipt'), 0) AS receipts,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'payment'), 0) AS payments
-         FROM public.treasury_accounts a
-         LEFT JOIN public.treasury_transactions t
-           ON t.account_id = a.id AND t.tenant_id = a.tenant_id
-          AND t.status = 'posted'
-          ${from ? 'AND t.txn_date >= $2::date' : ''}
-          ${to ? `AND t.txn_date <= $${from ? 3 : 2}::date` : ''}
-         WHERE a.tenant_id = $1
-         GROUP BY a.id, a.name, a.current_balance
-         ORDER BY a.name`,
+ COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'receipt'), 0) AS receipts,
+ COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'payment'), 0) AS payments
+ FROM public.treasury_accounts a
+ LEFT JOIN public.treasury_transactions t
+ ON t.account_id = a.id AND t.tenant_id = a.tenant_id
+ AND t.status = 'posted'
+${from ? 'AND t.txn_date >= $2::date' : ''}
+${to ? `AND t.txn_date <= $${from ? 3 : 2}::date` : ''}
+ WHERE a.tenant_id = $1
+ GROUP BY a.id, a.name, a.current_balance
+ ORDER BY a.name`,
         [req.user.tenant_id, ...(from ? [from] : []), ...(to ? [to] : [])]
       ),
       pool.query(
         `SELECT t.txn_date,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'receipt'), 0) AS receipts,
-                COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'payment'), 0) AS payments
-         FROM public.treasury_transactions t
-         WHERE ${where.join(' AND ')}
-         GROUP BY t.txn_date
-         ORDER BY t.txn_date DESC
-         LIMIT 60`,
+ COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'receipt'), 0) AS receipts,
+ COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'payment'), 0) AS payments
+ FROM public.treasury_transactions t
+ WHERE${where.join(' AND ')}
+ GROUP BY t.txn_date
+ ORDER BY t.txn_date DESC
+ LIMIT 60`,
         params
       ),
     ]);
@@ -824,7 +824,7 @@ router.get('/report', requirePermission('treasury_report'), async (req, res) => 
       },
     });
   } catch (err) {
-    console.error('❌ treasury/report GET:', err.message);
+    console.error('treasury/report GET:', err.message);
     res.status(500).json({ ok: false, error: 'REPORT_FAILED' });
   }
 });
@@ -845,27 +845,27 @@ router.get('/organization', optionalAuth, async (req, res) => {
   try {
     const { rows } = await pool.query(
       `SELECT t.id, t.name,
-              COALESCE(SUM(a.current_balance), 0) AS balance,
-              COUNT(a.id) FILTER (WHERE a.is_active) AS active_accounts,
-              COALESCE((
-                SELECT SUM(x.amount) FROM public.treasury_transactions x
-                WHERE x.tenant_id = t.id AND x.type = 'receipt'
-                  AND x.txn_date = CURRENT_DATE AND x.status = 'posted'
-              ), 0) AS receipts_today,
-              COALESCE((
-                SELECT SUM(x.amount) FROM public.treasury_transactions x
-                WHERE x.tenant_id = t.id AND x.type = 'payment'
-                  AND x.txn_date = CURRENT_DATE AND x.status = 'posted'
-              ), 0) AS payments_today,
-              COALESCE((
-                SELECT COUNT(*) FROM public.cash_shifts s
-                WHERE s.tenant_id = t.id AND s.status = 'open'
-              ), 0) AS open_shifts
-       FROM public.tenants t
-       LEFT JOIN public.treasury_accounts a ON a.tenant_id = t.id
-       WHERE t.organization_id = $1
-       GROUP BY t.id, t.name
-       ORDER BY t.name`,
+ COALESCE(SUM(a.current_balance), 0) AS balance,
+ COUNT(a.id) FILTER (WHERE a.is_active) AS active_accounts,
+ COALESCE((
+ SELECT SUM(x.amount) FROM public.treasury_transactions x
+ WHERE x.tenant_id = t.id AND x.type = 'receipt'
+ AND x.txn_date = CURRENT_DATE AND x.status = 'posted'
+ ), 0) AS receipts_today,
+ COALESCE((
+ SELECT SUM(x.amount) FROM public.treasury_transactions x
+ WHERE x.tenant_id = t.id AND x.type = 'payment'
+ AND x.txn_date = CURRENT_DATE AND x.status = 'posted'
+ ), 0) AS payments_today,
+ COALESCE((
+ SELECT COUNT(*) FROM public.cash_shifts s
+ WHERE s.tenant_id = t.id AND s.status = 'open'
+ ), 0) AS open_shifts
+ FROM public.tenants t
+ LEFT JOIN public.treasury_accounts a ON a.tenant_id = t.id
+ WHERE t.organization_id = $1
+ GROUP BY t.id, t.name
+ ORDER BY t.name`,
       [organizationId]
     );
 
@@ -892,7 +892,7 @@ router.get('/organization', optionalAuth, async (req, res) => {
       },
     });
   } catch (err) {
-    console.error('❌ treasury/organization GET:', err.message);
+    console.error('treasury/organization GET:', err.message);
     res.status(500).json({ ok: false, error: 'ORG_SUMMARY_FAILED' });
   }
 });

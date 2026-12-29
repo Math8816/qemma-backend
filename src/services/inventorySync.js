@@ -56,8 +56,8 @@ async function recordMovement(client, params) {
   // ═══ الرصيد المرجعي (بوحدة الأساس) ═══
   const balanceRows = await client.query(
     `SELECT COALESCE(SUM(COALESCE(base_quantity, change_amount)), 0)::numeric AS balance
-       FROM inventory_log
-      WHERE tenant_id = $1 AND product_id = $2`,
+ FROM inventory_log
+ WHERE tenant_id = $1 AND product_id = $2`,
     [tenantId, productId]
   );
 
@@ -73,8 +73,8 @@ async function recordMovement(client, params) {
     if (err.code === 'insufficient_stock') {
       const first = Array.isArray(err.details) ? err.details[0] || {} : err.details || {};
       err.message =
-        `الكمية غير كافية للـ "${productName}" — المتوفر: ${first.available} ` +
-        `(بوحدة الأساس)، المطلوب: ${first.requested}`;
+        `الكمية غير كافية للـ "${productName}" — المتوفر:${first.available}` +
+        `(بوحدة الأساس)، المطلوب:${first.requested}`;
       err.details = (Array.isArray(err.details) ? err.details : [first]).map((d) => ({
         ...d,
         product_id: productId,
@@ -91,11 +91,11 @@ async function recordMovement(client, params) {
   // ═══ سجل الحركة: الكمية المدخلة + الكمية بالأساس ═══
   await client.query(
     `INSERT INTO inventory_log
-      (tenant_id, organization_id, product_id, product_name, unit_id, unit_name,
-       change_amount, previous_qty, new_qty, entry_type, reason,
-       reference_id, reference_number, unit_cost, total_value,
-       created_by, created_by_name, date, base_quantity, conversion_factor, batch_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+ (tenant_id, organization_id, product_id, product_name, unit_id, unit_name,
+ change_amount, previous_qty, new_qty, entry_type, reason,
+ reference_id, reference_number, unit_cost, total_value,
+ created_by, created_by_name, date, base_quantity, conversion_factor, batch_id)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
     [
       tenantId,
       organizationId,
@@ -124,10 +124,10 @@ async function recordMovement(client, params) {
   // ═══ تحديث كل وحدات المنتج بقيم مشتقّة من رصيد الأساس ═══
   const unitRows = await client.query(
     `SELECT pu.unit_id,
-            GREATEST(COALESCE(pu.conversion_factor, u.conversion_factor, 1), 0.0001) AS factor
-       FROM product_units pu
-       JOIN units u ON u.id = pu.unit_id
-      WHERE pu.tenant_id = $1 AND pu.product_id = $2`,
+ GREATEST(COALESCE(pu.conversion_factor, u.conversion_factor, 1), 0.0001) AS factor
+ FROM product_units pu
+ JOIN units u ON u.id = pu.unit_id
+ WHERE pu.tenant_id = $1 AND pu.product_id = $2`,
     [tenantId, productId]
   );
 
@@ -136,15 +136,15 @@ async function recordMovement(client, params) {
 
     await client.query(
       `UPDATE product_units
-          SET quantity = $1, updated_at = NOW()
-        WHERE tenant_id = $2 AND product_id = $3 AND unit_id = $4`,
+ SET quantity = $1, updated_at = NOW()
+ WHERE tenant_id = $2 AND product_id = $3 AND unit_id = $4`,
       [qty, tenantId, productId, row.unit_id]
     );
 
     await client.query(
       `UPDATE stock
-          SET quantity = $1, updated_at = NOW()
-        WHERE tenant_id = $2 AND product_id = $3 AND unit_id = $4`,
+ SET quantity = $1, updated_at = NOW()
+ WHERE tenant_id = $2 AND product_id = $3 AND unit_id = $4`,
       [qty, tenantId, productId, row.unit_id]
     );
   }
@@ -152,32 +152,32 @@ async function recordMovement(client, params) {
   // ═══ ضمان وجود صفّي الأساس ═══
   await client.query(
     `INSERT INTO product_units
-       (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity, conversion_factor)
-     SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 0, 1
-      WHERE NOT EXISTS (
-        SELECT 1 FROM product_units
-         WHERE tenant_id = $1 AND product_id = $3 AND unit_id = $4
-      )`,
+ (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity, conversion_factor)
+ SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 0, 1
+ WHERE NOT EXISTS (
+ SELECT 1 FROM product_units
+ WHERE tenant_id = $1 AND product_id = $3 AND unit_id = $4
+ )`,
     [tenantId, organizationId, productId, baseUnitId, newQty]
   );
 
   await client.query(
     `INSERT INTO stock
-       (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
-     VALUES ($1, $2, $3, $4, $5, 0)
-     ON CONFLICT (tenant_id, product_id, unit_id)
-     DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = NOW()`,
+ (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity)
+ VALUES ($1, $2, $3, $4, $5, 0)
+ ON CONFLICT (tenant_id, product_id, unit_id)
+ DO UPDATE SET quantity = EXCLUDED.quantity, updated_at = NOW()`,
     [tenantId, organizationId, productId, baseUnitId, newQty]
   );
 
   // ═══════════════════════════════════════════════════════════
-  //  🔔 إشعارات المخزون (بالوحدة الأساسية)
+  // إشعارات المخزون (بالوحدة الأساسية)
   // ═══════════════════════════════════════════════════════════
   try {
     await client.query('SAVEPOINT stock_alert');
     const minQtyRes = await client.query(
       `SELECT min_quantity FROM product_units
-        WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3`,
+ WHERE tenant_id = $1 AND product_id = $2 AND unit_id = $3`,
       [tenantId, productId, baseUnitId]
     );
     const minQuantity = Number(minQtyRes.rows[0]?.min_quantity) || 0;
@@ -193,8 +193,8 @@ async function recordMovement(client, params) {
       await notifyAdmins({
         tenantId,
         organizationId,
-        title: '❌ نفد المخزون',
-        message: `${productName || 'منتج'} — نفد تماماً`,
+        title: 'نفد المخزون',
+        message: `${productName || 'منتج'}— نفد تماماً`,
         type: 'error',
         link: notificationLink,
       });
@@ -202,8 +202,8 @@ async function recordMovement(client, params) {
       await notifyAdmins({
         tenantId,
         organizationId,
-        title: '⚠️ مخزون منخفض',
-        message: `${productName || 'منتج'} — تبقى ${newQty} (بوحدة الأساس، الحد الأدنى: ${minQuantity})`,
+        title: 'مخزون منخفض',
+        message: `${productName || 'منتج'}— تبقى${newQty}(بوحدة الأساس، الحد الأدنى:${minQuantity})`,
         type: 'warning',
         link: notificationLink,
       });
@@ -212,7 +212,7 @@ async function recordMovement(client, params) {
     await client.query('RELEASE SAVEPOINT stock_alert');
   } catch (notifErr) {
     await client.query('ROLLBACK TO SAVEPOINT stock_alert').catch(() => {});
-    console.warn('⚠️ Stock notification failed (non-fatal):', notifErr.message);
+    console.warn('Stock notification failed (non-fatal):', notifErr.message);
   }
 
   return {
