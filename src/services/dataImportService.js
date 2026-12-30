@@ -386,7 +386,7 @@ async function updateRecord(client, table, id, changes) {
   const values = keys.map((key) => changes[key]);
   values.push(id);
   await client.query(
-    `UPDATE "${table}" SET${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
+    `UPDATE "${table}" SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
     values
   );
   return true;

@@ -511,7 +511,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `UPDATE tenants SET${updates.join(', ')}
+      `UPDATE tenants SET ${updates.join(', ')}
  WHERE id = $${values.length}
  RETURNING *`,
       values

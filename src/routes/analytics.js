@@ -153,7 +153,7 @@ router.get('/visits', requireAuth, async (req, res) => {
  SUM(open_count)::bigint AS open_count,
  SUM(total_seconds)::bigint AS total_seconds
  FROM public.analytics_visits
-${where.length ? `WHERE${where.join(' AND ')}` : ''}
+${where.length ? `WHERE ${where.join(' AND ')}` : ''}
  GROUP BY screen_key
  ORDER BY open_count DESC, total_seconds DESC`,
       params

@@ -183,8 +183,8 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
     if (search) {
       params.push(`%${search}%`);
       where += `AND (
- e.description ILIKE $${params.length}OR
- e.vendor_name ILIKE $${params.length}OR
+ e.description ILIKE $${params.length} OR
+ e.vendor_name ILIKE $${params.length} OR
  e.worker_role ILIKE $${params.length}
  )`;
     }
@@ -643,7 +643,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 
     const updateRes = await client.query(
       `UPDATE operating_expense_entries
- SET${updates.join(', ')}
+ SET ${updates.join(', ')}
  WHERE id = $${values.length}
  RETURNING *`,
       values

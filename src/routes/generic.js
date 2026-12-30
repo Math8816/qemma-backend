@@ -314,11 +314,11 @@ function parseFilters(query) {
               params.push(v);
               return `$${params.length}`;
             });
-            where.push(`${col}IN (${ph.join(',')})`);
+            where.push(`${col} IN (${ph.join(',')})`);
           }
           break;
         case 'is':
-          if (parsed === null) where.push(`${col}IS NULL`);
+          if (parsed === null) where.push(`${col} IS NULL`);
           else if (parsed === true) where.push(`${col}= true`);
           else if (parsed === false) where.push(`${col}= false`);
           break;
@@ -332,11 +332,11 @@ function parseFilters(query) {
               params.push(v);
               return `$${params.length}`;
             });
-            where.push(`${col}NOT IN (${ph.join(',')})`);
+            where.push(`${col} NOT IN (${ph.join(',')})`);
           }
           break;
         case 'not.is':
-          if (parsed === null) where.push(`${col}IS NOT NULL`);
+          if (parsed === null) where.push(`${col} IS NOT NULL`);
           break;
       }
     });
@@ -437,7 +437,7 @@ router.get('/:table', optionalAuth, async (req, res) => {
     // ─── Count ───
     const countRes = await queryAsUser(
       user,
-      `SELECT COUNT(*)::int AS total FROM${table}${whereClause}`,
+      `SELECT COUNT(*)::int AS total FROM ${table}${whereClause}`,
       params
     );
     const total = countRes.rows[0]?.total || 0;
@@ -446,9 +446,9 @@ router.get('/:table', optionalAuth, async (req, res) => {
     const dataParams = [...params, limit, offset];
     const dataRes = await queryAsUser(
       user,
-      `SELECT * FROM${table}
+      `SELECT * FROM ${table}
 ${whereClause}
- ORDER BY${sortCol}${sortDir}
+ ORDER BY ${sortCol} ${sortDir}
  LIMIT $${dataParams.length - 1}
  OFFSET $${dataParams.length}`,
       dataParams
@@ -490,7 +490,7 @@ router.get('/:table/:id', optionalAuth, async (req, res) => {
     const user = req.user || { sub: null };
     const result = await queryAsUser(
       user,
-      `SELECT * FROM${table}WHERE id = $1`,
+      `SELECT * FROM ${table} WHERE id = $1`,
       [id]
     );
 
@@ -554,7 +554,7 @@ router.post('/:table', optionalAuth, async (req, res) => {
 
       const result = await queryAsUser(
         user,
-        `INSERT INTO${table}(${fields.join(', ')})
+        `INSERT INTO ${table}(${fields.join(', ')})
  VALUES (${placeholders})
  RETURNING *`,
         values
@@ -735,8 +735,8 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `UPDATE${table}
- SET${setClause}
+      `UPDATE ${table}
+ SET ${setClause}
  WHERE id = $${values.length}
  RETURNING *`,
       values
@@ -786,7 +786,7 @@ router.delete('/:table/:id', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `DELETE FROM${table}WHERE id = $1 RETURNING *`,
+      `DELETE FROM ${table} WHERE id = $1 RETURNING *`,
       [id]
     );
 

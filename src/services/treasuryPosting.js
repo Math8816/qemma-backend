@@ -84,7 +84,7 @@ async function postTreasuryEntry(client, {
     await client.query('SAVEPOINT party_lookup');
     try {
       const { rows: partyRows } = await client.query(
-        `SELECT${nameColumn}AS name
+        `SELECT${nameColumn} AS name
  FROM public.${table}
  WHERE id = $1 AND tenant_id = $2`,
         [partyId, tenantId]

@@ -402,7 +402,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
     const result = await queryAsUser(
       currentUser,
       `UPDATE users
- SET${updates.join(', ')}, updated_at = NOW()
+ SET ${updates.join(', ')}, updated_at = NOW()
  WHERE id = $${values.length}
  RETURNING id, email, full_name, phone, role, tenant_id, organization_id, is_active, updated_at`,
       values

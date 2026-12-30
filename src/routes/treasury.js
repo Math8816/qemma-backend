@@ -187,7 +187,7 @@ router.get('/transactions', requirePermission('treasury_view'), async (req, res)
       `SELECT t.*, a.name AS account_name
  FROM public.treasury_transactions t
  JOIN public.treasury_accounts a ON a.id = t.account_id
- WHERE${where.join(' AND ')}
+ WHERE ${where.join(' AND ')}
  ORDER BY t.txn_date DESC, t.created_at DESC
  LIMIT $${params.length}`,
       params
@@ -778,7 +778,7 @@ router.get('/report', requirePermission('treasury_report'), async (req, res) => 
  COALESCE(SUM(amount) FILTER (WHERE type = 'payment'), 0) AS payments,
  COUNT(*) AS count
  FROM public.treasury_transactions t
- WHERE${where.join(' AND ')}`,
+ WHERE ${where.join(' AND ')}`,
         params
       ),
       pool.query(
@@ -801,7 +801,7 @@ ${to ? `AND t.txn_date <= $${from ? 3 : 2}::date` : ''}
  COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'receipt'), 0) AS receipts,
  COALESCE(SUM(t.amount) FILTER (WHERE t.type = 'payment'), 0) AS payments
  FROM public.treasury_transactions t
- WHERE${where.join(' AND ')}
+ WHERE ${where.join(' AND ')}
  GROUP BY t.txn_date
  ORDER BY t.txn_date DESC
  LIMIT 60`,

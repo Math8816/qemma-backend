@@ -285,7 +285,7 @@ router.get('/', optionalAuth, async (req, res) => {
     }
 
     const result = await pool.query(
-      `SELECT * FROM trial_signups${where}ORDER BY created_at DESC LIMIT 200`,
+      `SELECT * FROM trial_signups${where} ORDER BY created_at DESC LIMIT 200`,
       params
     );
 

@@ -365,7 +365,7 @@ async function processOperation(user, op) {
 
     const result = await queryAsUser(
       user,
-      `INSERT INTO${table}(${keys.join(', ')})
+      `INSERT INTO ${table}(${keys.join(', ')})
  VALUES (${placeholders})
  RETURNING *`,
       values
@@ -389,8 +389,8 @@ async function processOperation(user, op) {
 
     const result = await queryAsUser(
       user,
-      `UPDATE${table}
- SET${setClause}, updated_at = NOW()
+      `UPDATE ${table}
+ SET ${setClause}, updated_at = NOW()
  WHERE id = $${values.length}
  RETURNING *`,
       values
@@ -406,7 +406,7 @@ async function processOperation(user, op) {
   if (operation === 'delete') {
     const result = await queryAsUser(
       user,
-      `DELETE FROM${table}WHERE id = $1 RETURNING id`,
+      `DELETE FROM ${table} WHERE id = $1 RETURNING id`,
       [recordId]
     );
 

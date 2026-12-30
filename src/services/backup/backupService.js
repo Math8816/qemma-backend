@@ -53,14 +53,14 @@ async function fetchTable(db, table, scopeId, scopeType, tenantIds) {
       params = [scopeId, tenantIds];
     }
   } else if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
-    sql = `SELECT * FROM${table}WHERE organization_id = $1`;
+    sql = `SELECT * FROM ${table} WHERE organization_id = $1`;
     params = [scopeId];
   } else if (scopeType === 'organization') {
     if (tenantIds.length === 0) return [];
-    sql = `SELECT * FROM${table}WHERE tenant_id = ANY($1::uuid[])`;
+    sql = `SELECT * FROM ${table} WHERE tenant_id = ANY($1::uuid[])`;
     params = [tenantIds];
   } else {
-    sql = `SELECT * FROM${table}WHERE tenant_id = $1`;
+    sql = `SELECT * FROM ${table} WHERE tenant_id = $1`;
     params = [scopeId];
   }
 
@@ -267,14 +267,14 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
           params = [scopeId, tenantIds];
         }
       } else if (ORG_SCOPED_TABLES.includes(table) && scopeType === 'organization') {
-        sql = `DELETE FROM${table}WHERE organization_id = $1`;
+        sql = `DELETE FROM ${table} WHERE organization_id = $1`;
         params = [scopeId];
       } else if (scopeType === 'organization') {
         if (tenantIds.length === 0) continue;
-        sql = `DELETE FROM${table}WHERE tenant_id = ANY($1::uuid[])`;
+        sql = `DELETE FROM ${table} WHERE tenant_id = ANY($1::uuid[])`;
         params = [tenantIds];
       } else {
-        sql = `DELETE FROM${table}WHERE tenant_id = $1`;
+        sql = `DELETE FROM ${table} WHERE tenant_id = $1`;
         params = [scopeId];
       }
       await client.query(sql, params);
@@ -305,7 +305,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
           await client.query(
             `INSERT INTO users (${fields.join(', ')})
  VALUES (${placeholders})
- ON CONFLICT (id) DO UPDATE SET${updates}`,
+ ON CONFLICT (id) DO UPDATE SET ${updates}`,
             values
           );
           totalInserted++;
@@ -334,7 +334,7 @@ async function restoreBackup(user, backupId, scopeId, scopeType) {
         }
 
         await client.query(
-          `INSERT INTO${table}(${fields.join(', ')})
+          `INSERT INTO ${table}(${fields.join(', ')})
  VALUES${valueGroups.join(', ')}
  ON CONFLICT DO NOTHING`,
           allValues

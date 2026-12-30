@@ -105,7 +105,7 @@ async function upsertSetting(client, tenantId, key, value) {
 async function clearTrialDemoData(client, tenantId) {
   for (const table of CLEAR_TABLES) {
     try {
-      await client.query(`DELETE FROM public.${table}WHERE tenant_id = $1`, [tenantId]);
+      await client.query(`DELETE FROM public.${table} WHERE tenant_id = $1`, [tenantId]);
     } catch (err) {
       if (err.code === '42P01') continue; // table not installed in this database
       throw err;

@@ -118,7 +118,7 @@ async function loadSourceInvoicePercents(user, type, invoiceId, purchaseInvoiceI
     const result = await queryAsUser(
       user,
       `SELECT subtotal, discount, tax, discount_percent, tax_percent
- FROM${table}
+ FROM ${table}
  WHERE id = $1`,
       [sourceId]
     );
@@ -151,8 +151,8 @@ async function assertNoOverReturn(client, user, { type, invoiceId, purchaseInvoi
   // 1) الكميات المُباعة
   const soldRes = await client.query(
     `SELECT product_id, unit_id, COALESCE(SUM(quantity), 0)::numeric AS qty
- FROM${itemsTable}
- WHERE${itemInvoiceFk}= $1
+ FROM ${itemsTable}
+ WHERE ${itemInvoiceFk}= $1
  GROUP BY product_id, unit_id`,
     [sourceId]
   );
@@ -884,7 +884,7 @@ async function refreshAccountBalance(client, { tenantId, accountId, accountType 
   const table = isCustomer ? 'customers' : 'suppliers';
 
   await client.query(
-    `UPDATE${table}
+    `UPDATE ${table}
  SET balance = COALESCE(
  (SELECT COALESCE(SUM(${sign}), 0)
  FROM ledger_entries
@@ -896,7 +896,7 @@ async function refreshAccountBalance(client, { tenantId, accountId, accountType 
   );
 
   const res = await client.query(
-    `SELECT balance FROM${table}WHERE id = $1 AND tenant_id = $2`,
+    `SELECT balance FROM ${table} WHERE id = $1 AND tenant_id = $2`,
     [accountId, tenantId]
   );
   return Number(res.rows[0]?.balance || 0);
@@ -926,7 +926,7 @@ async function fetchReturnFull(client, { tenantId, id }) {
   let balanceAfter = null;
   if (accountId) {
     const balRes = await client.query(
-      `SELECT balance FROM${table}WHERE id = $1 AND tenant_id = $2`,
+      `SELECT balance FROM ${table} WHERE id = $1 AND tenant_id = $2`,
       [accountId, tenantId]
     );
     balanceAfter = Number(balRes.rows[0]?.balance ?? 0);
@@ -1004,7 +1004,7 @@ router.get('/rls/returnable/:invoiceId', optionalAuth, async (req, res) => {
  MAX(unit_name) AS unit_name,
  SUM(quantity)::numeric AS sold_qty,
  MAX(${priceColumn})::numeric AS price
- FROM${itemsTable}
+ FROM ${itemsTable}
  WHERE invoice_id = $1
  GROUP BY product_id, unit_id`,
       [invoiceId]

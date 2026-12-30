@@ -1258,7 +1258,7 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
 
     const result = await client.query(
       `UPDATE sales_invoices
- SET${setClause}, updated_at = NOW()
+ SET ${setClause}, updated_at = NOW()
  WHERE id = $${values.length}
  RETURNING *`,
       values

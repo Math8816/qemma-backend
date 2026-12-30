@@ -70,14 +70,14 @@ router.get('/returns', optionalAuth, async (req, res) => {
  COUNT(*) FILTER (WHERE type = 'purchase_return')::int AS purchase_count,
  COALESCE(SUM(total) FILTER (WHERE type = 'purchase_return'), 0) AS purchase_total
  FROM returns
- WHERE${periodSql}`,
+ WHERE ${periodSql}`,
         [tenantId, days]
       ),
       queryAsUser(
         user,
         `SELECT status, COUNT(*)::int AS count, COALESCE(SUM(total), 0) AS total
  FROM returns
- WHERE${periodSql}
+ WHERE ${periodSql}
  GROUP BY status`,
         [tenantId, days]
       ),
@@ -89,7 +89,7 @@ router.get('/returns', optionalAuth, async (req, res) => {
  COUNT(*) FILTER (WHERE type = 'sales_return')::int AS sales_count,
  COUNT(*) FILTER (WHERE type = 'purchase_return')::int AS purchase_count
  FROM returns
- WHERE${periodSql}
+ WHERE ${periodSql}
  GROUP BY reason
  ORDER BY count DESC`,
         [tenantId, days]
@@ -99,7 +99,7 @@ router.get('/returns', optionalAuth, async (req, res) => {
         `SELECT return_number, type, customer_name, supplier_name,
  total, reason, status, date
  FROM returns
- WHERE${periodSql}
+ WHERE ${periodSql}
  ORDER BY date DESC, created_at DESC
  LIMIT 500`,
         [tenantId, days]
@@ -196,8 +196,8 @@ router.get('/invoices', optionalAuth, async (req, res) => {
  COALESCE(SUM(total), 0) AS total_value,
  COALESCE(SUM(paid), 0) AS total_paid,
  COALESCE(SUM(remaining), 0) AS total_remaining
- FROM${table}
- WHERE${periodSql}`,
+ FROM ${table}
+ WHERE ${periodSql}`,
         [tenantId, days]
       ),
       queryAsUser(
@@ -206,20 +206,20 @@ router.get('/invoices', optionalAuth, async (req, res) => {
  COALESCE(SUM(total), 0) AS total,
  COALESCE(SUM(paid), 0) AS paid,
  COALESCE(SUM(remaining), 0) AS remaining
- FROM${table}
- WHERE${periodSql}
+ FROM ${table}
+ WHERE ${periodSql}
  GROUP BY status`,
         [tenantId, days]
       ),
       queryAsUser(
         user,
-        `SELECT i.invoice_number, i.${party}AS party_name,
+        `SELECT i.invoice_number, i.${party} AS party_name,
  i.total, i.paid, i.remaining, i.status, i.date,
  COALESCE(x.items_count, 0)::int AS items_count
- FROM${table}i
+ FROM ${table} i
  LEFT JOIN (
  SELECT invoice_id, COUNT(*)::int AS items_count
- FROM${itemsTable}
+ FROM ${itemsTable}
  WHERE tenant_id = $1
  GROUP BY invoice_id
  ) x ON x.invoice_id = i.id
@@ -236,7 +236,7 @@ router.get('/invoices', optionalAuth, async (req, res) => {
  COALESCE(SUM(total), 0) AS total,
  COALESCE(SUM(paid), 0) AS paid,
  COALESCE(SUM(remaining), 0) AS remaining
- FROM${table}
+ FROM ${table}
  WHERE tenant_id = $1 AND EXTRACT(YEAR FROM date) = $2::int
  GROUP BY 1
  ORDER BY 1`,
@@ -520,7 +520,7 @@ router.get('/aging', optionalAuth, async (req, res) => {
  LEFT JOIN customers c
  ON c.id = a.customer_id
  AND c.tenant_id = $1
- WHERE${bucketConditions[bucket]}
+ WHERE ${bucketConditions[bucket]}
  GROUP BY 1, c.full_name, c.phone, c.credit_limit, c.balance
  ORDER BY amount DESC`,
         [tenantId]

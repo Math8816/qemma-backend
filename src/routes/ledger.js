@@ -93,7 +93,7 @@ async function refreshAccountCache(user, tenantId, accountId, accountType) {
 
     await queryAsUser(
       user,
-      `UPDATE${table}
+      `UPDATE ${table}
  SET balance = $1, updated_at = NOW()
  WHERE id = $2 AND tenant_id = $3`,
       [balance, accountId, tenantId]
@@ -118,7 +118,7 @@ async function refreshBalanceCache(client, user, tenantId, accountId, accountTyp
     : 'credit - debit';
 
   await client.query(
-    `UPDATE${table}
+    `UPDATE ${table}
  SET balance = COALESCE(
  (SELECT COALESCE(SUM(${sign}), 0)
  FROM ledger_entries
@@ -934,7 +934,7 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
 
       const invRes = await client.query(
         `SELECT id, paid, total, remaining
- FROM${table}
+ FROM ${table}
  WHERE invoice_number = $1 AND tenant_id = $2`,
         [invoiceNumber, tenantId]
       );
@@ -946,7 +946,7 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
         const newStatus = newRemaining <= 0 ? 'paid' : 'pending';
 
         await client.query(
-          `UPDATE${table}
+          `UPDATE ${table}
  SET paid = $1,
  remaining = $2,
  status = $3,
@@ -969,7 +969,7 @@ router.post('/rls/record-payment', optionalAuth, async (req, res) => {
     await refreshBalanceCache(client, user, tenantId, accountId, accountType);
 
     const balanceRes = await client.query(
-      `SELECT balance FROM${isCustomer ? 'customers' : 'suppliers'}
+      `SELECT balance FROM ${isCustomer ? 'customers' : 'suppliers'}
  WHERE id = $1 AND tenant_id = $2`,
       [accountId, tenantId]
     );

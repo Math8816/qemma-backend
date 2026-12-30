@@ -248,7 +248,7 @@ router.put('/:id', optionalAuth, async (req, res) => {
     values.push(req.params.id);
 
     const { rows } = await pool.query(
-      `UPDATE organizations SET${updates.join(', ')}WHERE id = $${values.length}RETURNING *`,
+      `UPDATE organizations SET ${updates.join(', ')} WHERE id = $${values.length}RETURNING *`,
       values
     );
 
@@ -599,7 +599,7 @@ router.delete('/:id/branches/:branchId', optionalAuth, async (req, res) => {
 
     for (const t of tables) {
       try {
-        await client.query(`DELETE FROM${t}WHERE tenant_id = $1`, [tenantId]);
+        await client.query(`DELETE FROM ${t} WHERE tenant_id = $1`, [tenantId]);
       } catch (e) { /* skip */ }
     }
 
@@ -706,7 +706,7 @@ router.delete('/:id', optionalAuth, async (req, res) => {
     for (const b of branchesRes.rows) {
       for (const t of tables) {
         try {
-          await client.query(`DELETE FROM${t}WHERE tenant_id = $1`, [b.tenant_id]);
+          await client.query(`DELETE FROM ${t} WHERE tenant_id = $1`, [b.tenant_id]);
         } catch (e) { /* skip */ }
       }
       await client.query(`DELETE FROM users WHERE tenant_id = $1`, [b.tenant_id]);

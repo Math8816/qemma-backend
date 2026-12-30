@@ -46,7 +46,7 @@ async function readPlatformTables(db = servicePool) {
   let totalRecords = 0;
 
   for (const table of tables) {
-    const { rows } = await db.query(`SELECT * FROM${q(table)}`);
+    const { rows } = await db.query(`SELECT * FROM ${q(table)}`);
     data[table] = rows;
     counts[table] = rows.length;
     totalRecords += rows.length;
@@ -232,7 +232,7 @@ function buildInsert(table, row, generatedSet = new Set(), jsonSet = new Set()) 
   const placeholders = fields.map((_, i) => `$${i + 1}`).join(', ');
   const values = fields.map((f) => restoreValue(row[f], jsonSet.has(f)));
   return {
-    sql: `INSERT INTO${q(table)}(${columns}) VALUES (${placeholders})`,
+    sql: `INSERT INTO ${q(table)}(${columns}) VALUES (${placeholders})`,
     values,
   };
 }
@@ -252,8 +252,8 @@ function buildUpsert(
     .map((f) => `${q(f)}= EXCLUDED.${q(f)}`)
     .join(', ');
   return {
-    sql: `INSERT INTO${q(table)}(${columns}) VALUES (${placeholders})
- ON CONFLICT (${q(conflictColumn)}) DO UPDATE SET${updates}`,
+    sql: `INSERT INTO ${q(table)}(${columns}) VALUES (${placeholders})
+ ON CONFLICT (${q(conflictColumn)}) DO UPDATE SET ${updates}`,
     values: fields.map((f) => restoreValue(row[f], jsonSet.has(f))),
   };
 }
@@ -282,7 +282,7 @@ async function insertRows(
       groups.push(`(${placeholders.join(', ')})`);
     }
     await client.query(
-      `INSERT INTO${q(table)}(${columns}) VALUES${groups.join(', ')}`,
+      `INSERT INTO ${q(table)}(${columns}) VALUES${groups.join(', ')}`,
       values
     );
   }
@@ -390,22 +390,22 @@ async function cleanupRestoreOrphans(client, foreignKeys) {
   // The backups table is not part of the snapshot, so its tenant/organization
   // references may point at rows that the restore replaced.
   await client.query(
-    `UPDATE${q('backups')}AS b
+    `UPDATE ${q('backups')} AS b
  SET tenant_id = NULL
  WHERE b.tenant_id IS NOT NULL
- AND NOT EXISTS (SELECT 1 FROM${q('tenants')}t WHERE t.id = b.tenant_id)`
+ AND NOT EXISTS (SELECT 1 FROM ${q('tenants')}t WHERE t.id = b.tenant_id)`
   );
   await client.query(
-    `UPDATE${q('backups')}AS b
+    `UPDATE ${q('backups')} AS b
  SET organization_id = NULL
  WHERE b.organization_id IS NOT NULL
- AND NOT EXISTS (SELECT 1 FROM${q('organizations')}o WHERE o.id = b.organization_id)`
+ AND NOT EXISTS (SELECT 1 FROM ${q('organizations')}o WHERE o.id = b.organization_id)`
   );
   await client.query(
-    `UPDATE${q('backups')}AS b
+    `UPDATE ${q('backups')} AS b
  SET created_by = NULL
  WHERE b.created_by IS NOT NULL
- AND NOT EXISTS (SELECT 1 FROM${q('users')}u WHERE u.id = b.created_by)`
+ AND NOT EXISTS (SELECT 1 FROM ${q('users')}u WHERE u.id = b.created_by)`
   );
 
   // When the snapshot contains a different account with the developer's email,
@@ -421,13 +421,13 @@ async function cleanupRestoreOrphans(client, foreignKeys) {
     }
     const table = qualifiedTable(fk.schema_name, fk.table_name);
     const col = q(fk.column_names[0]);
-    const orphan = `t.${col}IS NOT NULL AND NOT EXISTS (SELECT 1 FROM${q('users')}u WHERE u.id = t.${col})`;
+    const orphan = `t.${col}IS NOT NULL AND NOT EXISTS (SELECT 1 FROM ${q('users')}u WHERE u.id = t.${col})`;
 
     if (fk.on_delete === 'c' || fk.column_not_null) {
-      await client.query(`DELETE FROM${table}AS t WHERE${orphan}`);
+      await client.query(`DELETE FROM ${table} AS t WHERE ${orphan}`);
     } else {
       await client.query(
-        `UPDATE${table}AS t SET${col}= NULL WHERE${orphan}`
+        `UPDATE ${table} AS t SET ${col}= NULL WHERE ${orphan}`
       );
     }
   }
@@ -503,7 +503,7 @@ async function applyPlatformBackup(client, backupData, {
   // Clear all backed-up data. Current developer auth/session rows are
   // restored separately below to avoid locking the developer out.
   for (const table of currentTables) {
-    await client.query(`DELETE FROM${q(table)}`);
+    await client.query(`DELETE FROM ${q(table)}`);
   }
   await client.query(
     `DELETE FROM refresh_tokens WHERE user_id <> ALL($1::uuid[])`,

@@ -377,7 +377,7 @@ async function updateTenantSettings(tenantId, normalized, user, audit) {
       values.push(tenantId);
 
       await client.query(
-        `UPDATE tenants SET${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
+        `UPDATE tenants SET ${sets.join(', ')}, updated_at = NOW() WHERE id = $${values.length}`,
         values
       );
     }
