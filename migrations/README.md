@@ -31,6 +31,8 @@ migrations/
 ├── 020_drug_catalog.sql             # كتالوج الأدوية المصري (eg-drugs) للقراءة فقط
 ├── 021_drug_catalog_readonly.sql    # إبقاء الكتالوج للقراءة فقط لأدوار التطبيق
 ├── 022_drug_catalog_product_fields.sql # ربط الدواء بالكتالوج + عربي/إنجليزي/فئة/استخدامات
+├── 023_product_unit_base.sql # وحدة أساس لكل منتج + حذف تريغرز المعامل المشترك + لقطات تحويل الفواتير
+├── 024_default_base_unit.sql # السماح بتبديل وحدة الأساس قبل الحركات + تعيين الوحدة الافتراضية
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -62,6 +64,8 @@ migrations/
 | `020_drug_catalog.sql` | إنشاء `drug_catalog` (بيانات eg-drugs — رخصة CC BY 4.0) + فهارس بحث + RLS قراءة فقط |
 | `021_drug_catalog_readonly.sql` | إلغاء صلاحيات الكتابة على `drug_catalog` ومنح SELECT لأدوار التطبيق |
 | `022_drug_catalog_product_fields.sql` | إضافة `catalog_id` و`arabic_name` و`english_name` و`catalog_class` و`uses` إلى `pharmacy_product_details` + قيود وفهارس |
+| `023_product_unit_base.sql` | `product_units.is_base` (وحدة أساس لكل منتج) + حذف تريغرز مزامنة المعامل المشترك + قيود حماية + أعمدة لقطة التحويل في بنود الفواتير والمرتجعات |
+| `024_default_base_unit.sql` | تحديث Trigger للسماح بتبديل وحدة الأساس عبر معاملة موثوقة قبل الحركات + تعيين `default_unit_id` للمحلات ذات القالب النشط الوحيد |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
