@@ -223,7 +223,7 @@ router.get('/returns', optionalAuth, async (req, res) => {
     const [returnsRes, itemsRes] = await Promise.all([
       queryAsUser(
         user,
-        `SELECT * FROM returns${where}
+        `SELECT * FROM returns ${where}
  ORDER BY created_at DESC
  LIMIT 500`,
         params

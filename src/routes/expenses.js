@@ -191,7 +191,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     // Count
     const countRes = await pool.query(
-      `SELECT COUNT(*)::int AS total FROM operating_expense_entries e${where}`,
+      `SELECT COUNT(*)::int AS total FROM operating_expense_entries e ${where}`,
       params
     );
 

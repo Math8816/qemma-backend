@@ -109,7 +109,7 @@ router.get('/journal', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT * FROM ledger_entries${where}
+      `SELECT * FROM ledger_entries ${where}
  ORDER BY entry_date ASC, created_at ASC`,
       params
     );
@@ -624,7 +624,7 @@ router.get('/detailed', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT * FROM ledger_entries${where}
+      `SELECT * FROM ledger_entries ${where}
  ORDER BY entry_date ASC, created_at ASC`,
       params
     );
