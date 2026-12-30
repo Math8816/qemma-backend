@@ -342,19 +342,19 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (supplier_id) {
       params.push(supplier_id);
-      where += `AND pi.supplier_id = $${params.length}`;
+      where += ` AND pi.supplier_id = $${params.length}`;
     }
     if (status) {
       params.push(status);
-      where += `AND pi.status = $${params.length}`;
+      where += ` AND pi.status = $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      where += `AND pi.date >= $${params.length}`;
+      where += ` AND pi.date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      where += `AND pi.date <= $${params.length}`;
+      where += ` AND pi.date <= $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 500));

@@ -65,7 +65,7 @@ async function fetchTable(db, table, scopeId, scopeType, tenantIds) {
   }
 
   if (table === 'users') {
-    sql += `AND role!= 'developer'`;
+    sql += ` AND role!= 'developer'`;
   }
 
   const result = await db.query(sql, params);

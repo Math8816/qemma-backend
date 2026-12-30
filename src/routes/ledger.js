@@ -169,23 +169,23 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (entry_type) {
       params.push(entry_type);
-      whereClause += `AND entry_type = $${params.length}`;
+      whereClause += ` AND entry_type = $${params.length}`;
     }
     if (account_type) {
       params.push(account_type);
-      whereClause += `AND account_type = $${params.length}`;
+      whereClause += ` AND account_type = $${params.length}`;
     }
     if (account_id) {
       params.push(account_id);
-      whereClause += `AND account_id = $${params.length}`;
+      whereClause += ` AND account_id = $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      whereClause += `AND entry_date >= $${params.length}`;
+      whereClause += ` AND entry_date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      whereClause += `AND entry_date <= $${params.length}`;
+      whereClause += ` AND entry_date <= $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 500));
@@ -377,11 +377,11 @@ router.get('/rls/statement/:accountId', optionalAuth, async (req, res) => {
 
     if (start_date) {
       params.push(start_date);
-      whereClause += `AND entry_date >= $${params.length}`;
+      whereClause += ` AND entry_date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      whereClause += `AND entry_date <= $${params.length}`;
+      whereClause += ` AND entry_date <= $${params.length}`;
     }
 
     const result = await queryAsUser(
@@ -533,11 +533,11 @@ router.get('/public/statement/:token', async (req, res) => {
 
     if (startDate) {
       params.push(startDate);
-      whereClause += `AND entry_date >= $${params.length}`;
+      whereClause += ` AND entry_date >= $${params.length}`;
     }
     if (endDate) {
       params.push(endDate);
-      whereClause += `AND entry_date <= $${params.length}`;
+      whereClause += ` AND entry_date <= $${params.length}`;
     }
 
     const result = await servicePool.query(

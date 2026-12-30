@@ -100,11 +100,11 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (status) {
       params.push(status);
-      where += `AND status = $${params.length}`;
+      where += ` AND status = $${params.length}`;
     }
     if (year) {
       params.push(parseInt(year));
-      where += `AND fiscal_year = $${params.length}`;
+      where += ` AND fiscal_year = $${params.length}`;
     }
 
     const result = await queryAsUser(

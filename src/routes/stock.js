@@ -224,19 +224,19 @@ router.get('/rls/log', optionalAuth, async (req, res) => {
 
     if (product_id) {
       params.push(product_id);
-      where += `AND product_id = $${params.length}`;
+      where += ` AND product_id = $${params.length}`;
     }
     if (finalEntryType) {
       params.push(finalEntryType);
-      where += `AND entry_type = $${params.length}`;
+      where += ` AND entry_type = $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      where += `AND date >= $${params.length}`;
+      where += ` AND date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      where += `AND date <= $${params.length}`;
+      where += ` AND date <= $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 1000));

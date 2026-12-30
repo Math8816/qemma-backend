@@ -55,17 +55,17 @@ router.get('/', optionalAuth, requirePermission('employees'), async (req, res) =
       // Owner → مستخدمي سلسته
       if (user.organization_id) {
         params.push(user.organization_id);
-        whereClause += `AND organization_id = $${params.length}`;
+        whereClause += ` AND organization_id = $${params.length}`;
       }
     } else if (['store_admin', 'store_manager'].includes(user.role)) {
       // Store Admin → موظفي فرعه فقط
       if (user.tenant_id) {
         params.push(user.tenant_id);
-        whereClause += `AND tenant_id = $${params.length}`;
+        whereClause += ` AND tenant_id = $${params.length}`;
       }
 
       // استبعاد الأدوار الإدارية العليا
-      whereClause += `AND role NOT IN ('developer', 'owner', 'org_admin', 'org_accountant')`;
+      whereClause += ` AND role NOT IN ('developer', 'owner', 'org_admin', 'org_accountant')`;
     } else {
       // باقي الأدوار → لا يرون أحد
       return res.json({ ok: true, count: 0, data: [] });
@@ -76,17 +76,17 @@ router.get('/', optionalAuth, requirePermission('employees'), async (req, res) =
 
     if (tenant_id && user.role === 'developer') {
       params.push(tenant_id);
-      whereClause += `AND tenant_id = $${params.length}`;
+      whereClause += ` AND tenant_id = $${params.length}`;
     }
 
     if (role && user.role === 'developer') {
       params.push(role);
-      whereClause += `AND role = $${params.length}`;
+      whereClause += ` AND role = $${params.length}`;
     }
 
     if (is_active !== undefined) {
       params.push(is_active === 'true');
-      whereClause += `AND is_active = $${params.length}`;
+      whereClause += ` AND is_active = $${params.length}`;
     }
 
     // ─── 3. جلب البيانات ───

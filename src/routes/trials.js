@@ -281,7 +281,7 @@ router.get('/', optionalAuth, async (req, res) => {
 
     if (status) {
       params.push(status);
-      where += `AND status = $${params.length}`;
+      where += ` AND status = $${params.length}`;
     }
 
     const result = await pool.query(

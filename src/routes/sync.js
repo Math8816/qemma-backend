@@ -217,7 +217,7 @@ router.get('/returns', optionalAuth, async (req, res) => {
 
     if (type) {
       params.push(type);
-      where += `AND type = $${params.length}`;
+      where += ` AND type = $${params.length}`;
     }
 
     const [returnsRes, itemsRes] = await Promise.all([

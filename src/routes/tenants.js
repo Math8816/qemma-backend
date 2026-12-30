@@ -84,11 +84,11 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
       const idList = ids.split(',').filter(Boolean);
       if (idList.length > 0) {
         params.push(idList);
-        query += `AND id = ANY($${params.length}::uuid[])`;
+        query += ` AND id = ANY($${params.length}::uuid[])`;
       }
     }
 
-    query += `ORDER BY name LIMIT 200`;
+    query += ` ORDER BY name LIMIT 200`;
 
     // pool مباشرة (بدون RLS) — للمطور
     const result = await pool.query(query, params);

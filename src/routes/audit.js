@@ -31,19 +31,19 @@ router.get('/', optionalAuth, async (req, res) => {
 
     if (table) {
       params.push(table);
-      query += `AND table_name = $${params.length}`;
+      query += ` AND table_name = $${params.length}`;
     }
 
     if (action) {
       params.push(action);
-      query += `AND action = $${params.length}`;
+      query += ` AND action = $${params.length}`;
     }
 
     params.push(parseInt(limit));
-    query += `ORDER BY created_at DESC LIMIT $${params.length}`;
+    query += ` ORDER BY created_at DESC LIMIT $${params.length}`;
 
     params.push(parseInt(offset));
-    query += `OFFSET $${params.length}`;
+    query += ` OFFSET $${params.length}`;
 
     const { rows } = await pool.query(query, params);
 
@@ -61,7 +61,7 @@ router.get('/', optionalAuth, async (req, res) => {
 // ═══════════════════════════════════════════════
 //  GET /api/audit/stats — إحصائيات عامة
 // ═══════════════════════════════════════════════
-router.get('/stats', async (req, res) => {
+router.get('/stats', optionalAuth, async (req, res) => {
   if (!requireDeveloper(req, res)) return;
   try {
     const { rows: byAction } = await pool.query(
@@ -113,19 +113,19 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (table) {
       params.push(table);
-      query += `AND table_name = $${params.length}`;
+      query += ` AND table_name = $${params.length}`;
     }
 
     if (action) {
       params.push(action);
-      query += `AND action = $${params.length}`;
+      query += ` AND action = $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 100, 500));
-    query += `ORDER BY created_at DESC LIMIT $${params.length}`;
+    query += ` ORDER BY created_at DESC LIMIT $${params.length}`;
 
     params.push(parseInt(offset) || 0);
-    query += `OFFSET $${params.length}`;
+    query += ` OFFSET $${params.length}`;
 
     const result = await queryAsUser(user, query, params);
 

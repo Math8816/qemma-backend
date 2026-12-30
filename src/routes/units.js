@@ -41,12 +41,12 @@ const findDuplicate = async (user, tenantId, name, symbol, excludeId = null) => 
  AND (LOWER(TRIM(name)) = $2`;
   if (symbol) {
     params.push(symbol.toLowerCase());
-    sql += `OR (symbol IS NOT NULL AND LOWER(TRIM(symbol)) = $${params.length})`;
+    sql += ` OR (symbol IS NOT NULL AND LOWER(TRIM(symbol)) = $${params.length})`;
   }
   sql += ')';
   if (excludeId) {
     params.push(excludeId);
-    sql += `AND id <> $${params.length}`;
+    sql += ` AND id <> $${params.length}`;
   }
   sql += ' LIMIT 1';
 
@@ -64,7 +64,7 @@ const findOtherBase = async (user, tenantId, excludeId = null) => {
  WHERE tenant_id = $1 AND is_base = true`;
   if (excludeId) {
     params.push(excludeId);
-    sql += `AND id <> $${params.length}`;
+    sql += ` AND id <> $${params.length}`;
   }
   sql += ' LIMIT 1';
 

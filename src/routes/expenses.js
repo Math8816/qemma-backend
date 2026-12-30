@@ -162,27 +162,27 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (entry_type) {
       params.push(entry_type);
-      where += `AND e.entry_type = $${params.length}`;
+      where += ` AND e.entry_type = $${params.length}`;
     }
     if (payment_status) {
       params.push(payment_status);
-      where += `AND e.payment_status = $${params.length}`;
+      where += ` AND e.payment_status = $${params.length}`;
     }
     if (month) {
       params.push(`${month}-%`);
-      where += `AND e.expense_date::text LIKE $${params.length}`;
+      where += ` AND e.expense_date::text LIKE $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      where += `AND e.expense_date >= $${params.length}`;
+      where += ` AND e.expense_date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      where += `AND e.expense_date <= $${params.length}`;
+      where += ` AND e.expense_date <= $${params.length}`;
     }
     if (search) {
       params.push(`%${search}%`);
-      where += `AND (
+      where += ` AND (
  e.description ILIKE $${params.length} OR
  e.vendor_name ILIKE $${params.length} OR
  e.worker_role ILIKE $${params.length}
@@ -247,10 +247,10 @@ router.get('/rls/summary', optionalAuth, async (req, res) => {
 
     if (month) {
       params.push(`${month}-%`);
-      where += `AND expense_date::text LIKE $${params.length}`;
+      where += ` AND expense_date::text LIKE $${params.length}`;
     } else if (year) {
       params.push(`${year}-%`);
-      where += `AND expense_date::text LIKE $${params.length}`;
+      where += ` AND expense_date::text LIKE $${params.length}`;
     }
 
     const { rows } = await pool.query(

@@ -952,11 +952,11 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (type) {
       params.push(type);
-      whereClause += `AND r.type = $${params.length}`;
+      whereClause += ` AND r.type = $${params.length}`;
     }
     if (status) {
       params.push(status);
-      whereClause += `AND r.status = $${params.length}`;
+      whereClause += ` AND r.status = $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 500));

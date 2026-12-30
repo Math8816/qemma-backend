@@ -623,19 +623,19 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     if (customer_id) {
       params.push(customer_id);
-      where += `AND si.customer_id = $${params.length}`;
+      where += ` AND si.customer_id = $${params.length}`;
     }
     if (status) {
       params.push(status);
-      where += `AND si.status = $${params.length}`;
+      where += ` AND si.status = $${params.length}`;
     }
     if (start_date) {
       params.push(start_date);
-      where += `AND si.date >= $${params.length}`;
+      where += ` AND si.date >= $${params.length}`;
     }
     if (end_date) {
       params.push(end_date);
-      where += `AND si.date <= $${params.length}`;
+      where += ` AND si.date <= $${params.length}`;
     }
 
     params.push(Math.min(parseInt(limit) || 200, 500));

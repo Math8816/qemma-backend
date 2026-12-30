@@ -96,15 +96,15 @@ router.get('/journal', optionalAuth, async (req, res) => {
 
     if (entryType) {
       params.push(entryType);
-      where += `AND entry_type = $${params.length}`;
+      where += ` AND entry_type = $${params.length}`;
     }
     if (accountType) {
       params.push(accountType);
-      where += `AND account_type = $${params.length}`;
+      where += ` AND account_type = $${params.length}`;
     }
     if (accountId) {
       params.push(accountId);
-      where += `AND account_id = $${params.length}`;
+      where += ` AND account_id = $${params.length}`;
     }
 
     const result = await queryAsUser(
@@ -618,9 +618,9 @@ router.get('/detailed', optionalAuth, async (req, res) => {
     let where = 'WHERE tenant_id = $1 AND entry_date >= $2 AND entry_date <= $3';
     const params = [tenantId, start, end];
 
-    if (entryType) { params.push(entryType); where += `AND entry_type = $${params.length}`; }
-    if (accountType) { params.push(accountType); where += `AND account_type = $${params.length}`; }
-    if (accountId) { params.push(accountId); where += `AND account_id = $${params.length}`; }
+    if (entryType) { params.push(entryType); where += ` AND entry_type = $${params.length}`; }
+    if (accountType) { params.push(accountType); where += ` AND account_type = $${params.length}`; }
+    if (accountId) { params.push(accountId); where += ` AND account_id = $${params.length}`; }
 
     const result = await queryAsUser(
       user,
