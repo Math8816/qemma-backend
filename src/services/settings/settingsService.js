@@ -285,8 +285,14 @@ function assertTenantPermissions({ user, tenant, keys }) {
     throw httpError('forbidden_scope', 'لا يمكنك تعديل بيانات المحل', 403);
   }
 
-  // التفضيلات التشغيلية: مدير المحل فقط (المالك للقراءة)
-  if (prefKeys.length > 0 && !isOwnTenant) {
+  // التفضيلات التشغيلية: مدير المحل فقط، مع استثناء ضيق لاختيار
+  // وحدة الأساس الافتراضية حتى يستطيع المالك ضبطها من شاشة قوالب الوحدات.
+  const ownerAllowedPrefs = new Set(['default_unit_id']);
+  const ownerCanEditPrefs =
+    isOwnerOfTenant &&
+    prefKeys.length > 0 &&
+    prefKeys.every((key) => ownerAllowedPrefs.has(key));
+  if (prefKeys.length > 0 && !isOwnTenant && !ownerCanEditPrefs) {
     throw httpError('forbidden_scope', 'الإعدادات التشغيلية لمدير المحل فقط', 403);
   }
 }

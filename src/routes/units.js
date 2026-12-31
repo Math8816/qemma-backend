@@ -1,31 +1,18 @@
 // ═══════════════════════════════════════════════════════════════
-//  src/routes/units.js  —  النسخة المعدّلة (دعم التحويل بين الوحدات)
-// RLS + Audit (كما الأصل)
-// معامل تحويل موجب إجباري
-// الوحدة الأساسية: واحدة لكل محل، ومعاملها = 1 دائمًا
-// منع تكرار الاسم/الرمز داخل المحل
-// نقطة /rls/base لمعرفة وحدة الأساس
-// حذف محمي (مستخدمة في product_units)
+//  src/routes/units.js
+//  قوالب الوحدات: الاسم + الرمز + النوع + الحالة فقط.
+//  المعامل ووحدة الأساس أصبحا خاصين بكل منتج داخل product_units.
+// RLS + Audit + منع تكرار الاسم/الرمز داخل المحل
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
-const pool = require('../db');
 const { queryAsUser } = require('../db-rls');
+const { getSettings } = require('../services/settings/settingsService');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 
 const router = express.Router();
 router.use(auditMiddleware);
-
-// ═══════════════════════════════════════════════
-// أدوات مساعدة
-// ═══════════════════════════════════════════════
-
-/** معامل التحويل: رقم موجب فقط */
-const normalizeFactor = (value) => {
-  const n = Number(value);
-  return Number.isFinite(n) && n > 0 ? n : null;
-};
 
 /** تنظيف نص */
 const clean = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -54,29 +41,8 @@ const findDuplicate = async (user, tenantId, name, symbol, excludeId = null) => 
   return rows[0] || null;
 };
 
-/**
- * التحقق من وجود وحدة أساس أخرى.
- * @returns صف الوحدة الأساسية الأخرى أو null
- */
-const findOtherBase = async (user, tenantId, excludeId = null) => {
-  const params = [tenantId];
-  let sql = `SELECT id, name FROM units
- WHERE tenant_id = $1 AND is_base = true`;
-  if (excludeId) {
-    params.push(excludeId);
-    sql += ` AND id <> $${params.length}`;
-  }
-  sql += ' LIMIT 1';
-
-  const { rows } = await queryAsUser(user, sql, params);
-  return rows[0] || null;
-};
-
 // ═══════════════════════════════════════════════
-//  GET /api/units — كل الوحدات (بدون RLS)
-// ═══════════════════════════════════════════════
-// ═══════════════════════════════════════════════
-//  GET /api/units/rls/list — كل الوحدات (مع RLS)
+//  GET /api/units/rls/list — كل القوالب (مع RLS)
 // ═══════════════════════════════════════════════
 router.get('/rls/list', optionalAuth, async (req, res) => {
   try {
@@ -84,10 +50,9 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT id, name, symbol, type, conversion_factor, is_base,
- is_active, tenant_id, organization_id, created_at
+      `SELECT id, name, symbol, type, is_active, tenant_id, organization_id, created_at
  FROM units
- ORDER BY is_base DESC, name
+ ORDER BY name
  LIMIT 200`
     );
 
@@ -104,7 +69,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
-//  GET /api/units/rls/active — النشطة فقط
+//  GET /api/units/rls/active — القوالب النشطة فقط
 // قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/active', optionalAuth, async (req, res) => {
@@ -113,11 +78,10 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
 
     const result = await queryAsUser(
       user,
-      `SELECT id, name, symbol, type, conversion_factor, is_base,
- is_active, tenant_id, organization_id
+      `SELECT id, name, symbol, type, is_active, tenant_id, organization_id
  FROM units
  WHERE is_active = true
- ORDER BY is_base DESC, name`
+ ORDER BY name`
     );
 
     res.json({ ok: true, count: result.rows.length, data: result.rows });
@@ -128,34 +92,37 @@ router.get('/rls/active', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
-//  GET /api/units/rls/base — وحدة الأساس للمحل
+//  GET /api/units/rls/base — قديم: الأساس أصبح لكل منتج
 // قبل /:id
 // ═══════════════════════════════════════════════
 router.get('/rls/base', optionalAuth, async (req, res) => {
+  const { product_id } = req.query;
   try {
     const user = req.user;
     if (!user?.sub) {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const { rows } = await queryAsUser(
-      user,
-      `SELECT id, name, symbol, type, conversion_factor
- FROM units
- WHERE is_base = true
- ORDER BY created_at
- LIMIT 1`
-    );
-
-    if (rows.length === 0) {
-      return res.status(404).json({
-        ok: false,
-        error: 'no_base_unit',
-        message: 'لم تُعرَّف وحدة أساس بعد',
-      });
+    if (product_id) {
+      const { rows } = await queryAsUser(
+        user,
+        `SELECT pu.unit_id AS id, u.name, u.symbol, u.type, pu.conversion_factor
+ FROM product_units pu
+ JOIN units u ON u.id = pu.unit_id
+ WHERE pu.product_id = $1 AND pu.is_base = true
+ LIMIT 1`,
+        [product_id]
+      );
+      if (rows.length > 0) {
+        return res.json({ ok: true, data: rows[0] });
+      }
     }
 
-    res.json({ ok: true, data: rows[0] });
+    return res.status(404).json({
+      ok: false,
+      error: 'no_base_unit',
+      message: 'وحدة الأساس أصبحت خاصة بكل منتج — اختر وحدة الأساس عند إنشاء المنتج',
+    });
   } catch (err) {
     console.error('GET /units/rls/base error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
@@ -163,10 +130,7 @@ router.get('/rls/base', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
-//  GET /api/units/:id — وحدة واحدة
-// ═══════════════════════════════════════════════
-// ═══════════════════════════════════════════════
-//  POST /api/units/rls — إنشاء (مع RLS)
+//  POST /api/units/rls — إنشاء قالب وحدة (مع RLS)
 // ═══════════════════════════════════════════════
 router.post('/rls', optionalAuth, async (req, res) => {
   try {
@@ -175,7 +139,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const { name, symbol, type, conversion_factor, is_base, is_active } = req.body;
+    const { name, symbol, type, is_active } = req.body;
 
     const unitName = clean(name);
     const unitSymbol = clean(symbol);
@@ -199,42 +163,16 @@ router.post('/rls', optionalAuth, async (req, res) => {
       });
     }
 
-    // معامل التحويل
-    let factor = normalizeFactor(conversion_factor ?? 1);
-    if (factor === null) {
-      return res.status(400).json({
-        ok: false,
-        error: 'invalid_conversion_factor',
-        message: 'معامل التحويل يجب أن يكون رقمًا أكبر من صفر',
-      });
-    }
-
-    // وحدة أساس واحدة فقط، ومعاملها 1
-    if (is_base) {
-      const otherBase = await findOtherBase(user, tenantId);
-      if (otherBase) {
-        return res.status(409).json({
-          ok: false,
-          error: 'base_unit_exists',
-          message: `توجد وحدة أساس بالفعل:${otherBase.name}`,
-        });
-      }
-      factor = 1;
-    }
-
     const result = await queryAsUser(
       user,
       `INSERT INTO units
- (name, symbol, type, conversion_factor, is_base, is_active,
- tenant_id, organization_id)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
- RETURNING *`,
+ (name, symbol, type, is_active, tenant_id, organization_id)
+ VALUES ($1, $2, $3, $4, $5, $6)
+ RETURNING id, name, symbol, type, is_active, tenant_id, organization_id, created_at`,
       [
         unitName,
         unitSymbol || null,
         type || 'count',
-        factor,
-        Boolean(is_base),
         is_active !== false,
         tenantId,
         organizationId,
@@ -256,7 +194,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
-//  PUT /api/units/rls/:id — تحديث (مع RLS)
+//  PUT /api/units/rls/:id — تحديث قالب وحدة (مع RLS)
 // ═══════════════════════════════════════════════
 router.put('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -266,9 +204,7 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     }
 
     const { id } = req.params;
-    const {
-      name, symbol, type, conversion_factor, is_base, is_active,
-    } = req.body;
+    const { name, symbol, type, is_active } = req.body;
 
     const unitName = clean(name);
     const unitSymbol = clean(symbol);
@@ -297,43 +233,27 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
       });
     }
 
-    // معامل التحويل
-    let factor = normalizeFactor(conversion_factor ?? old.conversion_factor ?? 1);
-    if (factor === null) {
-      return res.status(400).json({
-        ok: false,
-        error: 'invalid_conversion_factor',
-        message: 'معامل التحويل يجب أن يكون رقمًا أكبر من صفر',
-      });
-    }
-
-    // وحدة أساس واحدة فقط، ومعاملها 1
-    if (is_base) {
-      const otherBase = await findOtherBase(user, tenantId, id);
-      if (otherBase) {
+    if (is_active === false) {
+      const { settings } = await getSettings('tenant', { tenantId });
+      if (String(settings.default_unit_id || '') === String(id)) {
         return res.status(409).json({
           ok: false,
-          error: 'base_unit_exists',
-          message: `توجد وحدة أساس بالفعل:${otherBase.name}`,
+          error: 'default_unit_in_use',
+          message: 'لا يمكن تعطيل وحدة الأساس الافتراضية — عيّن وحدة افتراضية أخرى أولًا',
         });
       }
-      factor = 1;
     }
 
     const result = await queryAsUser(
       user,
       `UPDATE units
- SET name = $1, symbol = $2, type = $3,
- conversion_factor = $4, is_base = $5, is_active = $6,
- updated_at = NOW()
- WHERE id = $7
- RETURNING *`,
+ SET name = $1, symbol = $2, type = $3, is_active = $4
+ WHERE id = $5
+ RETURNING id, name, symbol, type, is_active, tenant_id, organization_id`,
       [
         unitName,
         unitSymbol || null,
         type || old.type || 'count',
-        factor,
-        Boolean(is_base),
         is_active !== false,
         id,
       ]
@@ -359,8 +279,8 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════
-//  DELETE /api/units/rls/:id — حذف (مع RLS)
-// منع الحذف إن كانت الوحدة مستخدمة أو هي الأساس
+//  DELETE /api/units/rls/:id — حذف قالب (مع RLS)
+// منع الحذف إن كان مستخدمًا في وحدات المنتجات
 // ═══════════════════════════════════════════════
 router.delete('/rls/:id', optionalAuth, async (req, res) => {
   try {
@@ -371,25 +291,26 @@ router.delete('/rls/:id', optionalAuth, async (req, res) => {
 
     const { id } = req.params;
 
-    // لا حذف لوحدة الأساس
-    const baseCheck = await queryAsUser(
+    const unitCheck = await queryAsUser(
       user,
-      'SELECT id, name, is_base FROM units WHERE id = $1',
+      'SELECT id, name FROM units WHERE id = $1',
       [id]
     );
-    const unitRow = baseCheck.rows[0];
+    const unitRow = unitCheck.rows[0];
     if (!unitRow) {
       return res.status(404).json({ ok: false, error: 'Unit not found' });
     }
-    if (unitRow.is_base) {
+
+    // فحص ارتباط بـ product_units
+    const { settings } = await getSettings('tenant', { tenantId: user.tenant_id });
+    if (String(settings.default_unit_id || '') === String(id)) {
       return res.status(409).json({
         ok: false,
-        error: 'base_unit_undeletable',
-        message: 'لا يمكن حذف وحدة الأساس — عيّن وحدة أساس أخرى أولًا',
+        error: 'default_unit_in_use',
+        message: 'لا يمكن حذف وحدة الأساس الافتراضية — عيّن وحدة افتراضية أخرى أولًا',
       });
     }
 
-    // فحص ارتباط بـ product_units
     const countResult = await queryAsUser(
       user,
       'SELECT COUNT(*)::int AS count FROM product_units WHERE unit_id = $1',

@@ -5,13 +5,12 @@
 
 /**
  * معامل التحويل لوحدة منتج معيّن.
- * الأولوية: product_units.conversion_factor ثم units.conversion_factor ثم 1
+ * المصدر الوحيد: product_units.conversion_factor (ثم 1 احتياطًا)
  */
 async function factorOf(client, productId, unitId) {
   const res = await client.query(
-    `SELECT COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS factor
+    `SELECT COALESCE(pu.conversion_factor, 1) AS factor
  FROM product_units pu
- JOIN units u ON u.id = pu.unit_id
  WHERE pu.product_id = $1 AND pu.unit_id = $2
  LIMIT 1`,
     [productId, unitId]
@@ -21,21 +20,20 @@ async function factorOf(client, productId, unitId) {
   return Number.isFinite(factor) && factor > 0 ? factor : 1;
 }
 
-/** معرّف وحدة الأساس للمحل (أو null) */
-async function baseUnitIdOf(client, tenantId) {
+/** معرّف وحدة الأساس للمنتج (أو null) */
+async function baseUnitIdOf(client, tenantId, productId) {
   const res = await client.query(
-    `SELECT id FROM units
- WHERE tenant_id = $1 AND is_base = true
- ORDER BY created_at
+    `SELECT unit_id FROM product_units
+ WHERE tenant_id = $1 AND product_id = $2 AND is_base = true
  LIMIT 1`,
-    [tenantId]
+    [tenantId, productId]
   );
-  return res.rows[0]?.id || null;
+  return res.rows[0]?.unit_id || null;
 }
 
 /** الكمية المتاحة بوحدة معيّنة (تُحسب من رصيد وحدة الأساس) */
 async function availableOf(client, productId, unitId, tenantId) {
-  const baseUnitId = await baseUnitIdOf(client, tenantId);
+  const baseUnitId = await baseUnitIdOf(client, tenantId, productId);
 
   if (!baseUnitId) {
     const own = await client.query(

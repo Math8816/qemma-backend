@@ -7,6 +7,7 @@ const { countryByCurrency } = require('./currency/countries');
 const { computeTotals, money } = require('../utils/money');
 const { runWithCurrency } = require('../utils/currencyContext');
 const { recordMovement } = require('./inventorySync');
+const { generateUniqueBarcode } = require('../helpers/barcode');
 const { postTreasuryEntry } = require('./treasuryPosting');
 const { ensureDefaultTreasury } = require('./treasuryDefaults');
 const { TENANT_TABLES } = require('./backup/backupService');
@@ -140,25 +141,31 @@ async function insertLedger(client, entry) {
 }
 
 async function addProductUnit(client, opts) {
-  const { tenantId, organizationId, productId, unit, factor, minQuantity, barcode, cost, retail, wholesale } = opts;
+  const {
+    tenantId, organizationId, productId, unit, factor, minQuantity,
+    barcode, cost, retail, wholesale, isBase = false,
+  } = opts;
+
+  const finalBarcode = barcode || (await generateUniqueBarcode(client, tenantId));
 
   await client.query(
     `INSERT INTO product_units
  (id, product_id, unit_id, quantity, min_quantity, barcode,
- cost, wholesale_price, retail_price, tenant_id, organization_id, conversion_factor)
- VALUES ($1,$2,$3,0,$4,$5,$6,$7,$8,$9,$10,$11)`,
+ cost, wholesale_price, retail_price, tenant_id, organization_id, conversion_factor, is_base)
+ VALUES ($1,$2,$3,0,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
     [
       uuid(),
       productId,
       unit.id,
       asMoney(minQuantity || 0),
-      barcode || null,
+      finalBarcode,
       asMoney(cost),
       asMoney(wholesale),
       asMoney(retail),
       tenantId,
       organizationId || null,
       factor,
+      Boolean(isBase),
     ]
   );
 
@@ -245,9 +252,9 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const id = uuid();
     await client.query(
       `INSERT INTO units
- (id, name, symbol, type, conversion_factor, is_base, is_active, tenant_id, organization_id)
- VALUES ($1,$2,$3,$4,$5,$6,true,$7,$8)`,
-      [id, unit.name, unit.symbol || unit.name, unit.type || 'count', unit.conversionFactor || 1, Boolean(unit.isBase), tenantId, orgId]
+ (id, name, symbol, type, is_active, tenant_id, organization_id)
+ VALUES ($1,$2,$3,$4,true,$5,$6)`,
+      [id, unit.name, unit.symbol || unit.name, unit.type || 'count', tenantId, orgId]
     );
     unitIds.set(unit.name, { ...unit, id });
   }
@@ -259,6 +266,13 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     throw err;
   }
   const baseUnitInfo = unitIds.get(baseUnit.name);
+
+  await client.query(
+    `INSERT INTO settings (tenant_id, key, value, created_at, updated_at)
+     VALUES ($1, 'default_unit_id', $2, NOW(), NOW())
+     ON CONFLICT (tenant_id, key) DO NOTHING`,
+    [tenantId, baseUnitInfo.id]
+  );
 
   const salesRepIds = new Map();
   for (const rep of dataset.salesReps) {
@@ -301,6 +315,7 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
       productId,
       unit: baseUnitInfo,
       factor: 1,
+      isBase: true,
       minQuantity: product.minStock,
       barcode: product.barcode,
       cost: product.cost,

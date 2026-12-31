@@ -249,9 +249,9 @@ router.post('/', requirePermission('inventory'), async (req, res) => {
       }
 
       if (quantity > 0) {
-        const baseUnitId = await baseUnitIdOf(client, tenantId);
+        const baseUnitId = await baseUnitIdOf(client, tenantId, product_id);
         if (!baseUnitId) {
-          throw httpError(409, 'no_base_unit', 'No base unit configured for this store');
+          throw httpError(409, 'no_base_unit', 'No base unit configured for this product');
         }
 
         await recordMovement(client, {
@@ -422,9 +422,9 @@ router.post('/:id/adjust', requirePermission('inventory'), async (req, res) => {
         );
       }
 
-      const baseUnitId = await baseUnitIdOf(client, tenantId);
+      const baseUnitId = await baseUnitIdOf(client, tenantId, batchRow.product_id);
       if (!baseUnitId) {
-        throw httpError(409, 'no_base_unit', 'No base unit configured for this store');
+        throw httpError(409, 'no_base_unit', 'No base unit configured for this product');
       }
 
       await recordMovement(client, {

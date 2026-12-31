@@ -175,15 +175,14 @@ async function loadUnitMeta(client, tenantId, items) {
     const res = await client.query(
       `SELECT pu.unit_id, pu.retail_price, pu.wholesale_price, pu.cost,
  pu.quantity,
- COALESCE(u.conversion_factor, pu.conversion_factor, 1) AS conversion_factor,
+ COALESCE(pu.conversion_factor, 1) AS conversion_factor,
  u.name AS unit_name,
  (
  SELECT bp.quantity
  FROM product_units bp
- JOIN units bu ON bu.id = bp.unit_id
  WHERE bp.tenant_id = pu.tenant_id
  AND bp.product_id = pu.product_id
- AND bu.is_base = TRUE
+ AND bp.is_base = TRUE
  LIMIT 1
  ) AS base_stock
  FROM product_units pu
@@ -193,7 +192,9 @@ async function loadUnitMeta(client, tenantId, items) {
     );
 
     const row = res.rows[0];
-    const factor = row ? Math.max(1, Number(row.conversion_factor) || 1) : 1;
+    const factor = row && Number(row.conversion_factor) > 0
+      ? Number(row.conversion_factor)
+      : 1;
     const hasBaseStock = row?.base_stock !== null && row?.base_stock !== undefined;
     const baseStock = row
       ? hasBaseStock
@@ -265,7 +266,7 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
     // تحقق المخزون الإلزامي (سياسة: لا رصيد سالب)
     // الرصيد الفعلي محسوب بوحدة الأساس، والطلب يُحوَّل إلى وحدة الأساس بمعامل الوحدة.
     {
-      const factor = Math.max(1, Number(meta.factor) || 1);
+      const factor = Number(meta.factor) > 0 ? Number(meta.factor) : 1;
       const baseStock = Math.max(0, Number(meta.base_stock) || 0);
       const requiredBase = quantity * factor;
 
@@ -291,7 +292,9 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
       price,
       discount: Number(item.discount ?? 0) || 0,
       cost: meta.cost || 0,
-      factor: Math.max(1, Number(meta.factor) || 1),
+      factor: Number(meta.factor) > 0 ? Number(meta.factor) : 1,
+      conversion_factor: Number(meta.factor) > 0 ? Number(meta.factor) : 1,
+      base_quantity: round(quantity * (Number(meta.factor) > 0 ? Number(meta.factor) : 1)),
     };
   });
 
@@ -861,8 +864,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         const itemResult = await client.query(
           `INSERT INTO sales_invoice_items
  (invoice_id, product_id, product_name, quantity, price, discount, total,
- unit_id, unit_name, tenant_id, organization_id)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
  RETURNING id`,
           [
             invoice.id,
@@ -876,6 +879,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
             item.unit_name,
             tenantId,
             user.organization_id || null,
+            item.conversion_factor,
+            item.base_quantity,
           ]
         );
         item.item_id = itemResult.rows[0].id;
@@ -883,7 +888,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     } else {
       const values = [];
       const placeholders = totals.items.map((item, i) => {
-        const base = i * 11;
+        const base = i * 13;
         values.push(
           invoice.id,
           item.product_id,
@@ -895,15 +900,17 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
           item.unit_id,
           item.unit_name,
           tenantId,
-          user.organization_id || null
+          user.organization_id || null,
+          item.conversion_factor,
+          item.base_quantity
         );
-        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`;
+        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13})`;
       });
 
       await client.query(
         `INSERT INTO sales_invoice_items
  (invoice_id, product_id, product_name, quantity, price, discount, total,
- unit_id, unit_name, tenant_id, organization_id)
+ unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity)
  VALUES${placeholders.join(',')}`,
         values
       );
@@ -1055,6 +1062,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
           price: money(item.price),
           discount: money(item.discount || 0),
           total: money(item.line_total),
+          conversion_factor: item.conversion_factor ?? null,
           base_quantity: item.base_quantity ?? null,
           batch_allocations: item.batch_allocations || [],
         })),

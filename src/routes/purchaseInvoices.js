@@ -21,7 +21,7 @@ const { requirePermission } = require('../middleware/permissions');
 const { recordMovement } = require('../services/inventorySync');
 const { notifyAdmins } = require('../services/notificationService');
 const { postTreasuryEntry, reverseTreasuryForSource, syncTreasuryToAmount } = require('../services/treasuryPosting');
-const { computeTotals, money, badRequest } = require('../utils/money');
+const { computeTotals, money, badRequest, round } = require('../utils/money');
 const { sendDbError } = require('../utils/dbErrorResponse');
 const { deriveInvoicePercentages } = require('../utils/invoicePercent');
 const { resolvePharmacyAccess } = require('../services/pharmacy/access');
@@ -128,7 +128,7 @@ async function loadUnitMeta(client, tenantId, items) {
     if (map.has(key)) continue;
 
     const res = await client.query(
-      `SELECT pu.cost, pu.retail_price, u.name AS unit_name
+      `SELECT pu.cost, pu.retail_price, pu.conversion_factor, u.name AS unit_name
  FROM product_units pu
  LEFT JOIN units u ON u.id = pu.unit_id
  WHERE pu.product_id = $1 AND pu.unit_id = $2 AND pu.tenant_id = $3`,
@@ -141,6 +141,9 @@ async function loadUnitMeta(client, tenantId, items) {
       unit_name: row?.unit_name || null,
       cost: row ? Number(row.cost) || 0 : 0,
       retail_price: row ? Number(row.retail_price) || 0 : 0,
+      factor: Number(row?.conversion_factor) > 0
+        ? Number(row.conversion_factor)
+        : 1,
     });
   }
 
@@ -189,6 +192,8 @@ function prepareItems(rawItems, unitMeta) {
       throw badRequest('invalid_item', 'تكلفة البند غير صالحة');
     }
 
+    const factor = Number(meta.factor) > 0 ? Number(meta.factor) : 1;
+
     return {
       product_id: item.product_id || null,
       product_name: item.product_name || null,
@@ -198,6 +203,9 @@ function prepareItems(rawItems, unitMeta) {
       price,
       discount: Number(item.discount ?? 0) || 0,
       cost: price,
+      factor,
+      conversion_factor: factor,
+      base_quantity: round(quantity * factor),
       batch_number:
         item.batch_number === undefined || item.batch_number === null
           ? null
@@ -504,8 +512,8 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
         const itemResult = await client.query(
           `INSERT INTO purchase_invoice_items
  (invoice_id, product_id, product_name, quantity, cost, discount, total,
- unit_id, unit_name, tenant_id, organization_id)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
  RETURNING id`,
           [
             invoice.id,
@@ -519,6 +527,8 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
             item.unit_name,
             tenantId,
             user.organization_id || null,
+            item.conversion_factor,
+            item.base_quantity,
           ]
         );
         item.item_id = itemResult.rows[0].id;
@@ -527,7 +537,7 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
       // Store behavior remains one bulk insert.
       const values = [];
       const placeholders = totals.items.map((item, i) => {
-        const base = i * 11;
+        const base = i * 13;
         values.push(
           invoice.id,
           item.product_id,
@@ -539,15 +549,17 @@ router.post('/rls', optionalAuth, requirePermission('purchases'), idempotencyMid
           item.unit_id,
           item.unit_name,
           tenantId,
-          user.organization_id || null
+          user.organization_id || null,
+          item.conversion_factor,
+          item.base_quantity
         );
-        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11})`;
+        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13})`;
       });
 
       await client.query(
         `INSERT INTO purchase_invoice_items
  (invoice_id, product_id, product_name, quantity, cost, discount, total,
- unit_id, unit_name, tenant_id, organization_id)
+ unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity)
  VALUES${placeholders.join(',')}`,
         values
       );

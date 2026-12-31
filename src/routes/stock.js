@@ -54,7 +54,7 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
  COALESCE(pu.retail_price, 0) AS price,
  COALESCE(pu.wholesale_price, 0) AS wholesale_price,
  pu.barcode AS barcode,
- COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor,
+ COALESCE(pu.conversion_factor, 1) AS conversion_factor,
  floor(COALESCE(s.quantity, 0)) AS available
  FROM stock s
  LEFT JOIN products p ON p.id = s.product_id
@@ -89,7 +89,7 @@ router.get('/rls/detailed', optionalAuth, async (req, res) => {
  p.name AS product_name,
  u.name AS unit_name,
  u.symbol AS unit_symbol,
- COALESCE(pu.conversion_factor, u.conversion_factor, 1) AS conversion_factor
+ COALESCE(pu.conversion_factor, 1) AS conversion_factor
  FROM stock s
  LEFT JOIN products p ON p.id = s.product_id
  LEFT JOIN units u ON u.id = s.unit_id
@@ -151,7 +151,7 @@ router.get('/rls/product/:productId', optionalAuth, async (req, res) => {
  COALESCE(s.quantity, pu.quantity, 0) AS quantity,
  COALESCE(s.min_quantity, pu.min_quantity, 0) AS min_quantity,
  pu.barcode, pu.cost, pu.wholesale_price, pu.retail_price,
- pu.conversion_factor, u.is_base,
+ pu.conversion_factor, pu.is_base,
  u.name AS unit_name, u.symbol AS unit_symbol,
  p.name AS product_name
  FROM product_units pu
@@ -160,7 +160,7 @@ router.get('/rls/product/:productId', optionalAuth, async (req, res) => {
  LEFT JOIN units u ON u.id = pu.unit_id
  LEFT JOIN products p ON p.id = pu.product_id
  WHERE pu.product_id = $1
- ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at`,
+ ORDER BY pu.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at`,
       [req.params.productId]
     );
     res.json({ ok: true, count: result.rows.length, data: result.rows });
@@ -282,8 +282,11 @@ router.post('/rls/verify-balance', optionalAuth, async (req, res) => {
         user,
         `SELECT s.product_id, s.unit_id, s.quantity
  FROM stock s
- JOIN units u ON u.id = s.unit_id
- WHERE s.tenant_id = $1 AND u.is_base = true`,
+ JOIN product_units pu
+ ON pu.product_id = s.product_id
+ AND pu.unit_id = s.unit_id
+ AND pu.tenant_id = s.tenant_id
+ WHERE s.tenant_id = $1 AND pu.is_base = true`,
         [tenantId]
       ),
       queryAsUser(

@@ -102,8 +102,8 @@ const MEDICINE_SELECT = `
          'retail_price', pu.retail_price::float8,
          'wholesale_price', pu.wholesale_price::float8,
          'conversion_factor', pu.conversion_factor::float8,
-         'is_base', u.is_base
-       ) ORDER BY u.is_base DESC, pu.created_at
+         'is_base', pu.is_base
+       ) ORDER BY pu.is_base DESC, pu.created_at
      )
        FROM product_units pu
        LEFT JOIN units u ON u.id = pu.unit_id

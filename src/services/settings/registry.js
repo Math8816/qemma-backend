@@ -240,6 +240,15 @@ const TENANT_PREFS = {
     error: 'invalid_country',
     consumers: ['store currency', 'trial demo data', 'admin store settings'],
   },
+  default_unit_id: {
+    type: 'string',
+    default: '',
+    check: (v) =>
+      v === '' ||
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(v)),
+    error: 'invalid_default_unit_id',
+    consumers: ['new product base unit'],
+  },
   role_permissions: {
     type: 'object',
     default: {},

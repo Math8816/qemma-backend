@@ -47,7 +47,7 @@ async function recordMovement(client, params) {
   }
 
   // ═══ وحدة الأساس + معامل التحويل ═══
-  const baseUnitId = await baseUnitIdOf(client, tenantId);
+  const baseUnitId = await baseUnitIdOf(client, tenantId, productId);
   if (!baseUnitId) throw noBaseUnit();
 
   const conversionFactor = await factorOf(client, productId, unitId);
@@ -124,7 +124,7 @@ async function recordMovement(client, params) {
   // ═══ تحديث كل وحدات المنتج بقيم مشتقّة من رصيد الأساس ═══
   const unitRows = await client.query(
     `SELECT pu.unit_id,
- GREATEST(COALESCE(pu.conversion_factor, u.conversion_factor, 1), 0.0001) AS factor
+ GREATEST(COALESCE(pu.conversion_factor, 1), 0.0001) AS factor
  FROM product_units pu
  JOIN units u ON u.id = pu.unit_id
  WHERE pu.tenant_id = $1 AND pu.product_id = $2`,
@@ -152,8 +152,8 @@ async function recordMovement(client, params) {
   // ═══ ضمان وجود صفّي الأساس ═══
   await client.query(
     `INSERT INTO product_units
- (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity, conversion_factor)
- SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 0, 1
+ (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity, conversion_factor, is_base)
+ SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 0, 1, true
  WHERE NOT EXISTS (
  SELECT 1 FROM product_units
  WHERE tenant_id = $1 AND product_id = $3 AND unit_id = $4

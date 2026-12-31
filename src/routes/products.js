@@ -4,7 +4,9 @@
 // ═══════════════════════════════════════════════
 
 const express = require('express');
-const { queryAsUser } = require('../db-rls');
+const { queryAsUser, withRlsTransaction } = require('../db-rls');
+const { getSettings } = require('../services/settings/settingsService');
+const { generateUniqueBarcode } = require('../helpers/barcode');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 
@@ -55,11 +57,11 @@ router.get('/rls/list', optionalAuth, async (req, res) => {
  'wholesale_price', pu.wholesale_price,
  'retail_price', pu.retail_price,
  'conversion_factor', pu.conversion_factor,
- 'is_base', u.is_base,
+ 'is_base', pu.is_base,
  'unit_name', u.name,
  'unit_symbol', u.symbol
  )
- ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
+ ORDER BY pu.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
  )
  FROM product_units pu
  LEFT JOIN units u ON u.id = pu.unit_id
@@ -131,11 +133,11 @@ router.get('/rls/:id', optionalAuth, async (req, res) => {
  'wholesale_price', pu.wholesale_price,
  'retail_price', pu.retail_price,
  'conversion_factor', pu.conversion_factor,
- 'is_base', u.is_base,
+ 'is_base', pu.is_base,
  'unit_name', u.name,
  'unit_symbol', u.symbol
  )
- ORDER BY u.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
+ ORDER BY pu.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at
  )
  FROM product_units pu
  LEFT JOIN units u ON u.id = pu.unit_id
@@ -172,6 +174,7 @@ router.post('/rls', optionalAuth, async (req, res) => {
     }
 
     const { name, category_id, company_id } = req.body;
+    let { unit_id } = req.body;
 
     if (!name || name.trim() === '') {
       return res.status(400).json({ ok: false, error: 'name is required' });
@@ -184,23 +187,68 @@ router.post('/rls', optionalAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'tenant_id required in token' });
     }
 
-    const result = await queryAsUser(
-      user,
-      `INSERT INTO products (name, category_id, company_id, tenant_id, organization_id)
+    if (!unit_id) {
+      const { settings } = await getSettings('tenant', { tenantId });
+      unit_id = settings.default_unit_id || null;
+    }
+
+    if (!unit_id) {
+      return res.status(400).json({
+        ok: false,
+        error: 'default_unit_required',
+        message: 'لم يتم تحديد وحدة أساس افتراضية للمنتجات الجديدة. اضبطها من شاشة قوالب الوحدات.',
+      });
+    }
+
+    const result = await withRlsTransaction(user, async (client) => {
+      const unitResult = await client.query(
+        `SELECT id FROM units
+ WHERE id = $1 AND tenant_id = $2 AND is_active = true
+ LIMIT 1`,
+        [unit_id, tenantId]
+      );
+      if (unitResult.rows.length === 0) {
+        const err = new Error('base_unit_not_found');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const productResult = await client.query(
+        `INSERT INTO products (name, category_id, company_id, tenant_id, organization_id)
  VALUES ($1, $2, $3, $4, $5)
  RETURNING *`,
-      [name.trim(), category_id || null, company_id || null, tenantId, organizationId]
-    );
+        [name.trim(), category_id || null, company_id || null, tenantId, organizationId]
+      );
+
+      const product = productResult.rows[0];
+      const baseBarcode = await generateUniqueBarcode(client, tenantId);
+      await client.query(
+        `INSERT INTO product_units
+ (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity,
+  barcode, conversion_factor, is_base)
+ VALUES ($1, $2, $3, $4, 0, 0, $5, 1, true)`,
+        [tenantId, organizationId, product.id, unit_id, baseBarcode]
+      );
+
+      return product;
+    });
 
     await req.audit({
       action: 'create',
       tableName: 'products',
-      recordId: result.rows[0].id,
-      newData: result.rows[0],
+      recordId: result.id,
+      newData: result,
     });
 
-    res.status(201).json({ ok: true, data: result.rows[0] });
+    res.status(201).json({ ok: true, data: result });
   } catch (err) {
+    if (err.statusCode === 400 && err.message === 'base_unit_not_found') {
+      return res.status(400).json({
+        ok: false,
+        error: 'base_unit_not_found',
+        message: 'وحدة الأساس المختارة غير موجودة أو غير نشطة',
+      });
+    }
     console.error('POST /products/rls error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
@@ -252,6 +300,143 @@ router.put('/rls/:id', optionalAuth, async (req, res) => {
     res.json({ ok: true, data: result.rows[0] });
   } catch (err) {
     console.error('PUT /products/rls error:', err.message);
+    res.status(500).json({ ok: false, error: 'internal_server_error' });
+  }
+});
+
+// ═══════════════════════════════════════════════
+//  PUT /api/products/rls/:id/base-unit
+//  Change the product base unit only before stock/transactions.
+//  All conversion factors are rescaled relative to the new base.
+// ═══════════════════════════════════════════════
+router.put('/rls/:id/base-unit', optionalAuth, async (req, res) => {
+  try {
+    const user = req.user;
+    if (!user || !user.sub) {
+      return res.status(401).json({ ok: false, error: 'Authentication required' });
+    }
+
+    const productId = req.params.id;
+    const targetUnitId = req.body?.unit_id;
+    if (!targetUnitId) {
+      return res.status(400).json({ ok: false, error: 'unit_required' });
+    }
+
+    const result = await withRlsTransaction(user, async (client) => {
+      const productResult = await client.query(
+        `SELECT id, name FROM products WHERE id = $1 AND tenant_id = $2`,
+        [productId, user.tenant_id]
+      );
+      if (productResult.rows.length === 0) {
+        const err = new Error('المنتج غير موجود');
+        err.statusCode = 404;
+        err.code = 'product_not_found';
+        throw err;
+      }
+
+      const targetResult = await client.query(
+        `SELECT id, unit_id, conversion_factor, is_base
+ FROM product_units
+ WHERE product_id = $1 AND unit_id = $2 AND tenant_id = $3
+ FOR UPDATE`,
+        [productId, targetUnitId, user.tenant_id]
+      );
+      if (targetResult.rows.length === 0) {
+        const err = new Error('وحدة الأساس المختارة غير موجودة لهذا المنتج');
+        err.statusCode = 400;
+        err.code = 'base_unit_not_found';
+        throw err;
+      }
+      if (targetResult.rows[0].is_base) {
+        return { changed: false, unit_id: targetUnitId };
+      }
+
+      const oldBaseResult = await client.query(
+        `SELECT id FROM product_units
+ WHERE product_id = $1 AND tenant_id = $2 AND is_base = true
+ FOR UPDATE`,
+        [productId, user.tenant_id]
+      );
+      if (oldBaseResult.rows.length === 0) {
+        const err = new Error('لا توجد وحدة أساس للمنتج');
+        err.statusCode = 409;
+        err.code = 'no_base_unit';
+        throw err;
+      }
+
+      const logResult = await client.query(
+        `SELECT 1 FROM inventory_log
+ WHERE tenant_id = $1 AND product_id = $2 LIMIT 1`,
+        [user.tenant_id, productId]
+      );
+      const stockResult = await client.query(
+        `SELECT 1 FROM stock
+ WHERE tenant_id = $1 AND product_id = $2 AND COALESCE(quantity, 0) <> 0 LIMIT 1`,
+        [user.tenant_id, productId]
+      );
+      const qtyResult = await client.query(
+        `SELECT 1 FROM product_units
+ WHERE tenant_id = $1 AND product_id = $2 AND COALESCE(quantity, 0) <> 0 LIMIT 1`,
+        [user.tenant_id, productId]
+      );
+      if (
+        logResult.rows.length > 0 ||
+        stockResult.rows.length > 0 ||
+        qtyResult.rows.length > 0
+      ) {
+        const err = new Error('لا يمكن تغيير وحدة الأساس بعد وجود مخزون أو حركات');
+        err.statusCode = 409;
+        err.code = 'base_unit_locked';
+        throw err;
+      }
+
+      const factorNew = Number(targetResult.rows[0].conversion_factor) > 0
+        ? Number(targetResult.rows[0].conversion_factor)
+        : 1;
+
+      await client.query(`SET LOCAL app.allow_base_swap = 'on'`);
+
+      await client.query(
+        `UPDATE product_units
+ SET is_base = false, updated_at = NOW()
+ WHERE product_id = $1 AND tenant_id = $2 AND is_base = true`,
+        [productId, user.tenant_id]
+      );
+
+      await client.query(
+        `UPDATE product_units
+ SET conversion_factor = CASE WHEN unit_id = $3 THEN 1 ELSE conversion_factor / $4 END,
+ quantity = 0,
+ is_base = (unit_id = $3),
+ updated_at = NOW()
+ WHERE product_id = $1 AND tenant_id = $2`,
+        [productId, user.tenant_id, targetUnitId, factorNew]
+      );
+
+      return {
+        changed: true,
+        unit_id: targetUnitId,
+        conversion_factor: factorNew,
+      };
+    });
+
+    await req.audit({
+      action: 'update',
+      tableName: 'product_units',
+      recordId: productId,
+      newData: result,
+    });
+
+    res.json({ ok: true, data: result });
+  } catch (err) {
+    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+      return res.status(err.statusCode).json({
+        ok: false,
+        error: err.code || 'business_error',
+        message: err.message,
+      });
+    }
+    console.error('PUT /products/rls/:id/base-unit error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });

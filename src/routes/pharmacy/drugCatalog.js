@@ -5,6 +5,8 @@
 
 const express = require('express');
 const { queryAsUser, withRlsTransaction } = require('../../db-rls');
+const { getSettings } = require('../../services/settings/settingsService');
+const { generateUniqueBarcode } = require('../../helpers/barcode');
 const { requirePermission } = require('../../middleware/permissions');
 
 const router = express.Router();
@@ -220,24 +222,29 @@ router.post('/:catalogId/add', requirePermission('products'), async (req, res) =
         }
       }
 
-      let baseUnit = null;
-      const baseUnitResult = await client.query(
-        `SELECT id, name, symbol, conversion_factor
-           FROM public.units
-          WHERE tenant_id = $1 AND is_active = true AND is_base = true
-          ORDER BY created_at
-          LIMIT 1`,
-        [tenantId]
-      );
-      baseUnit = baseUnitResult.rows[0] || null;
-
-      const createUnit = body.create_unit !== false;
-      if (createUnit && !baseUnit) {
+      let unitId = textOrNull(body.unit_id);
+      if (!unitId) {
+        const { settings } = await getSettings('tenant', { tenantId });
+        unitId = settings.default_unit_id || null;
+      }
+      if (!unitId) {
         throw httpError(
-          409,
+          400,
           'base_unit_required',
-          'Add a base unit for this tenant before adding catalog items'
+          'No default base unit is configured for new products'
         );
+      }
+
+      const baseUnitResult = await client.query(
+        `SELECT id, name, symbol
+           FROM public.units
+          WHERE id = $1 AND tenant_id = $2 AND is_active = true
+          LIMIT 1`,
+        [unitId, tenantId]
+      );
+      const baseUnit = baseUnitResult.rows[0] || null;
+      if (!baseUnit) {
+        throw httpError(400, 'base_unit_not_found', 'The selected base unit was not found');
       }
 
       const arabicName = textOrNull(body.arabic_name) || textOrNull(catalog.arabic);
@@ -332,28 +339,26 @@ router.post('/:catalogId/add', requirePermission('products'), async (req, res) =
         );
       }
 
-      let productUnit = null;
-      if (createUnit && baseUnit) {
-        const productUnitResult = await client.query(
-          `INSERT INTO public.product_units
-             (product_id, unit_id, quantity, min_quantity, barcode, cost,
-              wholesale_price, retail_price, tenant_id, organization_id, conversion_factor)
-           VALUES ($1, $2, 0, $3, $4, $5, $6, $7, $8, $9, 1)
-           RETURNING id, product_id, unit_id, barcode, cost, wholesale_price, retail_price, conversion_factor`,
-          [
-            product.id,
-            baseUnit.id,
-            numberOrZero(body.min_quantity, 'min_quantity'),
-            validBarcode,
-            numberOrZero(body.cost, 'cost'),
-            numberOrZero(body.wholesale_price, 'wholesale_price'),
-            numberOrZero(body.retail_price, 'retail_price'),
-            tenantId,
-            organizationId,
-          ]
-        );
-        productUnit = productUnitResult.rows[0];
-      }
+      const productUnitBarcode = validBarcode || (await generateUniqueBarcode(client, tenantId));
+      const productUnitResult = await client.query(
+        `INSERT INTO public.product_units
+           (product_id, unit_id, quantity, min_quantity, barcode, cost,
+            wholesale_price, retail_price, tenant_id, organization_id, conversion_factor, is_base)
+         VALUES ($1, $2, 0, $3, $4, $5, $6, $7, $8, $9, 1, true)
+         RETURNING id, product_id, unit_id, barcode, cost, wholesale_price, retail_price, conversion_factor, is_base`,
+        [
+          product.id,
+          baseUnit.id,
+          numberOrZero(body.min_quantity, 'min_quantity'),
+          productUnitBarcode,
+          numberOrZero(body.cost, 'cost'),
+          numberOrZero(body.wholesale_price, 'wholesale_price'),
+          numberOrZero(body.retail_price, 'retail_price'),
+          tenantId,
+          organizationId,
+        ]
+      );
+      const productUnit = productUnitResult.rows[0];
 
       return {
         product,

@@ -446,8 +446,7 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
  ON pu.product_id = s.product_id
  AND pu.unit_id = s.unit_id
  AND pu.tenant_id = s.tenant_id
- JOIN units u ON u.id = s.unit_id
- WHERE s.tenant_id = $1 AND u.is_base = TRUE`,
+ WHERE s.tenant_id = $1 AND pu.is_base = TRUE`,
       [tenantId]
     );
     const inventoryValue = Number(inventoryRes.rows[0]?.value) || 0;
