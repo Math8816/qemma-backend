@@ -9,6 +9,7 @@ const pool = require('../db');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const { getGrossProfitRange } = require('../services/profitReporting');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -66,15 +67,24 @@ async function calculatePeriodSnapshot(user, tenantId, startDate, endDate) {
   });
 
   const closingBalance = openingBalance + (periodDebit - periodCredit);
-  const totalProfit = totalSales - totalPurchases - totalExpenses;
+  const gross = await getGrossProfitRange(
+    user,
+    tenantId,
+    startDate,
+    endDate
+  );
+  const grossProfit = gross.grossProfit;
+  const totalProfit = grossProfit - totalExpenses;
 
   return {
     opening_balance: openingBalance,
     closing_balance: closingBalance,
-    total_sales: totalSales,
+    total_sales: gross.grossSales,
     total_purchases: totalPurchases,
-    total_returns: totalReturns,
+    total_returns: gross.salesReturns,
     total_expenses: totalExpenses,
+    total_cogs: gross.netCogs,
+    gross_profit: grossProfit,
     total_profit: totalProfit,
     total_entries: periodRes.rows.length,
     invoices_count: invoicesCount,

@@ -295,9 +295,10 @@ async function populateTrialDemoData(client, { tenantId, organizationId = null, 
     const companyId = companyIds.get(product.company) || null;
 
     await client.query(
-      `INSERT INTO products (id, name, category_id, company_id, tenant_id, organization_id)
- VALUES ($1,$2,$3,$4,$5,$6)`,
-      [productId, product.name, categoryId, companyId, tenantId, orgId]
+      `INSERT INTO products
+ (id, name, category_id, company_id, tenant_id, organization_id, weighted_avg_cost)
+ VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [productId, product.name, categoryId, companyId, tenantId, orgId, asMoney(product.cost)]
     );
 
     const productInfo = {

@@ -179,6 +179,7 @@ router.post('/:catalogId/add', requirePermission('products'), async (req, res) =
     if (!tenantId) return res.status(400).json({ ok: false, error: 'tenant_required' });
 
     const body = req.body || {};
+    const baseCost = numberOrZero(body.cost, 'cost');
     const categoryId = textOrNull(body.category_id);
     if (categoryId && !UUID_RE.test(categoryId)) {
       return res.status(400).json({ ok: false, error: 'invalid_category_id' });
@@ -299,10 +300,11 @@ router.post('/:catalogId/add', requirePermission('products'), async (req, res) =
       }
 
       const productsResult = await client.query(
-        `INSERT INTO public.products (name, category_id, company_id, tenant_id, organization_id)
-         VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO public.products
+           (name, category_id, company_id, tenant_id, organization_id, weighted_avg_cost)
+         VALUES ($1, $2, $3, $4, $5, $6)
          RETURNING id, name, category_id, company_id`,
-        [productName, categoryId, companyId, tenantId, organizationId]
+        [productName, categoryId, companyId, tenantId, organizationId, baseCost]
       );
       const product = productsResult.rows[0];
 
@@ -351,7 +353,7 @@ router.post('/:catalogId/add', requirePermission('products'), async (req, res) =
           baseUnit.id,
           numberOrZero(body.min_quantity, 'min_quantity'),
           productUnitBarcode,
-          numberOrZero(body.cost, 'cost'),
+          baseCost,
           numberOrZero(body.wholesale_price, 'wholesale_price'),
           numberOrZero(body.retail_price, 'retail_price'),
           tenantId,

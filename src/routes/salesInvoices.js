@@ -21,6 +21,13 @@ const { queryAsUser } = require('../db-rls');
 const { optionalAuth, JWT_SECRET } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { recordMovement } = require('../services/inventorySync');
+const {
+  applyInventoryCostMovement,
+  costRound,
+} = require('../services/inventoryCosting');
+const { lockInventoryTenant } = require('../services/inventoryLock');
+const { assertPeriodOpen } = require('../services/accountingPeriodLock');
+const { reverseLedgerEntriesForAccount } = require('../services/ledgerReversal');
 const { idempotencyMiddleware } = require('../middleware/idempotency');
 const { requirePermission } = require('../middleware/permissions');
 const { notifyAdmins } = require('../services/notificationService');
@@ -176,6 +183,7 @@ async function loadUnitMeta(client, tenantId, items) {
       `SELECT pu.unit_id, pu.retail_price, pu.wholesale_price, pu.cost,
  pu.quantity,
  COALESCE(pu.conversion_factor, 1) AS conversion_factor,
+ COALESCE(p.weighted_avg_cost, 0) AS weighted_avg_cost,
  u.name AS unit_name,
  (
  SELECT bp.quantity
@@ -187,6 +195,7 @@ async function loadUnitMeta(client, tenantId, items) {
  ) AS base_stock
  FROM product_units pu
  LEFT JOIN units u ON u.id = pu.unit_id
+ LEFT JOIN products p ON p.id = pu.product_id AND p.tenant_id = pu.tenant_id
  WHERE pu.product_id = $1 AND pu.unit_id = $2 AND pu.tenant_id = $3`,
       [item.product_id, item.unit_id, tenantId]
     );
@@ -207,6 +216,7 @@ async function loadUnitMeta(client, tenantId, items) {
       retail_price: row ? Number(row.retail_price) || 0 : 0,
       wholesale_price: row ? Number(row.wholesale_price) || 0 : 0,
       cost: row ? Number(row.cost) || 0 : 0,
+      weighted_avg_cost: row ? Number(row.weighted_avg_cost) || 0 : 0,
       base_stock: baseStock,
       factor,
     });
@@ -283,6 +293,12 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
       productDemands.set(item.product_id, demand);
     }
 
+    const factor = Number(meta.factor) > 0 ? Number(meta.factor) : 1;
+    const weightedAvgCost = Number(meta.weighted_avg_cost) || 0;
+    const legacyBaseCost =
+      Number(meta.cost) > 0 ? Number(meta.cost) / Math.max(factor, 0.0001) : 0;
+    const baseUnitCost = weightedAvgCost > 0 ? weightedAvgCost : legacyBaseCost;
+
     return {
       product_id: item.product_id || null,
       product_name: item.product_name || null,
@@ -291,10 +307,12 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
       quantity,
       price,
       discount: Number(item.discount ?? 0) || 0,
-      cost: meta.cost || 0,
-      factor: Number(meta.factor) > 0 ? Number(meta.factor) : 1,
-      conversion_factor: Number(meta.factor) > 0 ? Number(meta.factor) : 1,
-      base_quantity: round(quantity * (Number(meta.factor) > 0 ? Number(meta.factor) : 1)),
+      cost: costRound(baseUnitCost * factor),
+      base_unit_cost: costRound(baseUnitCost),
+      cost_total: money(baseUnitCost * quantity * factor),
+      factor,
+      conversion_factor: factor,
+      base_quantity: round(quantity * factor),
     };
   });
 
@@ -327,6 +345,12 @@ function prepareItems(rawItems, unitMeta, { priceType = 'retail' } = {}) {
 // إعادة بناء رصيد العميل من الـ ledger
 // ───────────────────────────────────────────────
 async function refreshCustomerBalance(client, tenantId, customerId) {
+  await client.query(
+    `SELECT id FROM customers
+      WHERE id = $1 AND tenant_id = $2
+      FOR UPDATE`,
+    [customerId, tenantId]
+  );
   await client.query(
     `UPDATE customers c
  SET balance = COALESCE(
@@ -458,6 +482,22 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
 
   for (const item of items) {
     if (!item.product_id || !item.unit_id) continue;
+
+    const factor =
+      Number(item.conversion_factor) > 0 ? Number(item.conversion_factor) : 1;
+    const baseUnitCost =
+      Number(item.base_unit_cost) > 0
+        ? Number(item.base_unit_cost)
+        : Number(item.cost || 0) / factor;
+
+    await applyInventoryCostMovement({
+      client,
+      tenantId,
+      productId: item.product_id,
+      baseQuantityDelta: Math.abs(Number(item.quantity || 0)) * factor,
+      baseUnitCost,
+    });
+
     await recordMovement(client, {
       tenantId,
       organizationId: user.organization_id || null,
@@ -470,6 +510,7 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
       referenceId: invoice.id,
       referenceNumber: `${invoice.invoice_number}-REVERSE`,
       unitCost: Number(item.cost || 0),
+      baseUnitCost,
       createdBy: user.sub,
       createdByName: user.email,
       date: todayLocal(),
@@ -498,12 +539,13 @@ async function reverseInvoiceEffects(client, user, invoice, items, reason) {
   }
 
   if (invoice.customer_id) {
-    await client.query(
-      `DELETE FROM ledger_entries
- WHERE tenant_id = $1 AND reference_id = $2 AND account_id = $3
- AND account_type = 'customer' AND entry_type IN ('invoice', 'payment')`,
-      [tenantId, invoice.id, invoice.customer_id]
-    );
+    await reverseLedgerEntriesForAccount(client, {
+      tenantId,
+      accountId: invoice.customer_id,
+      accountType: 'customer',
+      referenceId: invoice.id,
+      reason: reason || 'إلغاء الفاتورة',
+    });
     await refreshCustomerBalance(client, tenantId, invoice.customer_id);
   }
 }
@@ -740,6 +782,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     const {
       invoice_number,
       customer_id, customer_name, customer_phone, sales_rep_id,
+      employee_id: requestedEmployeeId,
       price_type = 'retail',
       paid = 0,
       cash_received = null,
@@ -751,6 +794,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
 
     requireUuid(customer_id, 'customer_id');
     requireUuid(sales_rep_id, 'sales_rep_id');
+    requireUuid(requestedEmployeeId, 'employee_id');
 
     if (!invoice_number) {
       return res.status(400).json({ ok: false, error: 'invoice_number_required' });
@@ -759,12 +803,30 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
+    await assertPeriodOpen(client, tenantId, saleDate);
 
-    // 0) اسم الموظف (داخل الجلسة)
+    // 0) الموظف الأصلي (يُقبل فقط إن كان عضوًا نشطًا في نفس المحل)
+    let employeeId = user.sub;
     let employeeName = user.email || null;
     if (user.sub) {
-      const empRes = await client.query(`SELECT full_name FROM users WHERE id = $1`, [user.sub]);
+      const empRes = await client.query(
+        `SELECT full_name FROM users WHERE id = $1 AND tenant_id = $2`,
+        [user.sub, tenantId]
+      );
       employeeName = empRes.rows[0]?.full_name || employeeName;
+    }
+    if (requestedEmployeeId && requestedEmployeeId !== user.sub) {
+      const requested = await client.query(
+        `SELECT id, full_name FROM users
+          WHERE id = $1 AND tenant_id = $2 AND is_active = true`,
+        [requestedEmployeeId, tenantId]
+      );
+      if (requested.rows[0]) {
+        employeeId = requested.rows[0].id;
+        employeeName =
+          requested.rows[0].full_name || employeeName;
+      }
     }
 
     // 1) بيانات الوحدات + البنود
@@ -815,7 +877,13 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
 
     // 4) profit / cost_total
     const costTotal = money(
-      items.reduce((sum, item) => sum + item.cost * item.quantity, 0)
+      totals.items.reduce(
+        (sum, item) =>
+          sum +
+          (Number(item.cost_total) ||
+            (Number(item.cost) || 0) * (Number(item.quantity) || 0)),
+        0
+      )
     );
     const profit = money(totals.total - totals.tax_amount - costTotal);
     const invoicePercentages = deriveInvoicePercentages(totals);
@@ -828,8 +896,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
  sales_rep_id, employee_id, employee_name, price_type, previous_balance,
  subtotal, discount, tax, total, paid, remaining,
  discount_percent, tax_percent,
- date, notes, tenant_id, organization_id)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)
+ date, notes, tenant_id, organization_id, cost_total, profit)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
  RETURNING *`,
       [
         invoice_number,
@@ -837,7 +905,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         customer_name || null,
         customer_phone || null,
         sales_rep_id || null,
-        user.sub,
+        employeeId,
         employeeName,
         price_type || 'retail',
         money(previousBalance),
@@ -853,6 +921,8 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         notes || null,
         tenantId,
         user.organization_id || null,
+        costTotal,
+        profit,
       ]
     );
     const invoice = invResult.rows[0];
@@ -864,8 +934,9 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         const itemResult = await client.query(
           `INSERT INTO sales_invoice_items
  (invoice_id, product_id, product_name, quantity, price, discount, total,
- unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+ unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity,
+ cost, base_unit_cost, cost_total)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
  RETURNING id`,
           [
             invoice.id,
@@ -881,6 +952,9 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
             user.organization_id || null,
             item.conversion_factor,
             item.base_quantity,
+            item.cost,
+            item.base_unit_cost,
+            item.cost_total,
           ]
         );
         item.item_id = itemResult.rows[0].id;
@@ -888,7 +962,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
     } else {
       const values = [];
       const placeholders = totals.items.map((item, i) => {
-        const base = i * 13;
+        const base = i * 16;
         values.push(
           invoice.id,
           item.product_id,
@@ -902,15 +976,19 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
           tenantId,
           user.organization_id || null,
           item.conversion_factor,
-          item.base_quantity
+          item.base_quantity,
+          item.cost,
+          item.base_unit_cost,
+          item.cost_total
         );
-        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13})`;
+        return `($${base + 1},$${base + 2},$${base + 3},$${base + 4},$${base + 5},$${base + 6},$${base + 7},$${base + 8},$${base + 9},$${base + 10},$${base + 11},$${base + 12},$${base + 13},$${base + 14},$${base + 15},$${base + 16})`;
       });
 
       await client.query(
         `INSERT INTO sales_invoice_items
  (invoice_id, product_id, product_name, quantity, price, discount, total,
- unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity)
+ unit_id, unit_name, tenant_id, organization_id, conversion_factor, base_quantity,
+ cost, base_unit_cost, cost_total)
  VALUES${placeholders.join(',')}`,
         values
       );
@@ -958,6 +1036,7 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         referenceId: invoice.id,
         referenceNumber: invoice_number,
         unitCost: item.cost,
+        baseUnitCost: item.base_unit_cost,
         createdBy: user.sub,
         createdByName: user.email,
         date: saleDate,
@@ -974,13 +1053,17 @@ router.post('/rls', optionalAuth, requirePermission('sales'), idempotencyMiddlew
         `INSERT INTO ledger_entries
  (tenant_id, organization_id, account_id, account_type,
  entry_type, reference_id, reference_number,
- debit, credit, description, entry_date, metadata)
- VALUES ($1,$2,$3,'customer','invoice',$4,$5,$6,0,$7,$8,$9)`,
+ debit, credit, description, entry_date, metadata,
+ tax_amount, tax_rate, subtotal)
+ VALUES ($1,$2,$3,'customer','invoice',$4,$5,$6,0,$7,$8,$9,$10,$11,$12)`,
         [
           tenantId, user.organization_id || null,
           customer_id, invoice.id, invoice_number,
           totals.total, `فاتورة مبيعات${invoice_number}`,
           pickDate(date), JSON.stringify({ invoice_number }),
+          totals.tax_amount,
+          invoicePercentages.tax_percent,
+          money(totals.total - totals.tax_amount),
         ]
       );
     }
@@ -1150,6 +1233,7 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
 
     const curRes = await client.query(
       `SELECT * FROM sales_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
@@ -1161,6 +1245,13 @@ router.put('/rls/:id', optionalAuth, requirePermission('sales'), async (req, res
     }
     const current = curRes.rows[0];
     let balanceAfter = null;
+
+    if (updates.paid !== undefined) {
+      await assertPeriodOpen(client, tenantId, todayLocal());
+    }
+    if (updates.status === 'cancelled') {
+      await assertPeriodOpen(client, tenantId, current.date);
+    }
 
     // ─── paid ───
     if (updates.paid !== undefined) {
@@ -1334,6 +1425,7 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await assertPeriodOpen(client, tenantId, pickDate(req.body.date));
 
     const curRes = await client.query(
       `SELECT * FROM sales_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
@@ -1439,90 +1531,8 @@ router.post('/rls/:id/payments', optionalAuth, requirePermission('sales'), async
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /sales-invoices/rls/:id/payments error:', err.message);
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  } finally {
-    client.release();
-  }
-});
-
-// ═══════════════════════════════════════════════
-//  DELETE /api/sales-invoices/rls/:id
-//  عكس كامل (مخزون + ledger) ثم حذف — ذرّي
-// ═══════════════════════════════════════════════
-router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (req, res) => {
-  const client = await pool.connect();
-  try {
-    const user = req.user;
-    if (!user || !user.sub) {
-      return res.status(401).json({ ok: false, error: 'Authentication required' });
-    }
-    const tenantId = user.tenant_id;
-
-    await client.query('BEGIN');
-    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
-    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
-
-    const curRes = await client.query(
-      `SELECT * FROM sales_invoices WHERE id = $1 AND tenant_id = $2 FOR UPDATE`,
-      [req.params.id, tenantId]
-    );
-    if (curRes.rows.length === 0) {
-      await client.query('ROLLBACK');
-      return res.status(404).json({ ok: false, error: 'invoice_not_found' });
-    }
-    const current = curRes.rows[0];
-
-    const itemsRes = await client.query(
-      `SELECT * FROM sales_invoice_items WHERE invoice_id = $1`,
-      [current.id]
-    );
-
-    // عكس الأثر (إن لم تكن ملغاة أصلًا)
-    if (current.status !== 'cancelled') {
-      await reverseInvoiceEffects(
-        client, user, current, itemsRes.rows,
-        `حذف الفاتورة${current.invoice_number}`
-      );
-    } else if (current.customer_id) {
-      // الملغاة عُكست مسبقًا؛ ننظّف أي قيود متبقية ونعيد الرصيد
-      await client.query(
-        `DELETE FROM ledger_entries
- WHERE tenant_id = $1 AND reference_id = $2 AND account_type = 'customer'`,
-        [tenantId, current.id]
-      );
-      await refreshCustomerBalance(client, tenantId, current.customer_id);
-    }
-
-    // عكس أي أثر خزينة (حماية مزدوجة)
-    await reverseTreasuryForSource(client, {
-      tenantId,
-      userId: user.sub,
-      sourceType: 'sales_invoice',
-      sourceId: current.id,
-      reason: `عكس خزينة حذف الفاتورة${current.invoice_number}`,
-    });
-
-    await client.query(`DELETE FROM sales_invoice_items WHERE invoice_id = $1`, [current.id]);
-    await client.query(`DELETE FROM sales_invoices WHERE id = $1 AND tenant_id = $2`, [current.id, tenantId]);
-
-    await client.query('COMMIT');
-
-    await req.audit({
-      action: 'delete',
-      tableName: 'sales_invoices',
-      recordId: current.id,
-      oldData: current,
-    });
-
-    res.json({ ok: true, deleted: current });
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => {});
-    console.error('DELETE /sales-invoices/rls/:id error:', {
-      code: err.code, constraint: err.constraint, table: err.table,
-      column: err.column, detail: err.detail, message: err.message,
-    });
     if (sendDbError(res, err)) return;
-    if (err.statusCode && err.statusCode >= 400 && err.statusCode < 500) {
+    if (err.statusCode && err.statusCode < 500) {
       return res.status(err.statusCode).json({
         ok: false,
         error: err.code || 'business_error',
@@ -1534,6 +1544,18 @@ router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (
   } finally {
     client.release();
   }
+});
+
+// ═══════════════════════════════════════════════
+//  DELETE /api/sales-invoices/rls/:id
+//  عكس كامل (مخزون + ledger) ثم حذف — ذرّي
+// ═══════════════════════════════════════════════
+router.delete('/rls/:id', optionalAuth, requirePermission('sales_void'), async (req, res) => {
+  return res.status(409).json({
+    ok: false,
+    error: 'use_cancel',
+    message: 'لا يمكن حذف فاتورة مبيعات — استخدم الإلغاء للحفاظ على القيود المحاسبية',
+  });
 });
 
 module.exports = router;

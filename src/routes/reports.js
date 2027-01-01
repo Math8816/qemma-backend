@@ -9,6 +9,10 @@ const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { requirePermission } = require('../middleware/permissions');
 const { resolveReportRange } = require('../utils/reportDateRange');
+const {
+  getProfitReport,
+  getGrossProfitRange,
+} = require('../services/profitReporting');
 
 const router = express.Router();
 
@@ -568,198 +572,14 @@ router.get('/profit', optionalAuth, async (req, res) => {
   const year = parseYear(req.query.year);
 
   try {
-    const [totalRes, dailyRes, monthlyRes, productRes, categoryRes] = await Promise.all([
-      queryAsUser(
-        user,
-        `SELECT
- COALESCE((SELECT SUM(total) FROM sales_invoices
- WHERE tenant_id = $1 AND date >= CURRENT_DATE - $2::int), 0) AS revenue,
- COALESCE((SELECT SUM(ABS(change_amount) * unit_cost) FROM inventory_log
- WHERE tenant_id = $1 AND entry_type = 'sale'
- AND date >= CURRENT_DATE - $2::int), 0) AS cost`,
-        [tenantId, days]
-      ),
-      queryAsUser(
-        user,
-        `WITH rev AS (
- SELECT date, SUM(total) AS revenue, COUNT(*)::int AS items
- FROM sales_invoices
- WHERE tenant_id = $1 AND date >= CURRENT_DATE - $2::int
- GROUP BY date
- ), cst AS (
- SELECT date, SUM(ABS(change_amount) * unit_cost) AS cost
- FROM inventory_log
- WHERE tenant_id = $1 AND entry_type = 'sale'
- AND date >= CURRENT_DATE - $2::int
- GROUP BY date
- )
- SELECT COALESCE(r.date, c.date) AS date,
- COALESCE(r.revenue, 0) AS revenue,
- COALESCE(c.cost, 0) AS cost,
- COALESCE(r.revenue, 0) - COALESCE(c.cost, 0) AS profit,
- COALESCE(r.items, 0) AS items
- FROM rev r
- FULL OUTER JOIN cst c ON c.date = r.date
- ORDER BY 1`,
-        [tenantId, days]
-      ),
-      queryAsUser(
-        user,
-        `WITH rev AS (
- SELECT to_char(date, 'YYYY-MM') AS month, SUM(total) AS revenue, COUNT(*)::int AS items
- FROM sales_invoices
- WHERE tenant_id = $1 AND EXTRACT(YEAR FROM date) = $2::int
- GROUP BY 1
- ), cst AS (
- SELECT to_char(date, 'YYYY-MM') AS month, SUM(ABS(change_amount) * unit_cost) AS cost
- FROM inventory_log
- WHERE tenant_id = $1 AND entry_type = 'sale'
- AND EXTRACT(YEAR FROM date) = $2::int
- GROUP BY 1
- )
- SELECT COALESCE(r.month, c.month) AS month,
- COALESCE(r.revenue, 0) AS revenue,
- COALESCE(c.cost, 0) AS cost,
- COALESCE(r.revenue, 0) - COALESCE(c.cost, 0) AS profit,
- COALESCE(r.items, 0) AS items
- FROM rev r
- FULL OUTER JOIN cst c ON c.month = r.month
- ORDER BY 1`,
-        [tenantId, year]
-      ),
-      queryAsUser(
-        user,
-        `WITH rev AS (
- SELECT product_id,
- SUM(total) AS revenue,
- SUM(quantity * COALESCE((
- SELECT pu.conversion_factor
- FROM product_units pu
- WHERE pu.product_id = sales_invoice_items.product_id
- AND pu.unit_id = sales_invoice_items.unit_id
- AND pu.tenant_id = sales_invoice_items.tenant_id
- LIMIT 1
- ), 1)) AS quantity
- FROM sales_invoice_items
- WHERE tenant_id = $1
- GROUP BY product_id
- ), cst AS (
- SELECT product_id, SUM(ABS(change_amount) * unit_cost) AS cost
- FROM inventory_log
- WHERE tenant_id = $1 AND entry_type = 'sale'
- GROUP BY product_id
- )
- SELECT COALESCE(r.product_id, c.product_id) AS product_id,
- p.name AS product_name,
- cat.name AS category,
- COALESCE(r.quantity, 0) AS quantity,
- COALESCE(r.revenue, 0) AS revenue,
- COALESCE(c.cost, 0) AS cost,
- COALESCE(r.revenue, 0) - COALESCE(c.cost, 0) AS profit
- FROM rev r
- FULL OUTER JOIN cst c ON c.product_id = r.product_id
- LEFT JOIN products p ON p.id = COALESCE(r.product_id, c.product_id)
- LEFT JOIN categories cat ON cat.id = p.category_id
- ORDER BY profit DESC
- LIMIT 200`,
-        [tenantId]
-      ),
-      queryAsUser(
-        user,
-        `WITH prod AS (
- SELECT p.id, COALESCE(cat.name, 'غير مصنف') AS category
- FROM products p
- LEFT JOIN categories cat ON cat.id = p.category_id
- WHERE p.tenant_id = $1
- ), rev AS (
- SELECT product_id,
- SUM(total) AS revenue,
- SUM(quantity * COALESCE((
- SELECT pu.conversion_factor
- FROM product_units pu
- WHERE pu.product_id = sales_invoice_items.product_id
- AND pu.unit_id = sales_invoice_items.unit_id
- AND pu.tenant_id = sales_invoice_items.tenant_id
- LIMIT 1
- ), 1)) AS quantity
- FROM sales_invoice_items
- WHERE tenant_id = $1
- GROUP BY product_id
- ), cst AS (
- SELECT product_id, SUM(ABS(change_amount) * unit_cost) AS cost
- FROM inventory_log
- WHERE tenant_id = $1 AND entry_type = 'sale'
- GROUP BY product_id
- ), agg AS (
- SELECT prod.category,
- COALESCE(rev.revenue, 0) AS revenue,
- COALESCE(cst.cost, 0) AS cost,
- COALESCE(rev.quantity, 0) AS quantity
- FROM prod
- LEFT JOIN rev ON rev.product_id = prod.id
- LEFT JOIN cst ON cst.product_id = prod.id
- )
- SELECT category,
- SUM(revenue) AS revenue,
- SUM(cost) AS cost,
- SUM(revenue) - SUM(cost) AS profit,
- SUM(quantity) AS quantity
- FROM agg
- GROUP BY category
- ORDER BY profit DESC`,
-        [tenantId]
-      ),
-    ]);
-
-    const t = totalRes.rows[0] || {};
-    const revenue = num(t.revenue);
-    const cost = num(t.cost);
-    const profit = Number((revenue - cost).toFixed(3));
-
-    res.json({
-      ok: true,
-      total: {
-        totalRevenue: revenue,
-        totalCost: cost,
-        totalProfit: profit,
-        profitMargin: revenue > 0 ? Number(((profit / revenue) * 100).toFixed(2)) : 0,
-      },
-      daily: dailyRes.rows.map((r) => ({
-        date: r.date,
-        revenue: num(r.revenue),
-        cost: num(r.cost),
-        profit: num(r.profit),
-        items: r.items,
-      })),
-      monthly: monthlyRes.rows.map((r) => ({
-        month: r.month,
-        revenue: num(r.revenue),
-        cost: num(r.cost),
-        profit: num(r.profit),
-        items: r.items,
-      })),
-      byProduct: productRes.rows.map((r) => ({
-        product_id: r.product_id,
-        product_name: r.product_name,
-        category: r.category,
-        quantity: num(r.quantity),
-        revenue: num(r.revenue),
-        cost: num(r.cost),
-        profit: num(r.profit),
-      })),
-      byCategory: categoryRes.rows.map((r) => ({
-        category: r.category,
-        revenue: num(r.revenue),
-        cost: num(r.cost),
-        profit: num(r.profit),
-        quantity: num(r.quantity),
-      })),
-    });
+    const data = await getProfitReport({ user, tenantId, days, year });
+    res.json({ ok: true, ...data });
   } catch (err) {
     console.error('GET /reports/profit error:', err.message);
     res.status(500).json({ ok: false, error: 'internal_server_error' });
   }
 });
+
 
 // ═══════════════════════════════════════════════
 //  GET /api/reports/advanced
@@ -799,6 +619,8 @@ router.get('/advanced', optionalAuth, requirePermission('advanced_reports'), asy
       customersRes,
       stockRes,
       dailyRes,
+      currentProfitRes,
+      previousProfitRes,
     ] = await Promise.all([
       queryAsUser(
         user,
@@ -938,43 +760,57 @@ router.get('/advanced', optionalAuth, requirePermission('advanced_reports'), asy
         user,
         `WITH days AS (
  SELECT generate_series($2::date, $3::date, '1 day')::date AS date
+ ),
+ sales AS (
+ SELECT date, SUM(subtotal - discount) AS revenue, COUNT(*)::int AS orders
+ FROM sales_invoices
+ WHERE tenant_id = $1
+ AND status IS DISTINCT FROM 'cancelled'
+ AND date BETWEEN $2::date AND $3::date
+ GROUP BY date
+ ),
+ returns AS (
+ SELECT date, SUM(subtotal - discount) AS revenue
+ FROM returns
+ WHERE tenant_id = $1
+ AND type = 'sales_return'
+ AND status = 'approved'
+ AND date BETWEEN $2::date AND $3::date
+ GROUP BY date
  )
  SELECT
  to_char(d.date, 'YYYY-MM-DD') AS date,
- COALESCE(SUM(si.total) FILTER (
- WHERE si.status IS DISTINCT FROM 'cancelled'
- ), 0) AS revenue,
- COUNT(si.id) FILTER (
- WHERE si.status IS DISTINCT FROM 'cancelled'
- )::int AS orders
+ COALESCE(s.revenue, 0) - COALESCE(r.revenue, 0) AS revenue,
+ COALESCE(s.orders, 0) AS orders
  FROM days d
- LEFT JOIN sales_invoices si
- ON si.tenant_id = $1
- AND si.date = d.date
- GROUP BY d.date
+ LEFT JOIN sales s ON s.date = d.date
+ LEFT JOIN returns r ON r.date = d.date
  ORDER BY d.date`,
         [tenantId, startDate, endDate]
       ),
+      getGrossProfitRange(user, tenantId, startDate, endDate),
+      getGrossProfitRange(user, tenantId, previousStartDate, previousEndDate),
     ]);
 
     const s = salesRes.rows[0] || {};
-    const c = costRes.rows[0] || {};
     const r = returnsRes.rows[0] || {};
     const cust = customersRes.rows[0] || {};
     const stock = stockRes.rows[0] || {};
+    const currentGross = currentProfitRes || {};
+    const previousGross = previousProfitRes || {};
 
-    const totalRevenue = num(s.current_revenue);
-    const previousRevenue = num(s.previous_revenue);
-    const totalCost = num(c.current_cost);
-    const previousCost = num(c.previous_cost);
-    const totalProfit = Number((totalRevenue - totalCost).toFixed(3));
-    const previousProfit = Number((previousRevenue - previousCost).toFixed(3));
+    const totalRevenue = num(currentGross.netSales);
+    const previousRevenue = num(previousGross.netSales);
+    const totalCost = num(currentGross.netCogs);
+    const previousCost = num(previousGross.netCogs);
+    const totalProfit = num(currentGross.grossProfit);
+    const previousProfit = num(previousGross.grossProfit);
 
     res.json({
       ok: true,
       basis: {
-        revenue: 'non_cancelled_sales_invoices',
-        cost: 'inventory_log_sale_entries_excluding_cancelled_invoices',
+        revenue: 'non_cancelled_sales_invoices_net_of_discount_and_tax_minus_approved_returns',
+        cost: 'persisted_invoice_and_return_cogs',
         returns: 'approved_sales_returns_only',
         activeCustomers: 'distinct_customers_with_non_cancelled_invoices',
         stock: 'stock_rows',
@@ -993,7 +829,7 @@ router.get('/advanced', optionalAuth, requirePermission('advanced_reports'), asy
         activeCustomers: num(s.current_active_customers),
         newCustomers: num(cust.current_new_customers),
         totalReturns: num(r.current_returns),
-        totalReturnsValue: num(r.current_returns_value),
+        totalReturnsValue: num(currentGross.salesReturns),
         totalCost,
         totalProfit,
         profitMargin:
@@ -1010,7 +846,7 @@ router.get('/advanced', optionalAuth, requirePermission('advanced_reports'), asy
           activeCustomers: num(s.previous_active_customers),
           newCustomers: num(cust.previous_new_customers),
           totalReturns: num(r.previous_returns),
-          totalReturnsValue: num(r.previous_returns_value),
+          totalReturnsValue: num(previousGross.salesReturns),
           totalCost: previousCost,
           totalProfit: previousProfit,
         },

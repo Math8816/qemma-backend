@@ -25,12 +25,15 @@ const BASE_UNITS_CTE = `
  pu.product_id,
  pu.unit_id,
  COALESCE(pu.quantity, 0)::numeric AS quantity,
- COALESCE(pu.cost, 0)::numeric AS cost,
+ COALESCE(p.weighted_avg_cost, pu.cost, 0)::numeric AS cost,
  COALESCE(pu.retail_price, 0)::numeric AS retail_price
  FROM product_units pu
+ JOIN products p
+   ON p.id = pu.product_id
+  AND p.tenant_id = pu.tenant_id
  WHERE pu.tenant_id = $1
+   AND pu.is_base = true
  ORDER BY pu.product_id,
- COALESCE(pu.conversion_factor, 1) ASC,
  pu.unit_id
  )
 `;

@@ -12,6 +12,7 @@
 // ═══════════════════════════════════════════════════════════════
 
 const express = require('express');
+const crypto = require('crypto');
 const pool = require('../db');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
@@ -22,6 +23,12 @@ const {
   requireAnyPermission,
 } = require('../middleware/permissions');
 const { recordMovement } = require('../services/inventorySync');
+const {
+  applyInventoryCostMovement,
+  costRound,
+} = require('../services/inventoryCosting');
+const { lockInventoryTenant } = require('../services/inventoryLock');
+const { assertPeriodOpen } = require('../services/accountingPeriodLock');
 const { factorOf } = require('../helpers/unitConversion');
 const { resolvePharmacyAccess } = require('../services/pharmacy/access');
 const { notifyAdmins } = require('../services/notificationService');
@@ -106,6 +113,75 @@ function computeReturnTotals(items, body) {
     ...(discountPercent === undefined ? { discount: body.discount } : {}),
     ...(taxPercent === undefined ? { tax: body.tax } : {}),
   });
+}
+
+// ───────────────────────────────────────────────
+// تكلفة بنود المرتجع: من الفاتورة الأصلية أو المتوسط الحالي
+// ───────────────────────────────────────────────
+async function resolveReturnItemCosts(
+  client,
+  tenantId,
+  { type, invoiceId, purchaseInvoiceId, items }
+) {
+  const isSales = type === 'sales_return';
+  const sourceId = isSales ? invoiceId : purchaseInvoiceId;
+  const sourceCosts = new Map();
+
+  if (sourceId) {
+    const table = isSales ? 'sales_invoice_items' : 'purchase_invoice_items';
+    const costExpression = 'SUM(cost * quantity)';
+    const result = await client.query(
+      `SELECT product_id, unit_id,
+              CASE
+                WHEN SUM(quantity) > 0
+                  THEN ${costExpression} / SUM(quantity)
+                ELSE 0
+              END AS cost_per_unit
+         FROM ${table}
+        WHERE invoice_id = $1 AND tenant_id = $2
+        GROUP BY product_id, unit_id`,
+      [sourceId, tenantId]
+    );
+    for (const row of result.rows) {
+      sourceCosts.set(
+        `${row.product_id}::${row.unit_id}`,
+        Number(row.cost_per_unit) || 0
+      );
+    }
+  }
+
+  for (const item of items) {
+    const key = `${item.product_id}::${item.unit_id}`;
+    const productRes = await client.query(
+      `SELECT GREATEST(COALESCE(pu.conversion_factor, 1), 0.0001) AS factor,
+              COALESCE(p.weighted_avg_cost, 0) AS weighted_avg_cost
+         FROM product_units pu
+         JOIN products p
+           ON p.id = pu.product_id
+          AND p.tenant_id = pu.tenant_id
+        WHERE pu.tenant_id = $1
+          AND pu.product_id = $2
+          AND pu.unit_id = $3`,
+      [tenantId, item.product_id, item.unit_id]
+    );
+    const factor = Number(productRes.rows[0]?.factor) || 1;
+    const averageCost = Number(productRes.rows[0]?.weighted_avg_cost) || 0;
+    const fallbackCost = isSales
+      ? averageCost * factor
+      : Number(item.price) > 0
+      ? Number(item.price)
+      : averageCost * factor;
+    const unitCost = sourceCosts.has(key)
+      ? sourceCosts.get(key)
+      : fallbackCost;
+
+    item.cost = costRound(unitCost);
+    item.base_unit_cost = costRound(unitCost / Math.max(factor, 0.0001));
+    item.cost_total = money(unitCost * (Number(item.quantity) || 0));
+    item.factor = factor;
+    item.conversion_factor = factor;
+    item.base_quantity = round((Number(item.quantity) || 0) * factor);
+  }
 }
 
 async function loadSourceInvoicePercents(user, type, invoiceId, purchaseInvoiceId) {
@@ -716,6 +792,9 @@ async function applyReturnEffects(client, user, {
   accountId,
   accountType,
   total,
+  subtotal = 0,
+  discount = 0,
+  tax = 0,
   date,
   items,
   invoiceId,
@@ -726,6 +805,9 @@ async function applyReturnEffects(client, user, {
   const organizationId = user.organization_id || null;
   const finalDate = pickDate(date);
   const isSalesReturn = returnType === 'sales_return';
+  const netAmount = Number(subtotal || 0) - Number(discount || 0);
+  const taxAmount = Number(tax || 0);
+  const taxRate = netAmount > 0 ? (taxAmount / netAmount) * 100 : 0;
 
   // 1) المخزون + إرجاع كميات الشحنات
   for (const item of items) {
@@ -821,6 +903,25 @@ async function applyReturnEffects(client, user, {
       }
     }
 
+    const itemFactor =
+      Number(item.conversion_factor) > 0
+        ? Number(item.conversion_factor)
+        : await factorOf(client, item.product_id, item.unit_id);
+    const itemBaseCost =
+      Number(item.base_unit_cost) > 0
+        ? Number(item.base_unit_cost)
+        : Number(item.cost || item.price || 0) / Math.max(itemFactor, 0.0001);
+
+    await applyInventoryCostMovement({
+      client,
+      tenantId,
+      productId: item.product_id,
+      baseQuantityDelta: isSalesReturn
+        ? Math.abs(Number(item.quantity || 0)) * itemFactor
+        : -Math.abs(Number(item.quantity || 0)) * itemFactor,
+      baseUnitCost: itemBaseCost,
+    });
+
     await recordMovement(client, {
       tenantId,
       organizationId,
@@ -834,7 +935,8 @@ async function applyReturnEffects(client, user, {
       reason: isSalesReturn ? 'مرتجع مبيعات' : 'مرتجع مشتريات',
       referenceId: returnId,
       referenceNumber: returnNumber,
-      unitCost: Number(item.price || 0),
+      unitCost: Number(item.cost || item.price || 0),
+      baseUnitCost: itemBaseCost,
       createdBy: user.sub,
       createdByName: user.email,
       date: finalDate,
@@ -856,8 +958,9 @@ async function applyReturnEffects(client, user, {
       `INSERT INTO ledger_entries
  (tenant_id, organization_id, account_id, account_type,
  entry_type, reference_id, reference_number,
- debit, credit, description, entry_date, metadata)
- VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11)`,
+ debit, credit, description, entry_date, metadata,
+ tax_amount, tax_rate, subtotal)
+ VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [
         tenantId, organizationId,
         accountId, accountType,
@@ -866,6 +969,9 @@ async function applyReturnEffects(client, user, {
         `${isSalesReturn ? 'مرتجع مبيعات' : 'مرتجع مشتريات'}${returnNumber}`,
         finalDate,
         JSON.stringify({ return_type: returnType }),
+        -taxAmount,
+        taxRate,
+        -netAmount,
       ]
     );
 
@@ -883,6 +989,12 @@ async function refreshAccountBalance(client, { tenantId, accountId, accountType 
   const sign = isCustomer ? 'debit - credit' : 'credit - debit';
   const table = isCustomer ? 'customers' : 'suppliers';
 
+  await client.query(
+    `SELECT id FROM ${table}
+      WHERE id = $1 AND tenant_id = $2
+      FOR UPDATE`,
+    [accountId, tenantId]
+  );
   await client.query(
     `UPDATE ${table}
  SET balance = COALESCE(
@@ -1202,6 +1314,8 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
+    await assertPeriodOpen(client, tenantId, finalDate);
 
     // منع الإرجاع الزائد
     await assertNoOverReturn(client, user, {
@@ -1211,14 +1325,32 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
       items,
     });
 
+    await resolveReturnItemCosts(client, tenantId, {
+      type,
+      invoiceId: invoice_id,
+      purchaseInvoiceId: purchase_invoice_id,
+      items: totals.items,
+    });
+    const returnCostTotal = money(
+      totals.items.reduce(
+        (sum, item) => sum + (Number(item.cost_total) || 0),
+        0
+      )
+    );
+    const returnProfit = money(
+      (Number(totals.subtotal) || 0) -
+        (Number(totals.discount_amount) || 0) -
+        returnCostTotal
+    );
+
     // 1) الرأس
     const headerRes = await client.query(
       `INSERT INTO returns
  (return_number, type, invoice_id, purchase_invoice_id,
  customer_id, supplier_id, customer_name, supplier_name,
  subtotal, discount, tax, total, reason, status, date, notes,
- tenant_id, organization_id)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
+ tenant_id, organization_id, cost_total, profit)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
  RETURNING *`,
       [
         return_number,
@@ -1239,6 +1371,8 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
         notes || null,
         tenantId,
         user.organization_id || null,
+        returnCostTotal,
+        returnProfit,
       ]
     );
     const returnRow = headerRes.rows[0];
@@ -1248,8 +1382,9 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
       await client.query(
         `INSERT INTO return_items
  (return_id, product_id, product_name, quantity, price, total, reason,
- unit_id, tenant_id, organization_id, batch_number, expiry_date)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+ unit_id, tenant_id, organization_id, batch_number, expiry_date,
+ conversion_factor, base_quantity, cost, base_unit_cost, cost_total)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
         [
           returnRow.id,
           item.product_id,
@@ -1263,6 +1398,11 @@ router.post('/rls', optionalAuth, requireReturnPermission(), idempotencyMiddlewa
           user.organization_id || null,
           item.batch_number || null,
           item.expiry_date || null,
+          item.conversion_factor,
+          item.base_quantity,
+          item.cost,
+          item.base_unit_cost,
+          item.cost_total,
         ]
       );
     }
@@ -1349,6 +1489,7 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
 
     // قفل الصف
     const currentRes = await client.query(
@@ -1361,6 +1502,7 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
     }
 
     const current = currentRes.rows[0];
+    await assertPeriodOpen(client, tenantId, date || current.date);
     if (current.status !== 'pending') {
       await client.query('ROLLBACK');
       return res.status(409).json({
@@ -1403,6 +1545,9 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
     const nextPurchaseInvoiceId =
       purchase_invoice_id !== undefined ? purchase_invoice_id : current.purchase_invoice_id;
 
+    let returnCostTotal = null;
+    let returnProfit = null;
+
     if (items) {
       await assertNoOverReturn(client, user, {
         type: nextType,
@@ -1411,6 +1556,24 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
         currentReturnId: current.id,
         items,
       });
+
+      await resolveReturnItemCosts(client, tenantId, {
+        type: nextType,
+        invoiceId: nextInvoiceId,
+        purchaseInvoiceId: nextPurchaseInvoiceId,
+        items: totals.items,
+      });
+      returnCostTotal = money(
+        totals.items.reduce(
+          (sum, item) => sum + (Number(item.cost_total) || 0),
+          0
+        )
+      );
+      returnProfit = money(
+        (Number(totals.subtotal) || 0) -
+          (Number(totals.discount_amount) || 0) -
+          returnCostTotal
+      );
     }
 
     const updateRes = await client.query(
@@ -1429,8 +1592,10 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
  discount = COALESCE($12, discount),
  tax = COALESCE($13, tax),
  total = COALESCE($14, total),
+ cost_total = COALESCE($15, cost_total),
+ profit = COALESCE($16, profit),
  updated_at = NOW()
- WHERE id = $15 AND tenant_id = $16
+ WHERE id = $17 AND tenant_id = $18
  RETURNING *`,
       [
         nextType,
@@ -1447,6 +1612,8 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
         totals ? totals.discount_amount : null,
         totals ? totals.tax_amount : null,
         totals ? totals.total : null,
+        returnCostTotal,
+        returnProfit,
         current.id,
         tenantId,
       ]
@@ -1459,8 +1626,9 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
         await client.query(
           `INSERT INTO return_items
  (return_id, product_id, product_name, quantity, price, total, reason,
- unit_id, tenant_id, organization_id)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+ unit_id, tenant_id, organization_id, conversion_factor, base_quantity,
+ cost, base_unit_cost, cost_total)
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
           [
             current.id,
             item.product_id,
@@ -1472,6 +1640,11 @@ router.put('/rls/:id', optionalAuth, requireAnyPermission(['sales_return', 'purc
             item.unit_id,
             tenantId,
             user.organization_id || null,
+            item.conversion_factor,
+            item.base_quantity,
+            item.cost,
+            item.base_unit_cost,
+            item.cost_total,
           ]
         );
       }
@@ -1539,6 +1712,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
 
     // قفل الصف
     const fetchRes = await client.query(
@@ -1572,6 +1746,13 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
         error: 'invalid_status_transition',
         message: `لا يمكن الانتقال من${previousStatus}إلى${status}`,
       });
+    }
+
+    if (status === 'approved') {
+      await assertPeriodOpen(client, tenantId, returnData.date);
+    }
+    if (previousStatus === 'approved' && status !== 'approved') {
+      await assertPeriodOpen(client, tenantId, todayLocal());
     }
 
     const itemsRes = await client.query(
@@ -1631,6 +1812,9 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
         accountId,
         accountType,
         total: returnData.total,
+        subtotal: returnData.subtotal,
+        discount: returnData.discount,
+        tax: returnData.tax,
         date: returnData.date,
         items,
         invoiceId: returnData.invoice_id,
@@ -1643,6 +1827,25 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
     if (previousStatus === 'approved' && status !== 'approved') {
       for (const item of items) {
         if (!item.product_id || !item.unit_id) continue;
+
+        const itemFactor =
+          Number(item.conversion_factor) > 0
+            ? Number(item.conversion_factor)
+            : await factorOf(client, item.product_id, item.unit_id);
+        const itemBaseCost =
+          Number(item.base_unit_cost) > 0
+            ? Number(item.base_unit_cost)
+            : Number(item.cost || item.price || 0) / Math.max(itemFactor, 0.0001);
+
+        await applyInventoryCostMovement({
+          client,
+          tenantId,
+          productId: item.product_id,
+          baseQuantityDelta: isSalesReturn
+            ? -Math.abs(Number(item.quantity || 0)) * itemFactor
+            : Math.abs(Number(item.quantity || 0)) * itemFactor,
+          baseUnitCost: itemBaseCost,
+        });
 
         await recordMovement(client, {
           tenantId,
@@ -1657,7 +1860,8 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           reason: `إلغاء اعتماد المرتجع${returnData.return_number}`,
           referenceId: returnData.id,
           referenceNumber: `${returnData.return_number}-REVERSE`,
-          unitCost: Number(item.price || 0),
+          unitCost: Number(item.cost || item.price || 0),
+          baseUnitCost: itemBaseCost,
           createdBy: user.sub,
           createdByName: user.email,
           date: todayLocal(),
@@ -1673,13 +1877,17 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
       if (accountId && Number(returnData.total) > 0) {
         const debit = isSalesReturn ? Number(returnData.total) : 0;
         const credit = isSalesReturn ? 0 : Number(returnData.total);
+        const netAmount = Number(returnData.subtotal || 0) - Number(returnData.discount || 0);
+        const taxAmount = Number(returnData.tax || 0);
+        const taxRate = netAmount > 0 ? (taxAmount / netAmount) * 100 : 0;
 
         await client.query(
           `INSERT INTO ledger_entries
  (tenant_id, organization_id, account_id, account_type,
  entry_type, reference_id, reference_number,
- debit, credit, description, entry_date, metadata)
- VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11)`,
+ debit, credit, description, entry_date, metadata,
+ tax_amount, tax_rate, subtotal)
+ VALUES ($1,$2,$3,$4,'return',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
           [
             tenantId, user.organization_id || null,
             accountId, accountType,
@@ -1689,6 +1897,9 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
             `إلغاء اعتماد المرتجع${returnData.return_number}`,
             todayLocal(),
             JSON.stringify({ reversal: true, return_type: returnData.type }),
+            taxAmount,
+            taxRate,
+            netAmount,
           ]
         );
 
@@ -1718,7 +1929,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           description: `${isSales ? 'استرداد' : 'استلام'}مرتجع${returnData.return_number}`,
           sourceType: 'return',
           sourceId: returnData.id,
-          sourceKey: 'refund',
+          sourceKey: `refund-${crypto.randomUUID()}`,
         });
       } else if (previousStatus === 'approved' && status !== 'approved') {
         await postTreasuryEntry(client, {
@@ -1733,7 +1944,7 @@ router.put('/rls/:id/status', optionalAuth, requireAnyPermission(['sales_return'
           description: `عكس أثر مرتجع${returnData.return_number}`,
           sourceType: 'return',
           sourceId: returnData.id,
-          sourceKey: 'refund_reverse',
+          sourceKey: `refund_reverse-${crypto.randomUUID()}`,
         });
       }
     }

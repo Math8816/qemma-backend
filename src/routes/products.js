@@ -7,6 +7,8 @@ const express = require('express');
 const { queryAsUser, withRlsTransaction } = require('../db-rls');
 const { getSettings } = require('../services/settings/settingsService');
 const { generateUniqueBarcode } = require('../helpers/barcode');
+const { setAverageCost } = require('../services/inventoryCosting');
+const { lockInventoryTenant } = require('../services/inventoryLock');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 
@@ -173,11 +175,15 @@ router.post('/rls', optionalAuth, async (req, res) => {
       return res.status(401).json({ ok: false, error: 'Authentication required' });
     }
 
-    const { name, category_id, company_id } = req.body;
+    const { name, category_id, company_id, cost } = req.body;
     let { unit_id } = req.body;
+    const baseCost = Number(cost) || 0;
 
     if (!name || name.trim() === '') {
       return res.status(400).json({ ok: false, error: 'name is required' });
+    }
+    if (!Number.isFinite(baseCost) || baseCost < 0) {
+      return res.status(400).json({ ok: false, error: 'invalid_cost' });
     }
 
     const tenantId = user.tenant_id;
@@ -214,10 +220,11 @@ router.post('/rls', optionalAuth, async (req, res) => {
       }
 
       const productResult = await client.query(
-        `INSERT INTO products (name, category_id, company_id, tenant_id, organization_id)
- VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO products
+ (name, category_id, company_id, tenant_id, organization_id, weighted_avg_cost)
+ VALUES ($1, $2, $3, $4, $5, $6)
  RETURNING *`,
-        [name.trim(), category_id || null, company_id || null, tenantId, organizationId]
+        [name.trim(), category_id || null, company_id || null, tenantId, organizationId, baseCost]
       );
 
       const product = productResult.rows[0];
@@ -225,9 +232,9 @@ router.post('/rls', optionalAuth, async (req, res) => {
       await client.query(
         `INSERT INTO product_units
  (tenant_id, organization_id, product_id, unit_id, quantity, min_quantity,
-  barcode, conversion_factor, is_base)
- VALUES ($1, $2, $3, $4, 0, 0, $5, 1, true)`,
-        [tenantId, organizationId, product.id, unit_id, baseBarcode]
+  barcode, cost, conversion_factor, is_base)
+ VALUES ($1, $2, $3, $4, 0, 0, $5, $6, 1, true)`,
+        [tenantId, organizationId, product.id, unit_id, baseBarcode, baseCost]
       );
 
       return product;
@@ -323,6 +330,7 @@ router.put('/rls/:id/base-unit', optionalAuth, async (req, res) => {
     }
 
     const result = await withRlsTransaction(user, async (client) => {
+      await lockInventoryTenant(client, user.tenant_id);
       const productResult = await client.query(
         `SELECT id, name FROM products WHERE id = $1 AND tenant_id = $2`,
         [productId, user.tenant_id]
@@ -393,6 +401,13 @@ router.put('/rls/:id/base-unit', optionalAuth, async (req, res) => {
       const factorNew = Number(targetResult.rows[0].conversion_factor) > 0
         ? Number(targetResult.rows[0].conversion_factor)
         : 1;
+      const oldCostRes = await client.query(
+        `SELECT COALESCE(weighted_avg_cost, 0)::numeric AS cost
+           FROM products
+          WHERE id = $1 AND tenant_id = $2`,
+        [productId, user.tenant_id]
+      );
+      const oldBaseCost = Number(oldCostRes.rows[0]?.cost) || 0;
 
       await client.query(`SET LOCAL app.allow_base_swap = 'on'`);
 
@@ -411,6 +426,13 @@ router.put('/rls/:id/base-unit', optionalAuth, async (req, res) => {
  updated_at = NOW()
  WHERE product_id = $1 AND tenant_id = $2`,
         [productId, user.tenant_id, targetUnitId, factorNew]
+      );
+
+      await setAverageCost(
+        client,
+        user.tenant_id,
+        productId,
+        oldBaseCost * factorNew
       );
 
       return {

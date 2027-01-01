@@ -20,6 +20,13 @@ const crypto = require('crypto');
 
 async function nextVoucherNo(client, tenantId, type) {
   const prefix = type === 'receipt' ? 'RCV' : 'PAY';
+  await client.query(
+    `SELECT pg_advisory_xact_lock(
+       hashtext('treasury_voucher'),
+       hashtext($1::text)
+     )`,
+    [`${tenantId}:${type}`]
+  );
   const { rows } = await client.query(
     `SELECT COALESCE(MAX(
  NULLIF(regexp_replace(voucher_no, '^[A-Z]+-', ''), '')::int
@@ -58,22 +65,39 @@ async function postTreasuryEntry(client, {
   if (!(value > 0)) return null;
   if (!METHODS.has(method)) return null;
 
-  // 1) تحديد الصندوق: الممرّر أو الافتراضي من البيئة أو أول صندوق نقدي نشط
+  // 0) منع تكرار نفس المصدر قبل فحص الرصيد (idempotency)
+  if (sourceType && sourceId && sourceKey) {
+    const existing = await client.query(
+      `SELECT 1 FROM public.treasury_transactions
+        WHERE tenant_id = $1 AND source_type = $2
+          AND source_id = $3 AND source_key = $4
+        LIMIT 1`,
+      [tenantId, sourceType, sourceId, sourceKey]
+    );
+    if (existing.rows.length > 0) return null;
+  }
+
+  // 1) تحديد الصندوق المناسب لطريقة الدفع
   let account = accountId || process.env.TREASURY_DEFAULT_ACCOUNT_ID || null;
   if (!account) {
+    const accountType = method === 'cash' ? 'cash' : 'bank';
     const { rows } = await client.query(
       `SELECT id FROM public.treasury_accounts
- WHERE tenant_id = $1 AND is_active = true AND type = 'cash'
- ORDER BY created_at ASC LIMIT 1`,
-      [tenantId]
+        WHERE tenant_id = $1 AND is_active = true AND type = $2
+        ORDER BY created_at ASC LIMIT 1`,
+      [tenantId, accountType]
     );
     account = rows[0]?.id || null;
   }
   if (!account) {
-    console.warn(
-      ` treasury: لا يوجد صندوق نقدي نشط للمنشأة ${tenantId} تم تجاهل الترحيل`
+    const err = new Error(
+      method === 'cash'
+        ? 'لا يوجد صندوق نقدي نشط — أضف صندوقًا أولًا'
+        : 'لا يوجد حساب بنكي نشط — أضف حسابًا بنكيًا أولًا'
     );
-    return null;
+    err.statusCode = 409;
+    err.code = 'treasury_account_required';
+    throw err;
   }
 
   // جلب اسم الجهة تلقائيًا إن لم يُمرَّر
@@ -110,15 +134,22 @@ async function postTreasuryEntry(client, {
  FOR UPDATE`,
     [account, tenantId]
   );
-  if (!accRows[0]) return null;
+  if (!accRows[0]) {
+    const err = new Error('حساب الخزينة المحدد غير نشط أو غير موجود');
+    err.statusCode = 409;
+    err.code = 'treasury_account_required';
+    throw err;
+  }
 
   const current = Number(accRows[0].current_balance) || 0;
   if (type === 'payment' && value > current) {
-    // لا نُفشل حركة المصدر — نتجاهل الترحيل (أو ارمِ خطأً حسب سياستك)
-    console.warn(
-      ` treasury: رصيد غير كافٍ للصرف (${value} > ${current}) تم تجاهل الترحيل`
+    const err = new Error(
+      `رصيد الخزينة غير كافٍ للصرف — المتاح ${current.toFixed(3)} والمطلوب ${value.toFixed(3)}`
     );
-    return null;
+    err.statusCode = 409;
+    err.code = 'insufficient_treasury_balance';
+    err.details = { available: current, required: value };
+    throw err;
   }
 
   // 3) الترقيم والإدراج
@@ -259,7 +290,7 @@ async function syncTreasuryToAmount(client, {
   const target = Number(targetAmount) || 0;
 
   const { rows } = await client.query(
-    `SELECT type, amount FROM public.treasury_transactions
+    `SELECT type, amount, method FROM public.treasury_transactions
  WHERE tenant_id = $1 AND source_type = $2 AND source_id = $3
  AND status = 'posted'`,
     [tenantId, sourceType, sourceId]
@@ -277,7 +308,7 @@ async function syncTreasuryToAmount(client, {
     userId,
     type: diff > 0 ? baseType : baseType === 'receipt' ? 'payment' : 'receipt',
     amount: Math.abs(diff),
-    method: 'cash',
+    method: rows[0]?.method || 'cash',
     partyType,
     partyId,
     partyName,

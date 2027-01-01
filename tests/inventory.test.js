@@ -32,6 +32,9 @@ function makeClient({ balance = 0, minQuantity = 0, factor = 1 } = {}) {
       if (text.includes('SELECT id FROM units') && text.includes('is_base')) {
         return { rows: [{ id: 'base-unit' }] };
       }
+      if (text.includes('SELECT unit_id FROM product_units') && text.includes('is_base = true')) {
+        return { rows: [{ unit_id: 'base-unit' }] };
+      }
       if (text.includes('COALESCE(pu.conversion_factor') && text.includes('LIMIT 1')) {
         return { rows: [{ factor }] };
       }
@@ -187,11 +190,12 @@ test('recordMovement يسجّل الحركة ويُزامن stock و product_uni
 
   const log = client.calls.find((c) => c.type === 'log');
   assert.ok(log);
-  // [tenant, org, product, name, unit, unitName, change, prev, new, type, reason, refId, refNo, unitCost, totalValue, ...]
+  // [tenant, org, product, name, unit, unitName, change, prev, new, type, reason, refId, refNo, unitCost, baseUnitCost, totalValue, ...]
   assert.strictEqual(log.params[6], -3);
   assert.strictEqual(log.params[7], 10);
   assert.strictEqual(log.params[8], 7);
-  assert.strictEqual(log.params[14], -7.5); // change × unitCost
+  assert.strictEqual(log.params[14], 2.5); // base unit cost
+  assert.strictEqual(log.params[15], -7.5); // change × unitCost
 
   const stock = client.calls.find((c) => c.type === 'stock');
   assert.strictEqual(stock.params[4], 7);

@@ -9,6 +9,7 @@ const pool = require('../db');
 const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
+const { getGrossProfitRange } = require('../services/profitReporting');
 
 const router = express.Router();
 router.use(auditMiddleware);
@@ -352,7 +353,7 @@ router.get('/tax', optionalAuth, async (req, res) => {
       `SELECT * FROM ledger_entries
  WHERE tenant_id = $1
  AND entry_date >= $2 AND entry_date <= $3
- AND tax_amount > 0`,
+ AND tax_amount <> 0`,
       [tenantId, start, end]
     );
 
@@ -373,8 +374,12 @@ router.get('/tax', optionalAuth, async (req, res) => {
       const total = subtotal + tax;
       const rate = Number(e.tax_rate) || 0;
 
-      const isSales = e.account_type === 'customer' && e.entry_type === 'invoice';
-      const isPurchase = e.account_type === 'supplier' && e.entry_type === 'invoice';
+      const isSales =
+        e.account_type === 'customer' &&
+        (e.entry_type === 'invoice' || e.entry_type === 'return');
+      const isPurchase =
+        e.account_type === 'supplier' &&
+        (e.entry_type === 'invoice' || e.entry_type === 'return');
 
       if (!report.by_rate[rate]) {
         report.by_rate[rate] = { rate, subtotal: 0, tax: 0, total: 0, count: 0 };
@@ -451,6 +456,24 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
     );
     const inventoryValue = Number(inventoryRes.rows[0]?.value) || 0;
 
+    // 3.1 أرصدة الخزينة الحالية (نقد/بنك/محفظة)
+    const treasuryRes = await queryAsUser(
+      user,
+      `SELECT type, COALESCE(SUM(current_balance), 0)::numeric AS total
+         FROM treasury_accounts
+        WHERE tenant_id = $1
+        GROUP BY type`,
+      [tenantId]
+    );
+    const treasuryBalances = { cash: 0, bank: 0, wallet: 0 };
+    (treasuryRes.rows || []).forEach((row) => {
+      if (Object.prototype.hasOwnProperty.call(treasuryBalances, row.type)) {
+        treasuryBalances[row.type] = Number(row.total) || 0;
+      }
+    });
+    const treasuryTotal =
+      treasuryBalances.cash + treasuryBalances.bank + treasuryBalances.wallet;
+
     // 4. إجماليات Ledger
     const ledgerRes = await queryAsUser(
       user,
@@ -466,25 +489,36 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
       [tenantId, start, end]
     );
 
-    let totalSales = 0, totalPurchases = 0, totalTax = 0;
+    let totalSales = 0, totalPurchases = 0, outputTax = 0, inputTax = 0;
     (ledgerRes.rows || []).forEach((e) => {
       const amount = Number(e.total_debit) || Number(e.total_credit) || 0;
-      totalTax += Number(e.total_tax) || 0;
+      if (e.account_type === 'customer') outputTax += Number(e.total_tax) || 0;
+      if (e.account_type === 'supplier') inputTax += Number(e.total_tax) || 0;
       if (e.entry_type === 'invoice') {
         if (e.account_type === 'customer') totalSales += amount;
         if (e.account_type === 'supplier') totalPurchases += amount;
       }
     });
+    const totalTax = outputTax - inputTax;
 
     const receivables = (assetsRes.rows || []).reduce((s, a) => s + Number(a.balance || 0), 0);
     const payables = (liabRes.rows || []).reduce((s, l) => s + Number(l.balance || 0), 0);
+    const gross = await getGrossProfitRange(user, tenantId, start, end);
 
     const report = {
       assets: {
         receivables,
         inventory: inventoryValue,
+        cash: treasuryBalances.cash,
+        bank: treasuryBalances.bank,
+        wallet: treasuryBalances.wallet,
+        treasury_total: treasuryTotal,
         customers_count: assetsRes.rows.length,
-        details: { customers: assetsRes.rows, inventory_value: inventoryValue },
+        details: {
+          customers: assetsRes.rows,
+          inventory_value: inventoryValue,
+          treasury: treasuryBalances,
+        },
       },
       liabilities: {
         payables,
@@ -495,13 +529,16 @@ router.get('/balance-sheet', optionalAuth, async (req, res) => {
       period: { start, end },
     };
 
-    report.total_assets = report.assets.receivables + report.assets.inventory;
+    report.total_assets =
+      report.assets.receivables + report.assets.inventory + report.assets.treasury_total;
     report.total_liabilities = report.liabilities.payables + report.liabilities.tax_payable;
     report.net_worth = report.total_assets - report.total_liabilities;
     report.summary = {
       total_sales: totalSales,
       total_purchases: totalPurchases,
-      gross_profit: totalSales - totalPurchases,
+      net_sales: gross.netSales,
+      cogs: gross.netCogs,
+      gross_profit: gross.grossProfit,
     };
 
     res.json({ ok: true, success: true, ...report });
@@ -523,7 +560,7 @@ router.get('/income-statement', optionalAuth, async (req, res) => {
 
     const { start, end } = extractRange(req);
 
-    const [salesRes, purchasesRes] = await Promise.all([
+    const [salesRes, purchasesRes, expensesRes, gross] = await Promise.all([
       queryAsUser(
         user,
         `SELECT entry_type,
@@ -550,13 +587,20 @@ router.get('/income-statement', optionalAuth, async (req, res) => {
  GROUP BY entry_type`,
         [tenantId, start, end]
       ),
+      queryAsUser(
+        user,
+        `SELECT COALESCE(SUM(debit) - SUM(credit), 0)::numeric AS expenses
+         FROM ledger_entries
+         WHERE tenant_id = $1
+           AND account_type = 'expense'
+           AND entry_date >= $2 AND entry_date <= $3`,
+        [tenantId, start, end]
+      ),
+      getGrossProfitRange(user, tenantId, start, end),
     ]);
 
-    let grossSales = 0, salesReturns = 0, salesTax = 0;
+    let salesTax = 0;
     (salesRes.rows || []).forEach((e) => {
-      const amount = Number(e.total_debit) || Number(e.total_credit) || 0;
-      if (e.entry_type === 'invoice') grossSales += amount;
-      if (e.entry_type === 'return') salesReturns += amount;
       salesTax += Number(e.total_tax) || 0;
     });
 
@@ -568,10 +612,16 @@ router.get('/income-statement', optionalAuth, async (req, res) => {
       purchaseTax += Number(e.total_tax) || 0;
     });
 
-    const netSales = grossSales - salesReturns;
+    const grossSales = gross.grossSales;
+    const salesReturns = gross.salesReturns;
+    const netSales = gross.netSales;
     const netPurchases = grossPurchases - purchaseReturns;
-    const grossProfit = netSales - netPurchases;
+    const cogs = gross.netCogs;
+    const grossProfit = gross.grossProfit;
+    const operatingExpenses = Number(expensesRes.rows[0]?.expenses) || 0;
+    const netProfit = Number((grossProfit - operatingExpenses) * 1000) / 1000;
     const profitMargin = netSales > 0 ? (grossProfit / netSales) * 100 : 0;
+    const netMargin = netSales > 0 ? (netProfit / netSales) * 100 : 0;
 
     res.json({
       ok: true,
@@ -587,11 +637,15 @@ router.get('/income-statement', optionalAuth, async (req, res) => {
         gross_purchases: grossPurchases,
         purchase_returns: purchaseReturns,
         net_purchases: netPurchases,
+        cogs,
         tax_paid: purchaseTax,
       },
       profit: {
         gross_profit: grossProfit,
         profit_margin: profitMargin,
+        operating_expenses: operatingExpenses,
+        net_profit: netProfit,
+        net_margin: netMargin,
         net_tax_payable: salesTax - purchaseTax,
       },
     });

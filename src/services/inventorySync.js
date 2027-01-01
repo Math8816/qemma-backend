@@ -10,6 +10,7 @@ const { notifyAdmins } = require('./notificationService');
 const { computeMovement, getStockAlert } = require('./inventory/movementMath');
 const { factorOf, baseUnitIdOf } = require('../helpers/unitConversion');
 const { round } = require('../utils/money');
+const { lockInventoryTenant } = require('./inventoryLock');
 
 function noBaseUnit() {
   const err = new Error('لم تُعرَّف وحدة أساس للمحل — عيّنها من شاشة وحدات القياس');
@@ -31,6 +32,7 @@ async function recordMovement(client, params) {
     referenceId = null,
     referenceNumber = null,
     unitCost = 0,
+    baseUnitCost = null,
     createdBy = null,
     createdByName = null,
     date = new Date().toISOString().split('T')[0],
@@ -38,6 +40,8 @@ async function recordMovement(client, params) {
     batchId = null,
     notificationLink = '/store/inventory',
   } = params;
+
+  await lockInventoryTenant(client, tenantId);
 
   // ═══ اسم الوحدة المدخلة ═══
   let unitName = params.unitName || null;
@@ -52,6 +56,11 @@ async function recordMovement(client, params) {
 
   const conversionFactor = await factorOf(client, productId, unitId);
   const baseDelta = round(Number(changeAmount) * conversionFactor);
+  const selectedUnitCost = Number(unitCost) || 0;
+  const resolvedBaseUnitCost =
+    baseUnitCost === null || baseUnitCost === undefined
+      ? selectedUnitCost / Math.max(conversionFactor, 0.0001)
+      : Number(baseUnitCost) || 0;
 
   // ═══ الرصيد المرجعي (بوحدة الأساس) ═══
   const balanceRows = await client.query(
@@ -93,9 +102,9 @@ async function recordMovement(client, params) {
     `INSERT INTO inventory_log
  (tenant_id, organization_id, product_id, product_name, unit_id, unit_name,
  change_amount, previous_qty, new_qty, entry_type, reason,
- reference_id, reference_number, unit_cost, total_value,
+ reference_id, reference_number, unit_cost, base_unit_cost, total_value,
  created_by, created_by_name, date, base_quantity, conversion_factor, batch_id)
- VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
+ VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)`,
     [
       tenantId,
       organizationId,
@@ -110,8 +119,9 @@ async function recordMovement(client, params) {
       reason,
       referenceId,
       referenceNumber,
-      Number(unitCost) || 0,
-      Number(baseDelta) * (Number(unitCost) || 0),
+      selectedUnitCost,
+      resolvedBaseUnitCost,
+      Number(baseDelta) * resolvedBaseUnitCost,
       createdBy,
       createdByName,
       date,
@@ -152,8 +162,11 @@ async function recordMovement(client, params) {
   // ═══ ضمان وجود صفّي الأساس ═══
   await client.query(
     `INSERT INTO product_units
- (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity, conversion_factor, is_base)
- SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 0, 1, true
+ (id, tenant_id, organization_id, product_id, unit_id, quantity, min_quantity,
+  cost, conversion_factor, is_base)
+ SELECT gen_random_uuid(), $1, $2, $3, $4, $5, 0,
+        COALESCE((SELECT weighted_avg_cost FROM products WHERE id = $3 AND tenant_id = $1), 0),
+        1, true
  WHERE NOT EXISTS (
  SELECT 1 FROM product_units
  WHERE tenant_id = $1 AND product_id = $3 AND unit_id = $4

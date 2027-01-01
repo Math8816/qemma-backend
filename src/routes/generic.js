@@ -15,9 +15,54 @@ const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { recordMovement } = require('../services/inventorySync');
+const {
+  getAverageCost,
+  setAverageCost,
+  syncProductUnitCosts,
+} = require('../services/inventoryCosting');
+const { lockInventoryTenant } = require('../services/inventoryLock');
 
 const router = express.Router();
 router.use(auditMiddleware);
+
+async function reconcileProductUnitCost({
+  user,
+  tenantId,
+  productId,
+  unitCost,
+  conversionFactor,
+  preferSuppliedCost = false,
+}) {
+  if (!tenantId || !productId) return;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
+    await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
+
+    const factor =
+      Number(conversionFactor) > 0 ? Number(conversionFactor) : 1;
+    const currentAverage = await getAverageCost(client, tenantId, productId);
+    if (preferSuppliedCost && Number(unitCost) > 0) {
+      await setAverageCost(
+        client,
+        tenantId,
+        productId,
+        Number(unitCost) / factor
+      );
+    } else if (currentAverage > 0) {
+      await syncProductUnitCosts(client, tenantId, productId, currentAverage);
+    }
+
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('Product unit cost sync failed:', err.message);
+  } finally {
+    client.release();
+  }
+}
 
 // ═══════════════════════════════════════════════
 //  Whitelist — كما في النسخة الحالية (آمن)
@@ -572,6 +617,17 @@ router.post('/:table', optionalAuth, async (req, res) => {
     // Auto-sync: product_units → inventory_log + stock (عبر recordMovement حتى تُحوَّل الوحدة إلى الأساس)
     if (table === 'product_units') {
       for (const row of inserted) {
+        await reconcileProductUnitCost({
+          user,
+          tenantId: row.tenant_id || user.tenant_id,
+          productId: row.product_id,
+          unitCost: row.cost,
+          conversionFactor: row.conversion_factor,
+          preferSuppliedCost: Number(row.cost) > 0,
+        });
+      }
+
+      for (const row of inserted) {
         const qty = Number(row.quantity) || 0;
         if (qty <= 0) continue;
 
@@ -597,6 +653,17 @@ router.post('/:table', optionalAuth, async (req, res) => {
             [row.unit_id]
           );
           const unitName = uRes.rows[0]?.name || null;
+          const costRes = await client.query(
+            `SELECT COALESCE(weighted_avg_cost, 0)::numeric AS cost
+               FROM products
+              WHERE id = $1 AND tenant_id = $2`,
+            [row.product_id, tenantId]
+          );
+          const averageCost = Number(costRes.rows[0]?.cost) || 0;
+          const openingFactor =
+            Number(row.conversion_factor) > 0
+              ? Number(row.conversion_factor)
+              : 1;
 
           // 3 تسجيل رصيد افتتاحي مع التحويل الصحيح إلى وحدة الأساس
           await recordMovement(client, {
@@ -609,6 +676,8 @@ router.post('/:table', optionalAuth, async (req, res) => {
             changeAmount: qty,
             entryType: 'opening',
             reason: 'رصيد افتتاحي',
+            unitCost: averageCost * openingFactor,
+            baseUnitCost: averageCost,
             createdBy: user.sub,
             createdByName: user.email,
           });
@@ -727,6 +796,16 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
       return res.status(400).json({ ok: false, error: 'No valid fields provided' });
     }
 
+    let previousUnit = null;
+    if (table === 'product_units') {
+      const previous = await queryAsUser(
+        user,
+        'SELECT * FROM product_units WHERE id = $1',
+        [id]
+      );
+      previousUnit = previous.rows[0] || null;
+    }
+
     const fields = Object.keys(data);
     const values = Object.values(data);
     const setClause = fields.map((f, i) => `${f}= $${i + 1}`).join(', ');
@@ -752,6 +831,30 @@ router.put('/:table/:id', optionalAuth, async (req, res) => {
       recordId: id,
       newData: result.rows[0],
     });
+
+    if (table === 'product_units') {
+      const updated = result.rows[0];
+      const costProvided = Object.prototype.hasOwnProperty.call(data, 'cost');
+      const costChanged =
+        costProvided &&
+        Number(updated.cost) !== Number(previousUnit?.cost || 0);
+
+      await reconcileProductUnitCost({
+        user,
+        tenantId: updated.tenant_id || user.tenant_id,
+        productId: updated.product_id,
+        unitCost: updated.cost,
+        conversionFactor: updated.conversion_factor,
+        preferSuppliedCost: costChanged && Number(updated.cost) > 0,
+      });
+
+      const refreshed = await queryAsUser(
+        user,
+        'SELECT * FROM product_units WHERE id = $1',
+        [id]
+      );
+      if (refreshed.rows[0]) result.rows[0] = refreshed.rows[0];
+    }
 
     res.json({ ok: true, table, data: result.rows[0] });
   } catch (err) {

@@ -58,7 +58,8 @@ router.get('/full', optionalAuth, async (req, res) => {
         `SELECT pu.*, u.name AS unit_name, u.symbol AS unit_symbol, pu.is_base
  FROM product_units pu
  LEFT JOIN units u ON u.id = pu.unit_id
- WHERE pu.tenant_id = $1`,
+ WHERE pu.tenant_id = $1
+ ORDER BY pu.product_id, pu.is_base DESC, (COALESCE(pu.conversion_factor, 1) = 1) DESC, pu.created_at`,
         [tenantId]
       ),
       queryAsUser(
@@ -296,40 +297,13 @@ router.get('/transactions', optionalAuth, async (req, res) => {
 // استقبال دفعة عمليات offline
 // ═══════════════════════════════════════════════
 router.post('/batch', optionalAuth, async (req, res) => {
-  try {
-    const user = req.user;
-    if (!user?.sub) {
-      return res.status(401).json({ ok: false, error: 'Authentication required' });
-    }
-
-    const { operations } = req.body;
-    if (!Array.isArray(operations)) {
-      return res.status(400).json({
-        ok: false,
-        error: 'operations must be an array',
-      });
-    }
-
-    const results = [];
-
-    for (const op of operations) {
-      try {
-        const result = await processOperation(user, op);
-        results.push({ id: op.id, status: 'success', result });
-      } catch (err) {
-        results.push({ id: op.id, status: 'failed', error: err.message });
-      }
-    }
-
-    res.json({ ok: true, results });
-  } catch (err) {
-    console.error('POST /api/sync/batch error:', err.message);
-    res.status(500).json({ ok: false, error: 'internal_server_error' });
-  }
+  return res.status(410).json({
+    ok: false,
+    error: 'sync_batch_disabled',
+    message: 'تم إيقاف المزامنة العامة القديمة. استخدم مسارات الفواتير والمرتجعات والدفعات الرسمية.',
+  });
 });
 
-// ═══════════════════════════════════════════════
-//  Helper: تنفيذ عملية واحدة
 // ═══════════════════════════════════════════════
 async function processOperation(user, op) {
   const { table, operation, recordId, data } = op;

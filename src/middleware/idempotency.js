@@ -1,52 +1,62 @@
 // ═══════════════════════════════════════════════════════════
 //  Idempotency Middleware
-//  يمنع تكرار العمليات عند إعادة الإرسال
+//  يمنع تكرار العمليات عند إعادة الإرسال.
+//  المفتاح مخزّن مركّبًا: المنشأة + المستخدم + المسار + مفتاح العميل
+//  حتى لا تتصادم محلات/مستخدمون مختلفون على نفس المفتاح.
 // ═══════════════════════════════════════════════════════════
 const pool = require('../db');
 
+const RETENTION = "30 days";
+
+function storageKeyFor(req, rawKey) {
+  const tenant = req.user?.tenant_id || 'no-tenant';
+  const user = req.user?.sub || 'no-user';
+  const route = `${req.baseUrl || ''}${req.path || ''}`;
+  return `${tenant}:${user}:${req.method}:${route}:${rawKey}`;
+}
+
 function idempotencyMiddleware(req, res, next) {
-  const key = req.headers['idempotency-key'];
+  const rawKey = req.headers['idempotency-key'];
 
-  // ─── لا يوجد مفتاح → تجاهل ───
-  if (!key) return next();
-
-  // ─── لا يوجد مستخدم → تجاهل ───
+  if (!rawKey) return next();
   if (!req.user?.sub) return next();
 
-  // ═══ تحقق من وجود المفتاح مسبقاً ═══
+  const storageKey = storageKeyFor(req, rawKey);
+  const endpoint = `${req.method}${req.baseUrl || ''}${req.path || ''}`;
+
   pool.query(
-    `SELECT response_data, created_at
- FROM idempotency_keys
- WHERE key = $1 
- AND user_id = $2
- AND expires_at > NOW()`,
-    [key, req.user.sub]
+    `SELECT response_data
+       FROM idempotency_keys
+      WHERE expires_at > NOW()
+        AND (
+          key = $1
+          OR (key = $2 AND user_id = $3)
+        )
+      LIMIT 1`,
+    [storageKey, rawKey, req.user.sub]
   ).then(({ rows }) => {
     if (rows.length > 0) {
-      // ─── المفتاح موجود → أعد الرد الأصلي ───
-      console.log(` Idempotency hit: ${key}`);
+      console.log(` Idempotency hit: ${rawKey}`);
       return res.status(200).json({
         ...rows[0].response_data,
         _idempotent: true,
       });
     }
 
-    // ═══ اعترض الرد الأصلي لحفظه ═══
     const originalJson = res.json.bind(res);
 
     res.json = function (data) {
-      // ─── احفظ المفتاح فقط عند النجاح (2xx) ───
       if (res.statusCode >= 200 && res.statusCode < 300) {
         pool.query(
           `INSERT INTO idempotency_keys
- (key, user_id, tenant_id, endpoint, response_data)
- VALUES ($1, $2, $3, $4, $5)
+ (key, user_id, tenant_id, endpoint, response_data, expires_at)
+ VALUES ($1, $2, $3, $4, $5, NOW() + INTERVAL '${RETENTION}')
  ON CONFLICT (key) DO NOTHING`,
           [
-            key,
+            storageKey,
             req.user.sub,
             req.user.tenant_id || null,
-            `${req.method}${req.path}`,
+            endpoint,
             JSON.stringify(data),
           ]
         ).catch(err => console.error('Idempotency save error:', err.message));
@@ -57,7 +67,7 @@ function idempotencyMiddleware(req, res, next) {
     next();
   }).catch(err => {
     console.error('Idempotency check error:', err.message);
-    next();   // لا نُفشل العملية الأساسية
+    next();
   });
 }
 

@@ -11,6 +11,14 @@ const { queryAsUser } = require('../db-rls');
 const { optionalAuth } = require('../middleware/auth');
 const { auditMiddleware } = require('../middleware/audit');
 const { recordMovement } = require('../services/inventorySync');
+const {
+  applyInventoryCostMovement,
+  getAverageCost,
+} = require('../services/inventoryCosting');
+const { lockInventoryTenant } = require('../services/inventoryLock');
+const { assertPeriodOpen } = require('../services/accountingPeriodLock');
+const { factorOf } = require('../helpers/unitConversion');
+const { requirePermission } = require('../middleware/permissions');
 const { sendDbError } = require('../utils/dbErrorResponse');
 
 const router = express.Router();
@@ -339,7 +347,7 @@ router.post('/rls/verify-balance', optionalAuth, async (req, res) => {
 // تعديل يدوي — يستخدم recordMovement
 // يقبل type أو entry_type
 // ═══════════════════════════════════════════════
-router.post('/rls/adjust', optionalAuth, async (req, res) => {
+router.post('/rls/adjust', optionalAuth, requirePermission('inventory'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -363,6 +371,7 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
     } = req.body;
 
     const finalEntryType = entry_type || type || 'adjustment';
+    const numericChange = Number(change_amount);
 
     if (!product_id || !unit_id || change_amount === undefined) {
       return res.status(400).json({
@@ -370,10 +379,19 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
         error: 'product_id, unit_id, change_amount are required',
       });
     }
+    if (!Number.isFinite(numericChange) || numericChange === 0) {
+      return res.status(400).json({ ok: false, error: 'invalid_change_amount' });
+    }
+    if (!['adjustment', 'opening'].includes(finalEntryType)) {
+      return res.status(400).json({ ok: false, error: 'invalid_entry_type' });
+    }
 
+    const movementDate = new Date().toISOString().split('T')[0];
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
+    await assertPeriodOpen(client, tenantId, movementDate);
 
     // قبل الاستدعاء
    let finalProductName = product_name;
@@ -382,19 +400,36 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
      finalProductName = pr.rows[0]?.name || null;
    }
 
+    const factor = await factorOf(client, product_id, unit_id);
+    const currentAverage = await getAverageCost(client, tenantId, product_id);
+    const suppliedCost = Number(unit_cost) || 0;
+    const baseUnitCost =
+      suppliedCost > 0
+        ? suppliedCost / Math.max(factor, 0.0001)
+        : currentAverage;
+
+    await applyInventoryCostMovement({
+      client,
+      tenantId,
+      productId: product_id,
+      baseQuantityDelta: numericChange * factor,
+      baseUnitCost,
+    });
+
     const result = await recordMovement(client, {
       tenantId,
       organizationId: user.organization_id || null,
       productId: product_id,
       productName: finalProductName,
       unitId: unit_id,
-      changeAmount: Number(change_amount),
+      changeAmount: numericChange,
       entryType: finalEntryType,
       reason: reason || 'تعديل يدوي',
-      unitCost: Number(unit_cost) || 0,
+      unitCost: suppliedCost,
+      baseUnitCost,
       createdBy: user.sub,
       createdByName: user.email,
-      date: new Date().toISOString().split('T')[0],
+      date: movementDate,
       allowNegative: false,
     });
 
@@ -434,7 +469,7 @@ router.post('/rls/adjust', optionalAuth, async (req, res) => {
 //  POST /api/stock/rls/apply-invoice
 // يستخدم recordMovement
 // ═══════════════════════════════════════════════
-router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
+router.post('/rls/apply-invoice', optionalAuth, requirePermission('inventory'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -451,10 +486,29 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
     if (!['sale', 'purchase'].includes(invoiceType)) {
       return res.status(400).json({ ok: false, error: 'invalid invoiceType' });
     }
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ ok: false, error: 'items_required' });
+    }
 
+    const finalDate = date || new Date().toISOString().split('T')[0];
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
+    await assertPeriodOpen(client, tenantId, finalDate);
+
+    if (invoiceId) {
+      const alreadyApplied = await client.query(
+        `SELECT 1 FROM inventory_log
+          WHERE tenant_id = $1 AND reference_id = $2 AND entry_type = $3
+          LIMIT 1`,
+        [tenantId, invoiceId, invoiceType]
+      );
+      if (alreadyApplied.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ ok: false, error: 'already_applied' });
+      }
+    }
 
     const results = [];
     const errors = [];
@@ -462,6 +516,31 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
 
     for (const item of items) {
       try {
+        const factor = await factorOf(client, item.product_id, item.unit_id);
+        const suppliedCost = Number(item.cost || item.price || 0);
+        const currentAverage =
+          invoiceType === 'sale'
+            ? await getAverageCost(client, tenantId, item.product_id)
+            : 0;
+        const unitCost =
+          invoiceType === 'sale'
+            ? currentAverage * factor
+            : suppliedCost;
+        const baseUnitCost =
+          invoiceType === 'sale'
+            ? currentAverage
+            : suppliedCost / Math.max(factor, 0.0001);
+
+        if (invoiceType === 'purchase' && suppliedCost > 0) {
+          await applyInventoryCostMovement({
+            client,
+            tenantId,
+            productId: item.product_id,
+            baseQuantityDelta: Math.abs(Number(item.quantity) || 0) * factor,
+            baseUnitCost,
+          });
+        }
+
         const r = await recordMovement(client, {
           tenantId,
           organizationId: user.organization_id || null,
@@ -473,15 +552,26 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
           reason: invoiceType === 'sale' ? 'فاتورة مبيعات' : 'فاتورة مشتريات',
           referenceId: invoiceId,
           referenceNumber: invoiceNumber,
-          unitCost: Number(item.cost || item.price || 0),
+          unitCost,
+          baseUnitCost,
           createdBy: user.sub,
           createdByName: user.email,
-          date: date || new Date().toISOString().split('T')[0],
+          date: finalDate,
         });
         results.push({ product_id: item.product_id, ...r });
       } catch (e) {
         errors.push({ product_id: item.product_id, error: e.message });
       }
+    }
+
+    if (errors.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(409).json({
+        ok: false,
+        error: 'invoice_stock_failed',
+        message: 'فشلت العملية بالكامل — لم يتم تعديل المخزون',
+        errors,
+      });
     }
 
     await client.query('COMMIT');
@@ -493,7 +583,7 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
       newData: { results, errors },
     });
 
-    res.json({ ok: errors.length === 0, applied: results.length, errors, results });
+    res.json({ ok: true, applied: results.length, errors, results });
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     console.error('POST /stock/rls/apply-invoice error:', err.message);
@@ -516,7 +606,7 @@ router.post('/rls/apply-invoice', optionalAuth, async (req, res) => {
 //  POST /api/stock/rls/apply-return
 // يستخدم recordMovement
 // ═══════════════════════════════════════════════
-router.post('/rls/apply-return', optionalAuth, async (req, res) => {
+router.post('/rls/apply-return', optionalAuth, requirePermission('inventory'), async (req, res) => {
   const client = await pool.connect();
   try {
     const user = req.user;
@@ -533,10 +623,29 @@ router.post('/rls/apply-return', optionalAuth, async (req, res) => {
     if (!['sales_return', 'purchase_return'].includes(returnType)) {
       return res.status(400).json({ ok: false, error: 'invalid returnType' });
     }
+    if (!Array.isArray(items) || items.length === 0) {
+      return res.status(400).json({ ok: false, error: 'items_required' });
+    }
 
+    const finalDate = date || new Date().toISOString().split('T')[0];
     await client.query('BEGIN');
     await client.query(`SELECT set_config('app.user_id', $1, true)`, [user.sub]);
     await client.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
+    await lockInventoryTenant(client, tenantId);
+    await assertPeriodOpen(client, tenantId, finalDate);
+
+    if (returnId) {
+      const alreadyApplied = await client.query(
+        `SELECT 1 FROM inventory_log
+          WHERE tenant_id = $1 AND reference_id = $2 AND entry_type = $3
+          LIMIT 1`,
+        [tenantId, returnId, returnType]
+      );
+      if (alreadyApplied.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({ ok: false, error: 'already_applied' });
+      }
+    }
 
     const results = [];
     const errors = [];
@@ -544,6 +653,23 @@ router.post('/rls/apply-return', optionalAuth, async (req, res) => {
 
     for (const item of items) {
       try {
+        const factor = await factorOf(client, item.product_id, item.unit_id);
+        const currentAverage = await getAverageCost(client, tenantId, item.product_id);
+        const suppliedCost = Number(item.price || item.cost || 0);
+        const baseUnitCost =
+          returnType === 'sales_return'
+            ? currentAverage
+            : suppliedCost / Math.max(factor, 0.0001);
+        const unitCost = baseUnitCost * factor;
+
+        await applyInventoryCostMovement({
+          client,
+          tenantId,
+          productId: item.product_id,
+          baseQuantityDelta: direction * (Number(item.quantity) || 0) * factor,
+          baseUnitCost,
+        });
+
         const r = await recordMovement(client, {
           tenantId,
           organizationId: user.organization_id || null,
@@ -555,10 +681,11 @@ router.post('/rls/apply-return', optionalAuth, async (req, res) => {
           reason: returnType === 'sales_return' ? 'مرتجع مبيعات' : 'مرتجع مشتريات',
           referenceId: returnId,
           referenceNumber: returnNumber,
-          unitCost: Number(item.price || item.cost || 0),
+          unitCost,
+          baseUnitCost,
           createdBy: user.sub,
           createdByName: user.email,
-          date: date || new Date().toISOString().split('T')[0],
+          date: finalDate,
           allowNegative: false,
         });
         results.push({ product_id: item.product_id, ...r });

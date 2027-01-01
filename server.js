@@ -481,6 +481,16 @@ serverInstance = app.listen(PORT, () => {
     console.warn('⚠️ Backup encryption status check failed:', err.message);
   }
 
+  // Periodic cleanup for expired idempotency keys (offline retries can span days).
+  const idempotencyCleanup = setInterval(() => {
+    pool
+      .query('DELETE FROM idempotency_keys WHERE expires_at < NOW()')
+      .catch((err) => {
+        console.warn('⚠️ idempotency cleanup failed:', err.message);
+      });
+  }, 60 * 60 * 1000);
+  idempotencyCleanup.unref?.();
+
   // Upgrade old gzip(JSON) backups to encrypted .qbak in the background.
   const migrationTimer = setTimeout(async () => {
     try {
