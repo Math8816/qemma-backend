@@ -16,6 +16,29 @@ const { ensureDefaultTreasury } = require('../services/treasuryDefaults');
 const { setTenantCountry } = require('../services/currency/currencyService');
 const { normalizeCountry } = require('../services/currency/countries');
 const { resolvePharmacyAccess } = require('../services/pharmacy/access');
+const {
+  ACCESS_TOKEN_TTL_SECONDS,
+  LOGIN_FAILURE_DELAY_MS,
+  getSessionPolicy,
+  absoluteExpiryDate,
+  isSessionIdleExpired,
+  isSessionAbsoluteExpired,
+} = require('../services/authPolicy');
+const {
+  isLoginLocked,
+  recordLoginFailure,
+  clearLoginFailures,
+} = require('../services/loginAttempts');
+const {
+  invalidateSessionCache,
+  invalidateUserSessionsCache,
+} = require('../middleware/auth');
+const {
+  apiLimiter,
+  loginIpLimiter,
+  loginLimiter,
+  refreshLimiter,
+} = require('../middleware/rateLimit');
 
 const {
   validate,
@@ -29,7 +52,7 @@ const {
 const router = express.Router();
 
 const JWT_SECRET = process.env.JWT_SECRET || 'qemma-local-dev-secret';
-const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '1h';
+const DUMMY_PASSWORD_HASH = bcrypt.hashSync('qemma-invalid-password', 10);
 
 // ═══════════════════════════════════════════════════════════
 // Helper — كلمة مرور تجريبية (Trial + 4 أرقام) — مثل Trial1234
@@ -153,9 +176,37 @@ function buildUserObject(user) {
 }
 
 // ═══════════════════════════════════════════════════════════
-// Helper — إصدار access_token
+// Helper — الجلسات والرموز
 // ═══════════════════════════════════════════════════════════
-function issueAccessToken(user) {
+async function createSession(user, req) {
+  const startedAt = new Date();
+  const absoluteExpiresAt = absoluteExpiryDate(user.role, startedAt.getTime());
+  const { rows } = await pool.query(
+    `INSERT INTO user_sessions
+       (user_id, started_at, last_seen_at, absolute_expires_at,
+        ip_address, user_agent)
+     VALUES ($1, $2, $2, $3, $4, $5)
+     RETURNING *`,
+    [
+      user.id,
+      startedAt,
+      absoluteExpiresAt,
+      req.ip || null,
+      req.headers['user-agent'] || null,
+    ]
+  );
+  return rows[0];
+}
+
+async function getSessionById(sessionId) {
+  const { rows } = await pool.query(
+    `SELECT * FROM user_sessions WHERE id = $1 LIMIT 1`,
+    [sessionId]
+  );
+  return rows[0] || null;
+}
+
+function issueAccessToken(user, sessionId = null) {
   return jwt.sign(
     {
       sub: user.id,
@@ -163,40 +214,59 @@ function issueAccessToken(user) {
       role: user.role,
       tenant_id: user.tenant_id || null,
       organization_id: user.organization_id || null,
+      ...(sessionId ? { sid: sessionId } : {}),
     },
     JWT_SECRET,
-    { expiresIn: JWT_EXPIRES_IN }
+    { expiresIn: ACCESS_TOKEN_TTL_SECONDS }
   );
 }
 
-// ═══════════════════════════════════════════════════════════
-// Helper — إصدار Refresh Token (يُحفظ في DB)
-// ═══════════════════════════════════════════════════════════
-async function issueRefreshToken(userId, req) {
+async function issueRefreshToken(userId, req, sessionId, expiresAt) {
   const token = crypto.randomBytes(64).toString('hex');
-  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-
   await pool.query(
-    `INSERT INTO refresh_tokens (user_id, token, expires_at, user_agent, ip_address)
- VALUES ($1, $2, $3, $4, $5)`,
+    `INSERT INTO refresh_tokens
+       (user_id, token, expires_at, session_id, user_agent, ip_address)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
     [
       userId,
       token,
       expiresAt,
+      sessionId || null,
       req.headers['user-agent'] || null,
       req.ip || null,
     ]
   );
-
   return { token, expiresAt };
 }
 
-// ═══════════════════════════════════════════════════════════
-// Helper — بناء استجابة موحّدة
-// ═══════════════════════════════════════════════════════════
-async function buildAuthResponse(user, req) {
-  const accessToken = issueAccessToken(user);
-  const { token: refreshToken } = await issueRefreshToken(user.id, req);
+function buildSessionMetadata(session, role) {
+  return {
+    session_id: session.id,
+    absolute_expires_at: session.absolute_expires_at,
+    idle_timeout_minutes: getSessionPolicy(role).idleMinutes,
+  };
+}
+
+async function sessionMetaForRequest(req, role) {
+  if (!req.user?.sid) return null;
+  const session = await getSessionById(req.user.sid);
+  if (!session) return null;
+  return {
+    ...buildSessionMetadata(session, role),
+    started_at: session.started_at,
+    last_seen_at: session.last_seen_at,
+  };
+}
+
+async function buildAuthResponse(user, req, { session = null } = {}) {
+  const activeSession = session || (await createSession(user, req));
+  const accessToken = issueAccessToken(user, activeSession.id);
+  const { token: refreshToken } = await issueRefreshToken(
+    user.id,
+    req,
+    activeSession.id,
+    activeSession.absolute_expires_at
+  );
   const context = await buildUserContext(user);
   const userObject = buildUserObject(user);
   userObject.pharmacy_enabled = context.pharmacy_enabled === true;
@@ -204,19 +274,62 @@ async function buildAuthResponse(user, req) {
   return {
     access_token: accessToken,
     token_type: 'bearer',
-    expires_in: 3600,
-    expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+    expires_at: new Date(
+      Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000
+    ).toISOString(),
     refresh_token: refreshToken,
+    ...buildSessionMetadata(activeSession, user.role),
     user: userObject,
     context,
   };
 }
 
 // ═══════════════════════════════════════════════════════════
+// Helper — فشل login موحّد + تأخير تدريجي + قفل مؤقت
+// ═══════════════════════════════════════════════════════════
+async function rejectInvalidLogin(email, res) {
+  let failure = { attempts: 1, locked: false };
+  try {
+    failure = await recordLoginFailure(email);
+  } catch (err) {
+    console.error('recordLoginFailure error:', err.message);
+  }
+
+  const delay = Math.min(
+    2000,
+    LOGIN_FAILURE_DELAY_MS * Math.max(1, failure.attempts || 1)
+  );
+  if (delay > 0) {
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+
+  if (failure.locked) {
+    if (failure.retryAfterSeconds) {
+      res.setHeader('Retry-After', String(failure.retryAfterSeconds));
+    }
+    return res.status(429).json({
+      error: 'too_many_attempts',
+      error_description: 'محاولات دخول كثيرة. حاول لاحقًا.',
+    });
+  }
+
+  return res.status(400).json({
+    error: 'invalid_grant',
+    error_description: 'Invalid login credentials',
+  });
+}
+
+// ═══════════════════════════════════════════════════════════
 //  POST /auth/v1/token?grant_type=password
 //  تسجيل دخول موحّد (يعمل لـ users + trial_signups)
 // ═══════════════════════════════════════════════════════════
-router.post('/token', validate(loginSchema), async (req, res) => {
+router.post(
+  '/token',
+  loginIpLimiter,
+  loginLimiter,
+  validate(loginSchema),
+  async (req, res) => {
   const grantType = req.query.grant_type;
   if (grantType !== 'password') {
     return res.status(400).json({
@@ -229,6 +342,17 @@ router.post('/token', validate(loginSchema), async (req, res) => {
   const normalizedEmail = email.toLowerCase().trim();
 
   try {
+    const lock = await isLoginLocked(normalizedEmail);
+    if (lock.locked) {
+      if (lock.retryAfterSeconds) {
+        res.setHeader('Retry-After', String(lock.retryAfterSeconds));
+      }
+      return res.status(429).json({
+        error: 'too_many_attempts',
+        error_description: 'محاولات دخول كثيرة. حاول لاحقًا.',
+      });
+    }
+
     // trial_signups هو المصدر الوحيد لحسابات التجربة؛ افحصه قبل users.
     const { rows: trialAccountRows } = await pool.query(
       `SELECT id FROM trial_signups WHERE email = $1 LIMIT 1`,
@@ -249,29 +373,16 @@ router.post('/token', validate(loginSchema), async (req, res) => {
     if (userRows.length > 0 && !hasTrialAccount) {
       const user = userRows[0];
 
-      // ─── فحص is_active ───
-      if (user.is_active === false) {
-        return res.status(403).json({
-          error: 'account_disabled',
-          error_description: 'Account is disabled. Contact admin.',
-        });
+      // ─── فحص كلمة المرور + حالة الحساب (رسالة موحّدة) ───
+      const passwordOk = await bcrypt.compare(
+        password,
+        user.password_hash || DUMMY_PASSWORD_HASH
+      );
+      if (!passwordOk || user.is_active === false || !user.password_hash) {
+        return rejectInvalidLogin(normalizedEmail, res);
       }
 
-      // ─── فحص كلمة المرور ───
-      if (!user.password_hash) {
-        return res.status(400).json({
-          error: 'invalid_grant',
-          error_description: 'Account not configured. Contact admin.',
-        });
-      }
-
-      const passwordOk = await bcrypt.compare(password, user.password_hash);
-      if (!passwordOk) {
-        return res.status(400).json({
-          error: 'invalid_grant',
-          error_description: 'Invalid login credentials',
-        });
-      }
+      await clearLoginFailures(normalizedEmail);
 
       // ─── قبول الدعوة تلقائياً ───
       if (user.invite_status === 'pending') {
@@ -342,21 +453,15 @@ if (trialRows.length > 0) {
   }
 
   // ═══ 2.2 فحص كلمة المرور ═══
-  if (!trial.password_hash) {
-    // حساب قديم بدون password_hash
-    return res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'حسابك التجريبي يحتاج تحديث. يرجى التواصل مع الدعم.',
-    });
+  const passwordOk = await bcrypt.compare(
+    password,
+    trial.password_hash || DUMMY_PASSWORD_HASH
+  );
+  if (!passwordOk || !trial.password_hash) {
+    return rejectInvalidLogin(normalizedEmail, res);
   }
 
-  const passwordOk = await bcrypt.compare(password, trial.password_hash);
-  if (!passwordOk) {
-    return res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'بيانات الدخول غير صحيحة',
-    });
-  }
+  await clearLoginFailures(normalizedEmail);
 
   // ═══ 2.3 بناء كائن user مؤقت للـ trial ═══
   const trialUser = {
@@ -376,17 +481,14 @@ if (trialRows.length > 0) {
     [trial.id]
   );
 
-  // ═══ 2.5 إصدار access_token ═══
-  const accessToken = jwt.sign(
-    {
-      sub: trial.id,
-      email: trial.email,
-      role: 'trial_store_admin',
-      tenant_id: trial.tenant_id,
-      organization_id: null,
-    },
-    JWT_SECRET,
-    { expiresIn: JWT_EXPIRES_IN }
+  // ═══ 2.5 جلسة + access_token + refresh_token ═══
+  const trialSession = await createSession(trialUser, req);
+  const accessToken = issueAccessToken(trialUser, trialSession.id);
+  const trialRefresh = await issueRefreshToken(
+    trialUser.id,
+    req,
+    trialSession.id,
+    trialSession.absolute_expires_at
   );
 
   // ═══ 2.6 context للـ trial ═══
@@ -429,9 +531,12 @@ if (trialRows.length > 0) {
   return res.json({
     access_token: accessToken,
     token_type: 'bearer',
-    expires_in: 3600,
-    expires_at: new Date(Date.now() + 3600 * 1000).toISOString(),
-    refresh_token: null,
+    expires_in: ACCESS_TOKEN_TTL_SECONDS,
+    expires_at: new Date(
+      Date.now() + ACCESS_TOKEN_TTL_SECONDS * 1000
+    ).toISOString(),
+    refresh_token: trialRefresh.token,
+    ...buildSessionMetadata(trialSession, 'trial_store_admin'),
     user: trialUserObject,
     context: trialContext,
     is_trial: true,
@@ -443,12 +548,10 @@ if (trialRows.length > 0) {
 }
 
     // ═══════════════════════════════════════════════════════
-    // 3. لم يُعثر على المستخدم
+    // 3. لم يُعثر على المستخدم — نفس التكلفة والاستجابة
     // ═══════════════════════════════════════════════════════
-    return res.status(400).json({
-      error: 'invalid_grant',
-      error_description: 'Invalid login credentials',
-    });
+    await bcrypt.compare(password, DUMMY_PASSWORD_HASH);
+    return rejectInvalidLogin(normalizedEmail, res);
 
   } catch (err) {
     console.error('Auth /token error:', err.message);
@@ -464,13 +567,10 @@ if (trialRows.length > 0) {
 //  جلب الجلسة الكاملة من access_token (للدخول المباشر)
 // ═══════════════════════════════════════════════════════════
 router.get('/session', async (req, res) => {
-  const auth = req.headers.authorization || '';
-  const token = auth.replace('Bearer ', '').trim();
-  if (!token) return res.status(401).json({ error: 'missing_token' });
+  if (!req.user) return res.status(401).json({ error: 'invalid_token' });
+  const payload = req.user;
 
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
-
     // trial_signups أولًا: وجود صف trial يمنع الدخول عبر users وإن انتهت التجربة.
     const { rows: trialAccountRows } = await pool.query(
       `SELECT id FROM trial_signups WHERE id = $1 LIMIT 1`,
@@ -498,6 +598,7 @@ router.get('/session', async (req, res) => {
       return res.json({
         user: userObject,
         context,
+        session: await sessionMetaForRequest(req, user.role),
       });
     }
 
@@ -561,7 +662,11 @@ router.get('/session', async (req, res) => {
       const trialUserObject = buildUserObject(trialUser);
       trialUserObject.pharmacy_enabled = trialAccess.allowed === true;
 
-      return res.json({ user: trialUserObject, context: trialContext });
+      return res.json({
+        user: trialUserObject,
+        context: trialContext,
+        session: await sessionMetaForRequest(req, 'trial_store_admin'),
+      });
     }
 
     return res.status(404).json({ error: 'user_not_found' });
@@ -574,15 +679,23 @@ router.get('/session', async (req, res) => {
 });
 
 // ═══════════════════════════════════════════════════════════
+//  POST /auth/v1/session/touch — إثبات نشاط المستخدم
+// ═══════════════════════════════════════════════════════════
+router.post('/session/touch', apiLimiter, async (req, res) => {
+  if (!req.user) {
+    return res.status(401).json({ error: 'invalid_token' });
+  }
+  return res.json({ ok: true });
+});
+
+// ═══════════════════════════════════════════════════════════
 //  GET /auth/v1/user — للتوافق مع الكود القديم
 // ═══════════════════════════════════════════════════════════
 router.get('/user', async (req, res) => {
-  const auth = req.headers.authorization || '';
-  const token = auth.replace('Bearer ', '').trim();
-  if (!token) return res.status(401).json({ error: 'missing_token' });
+  if (!req.user) return res.status(401).json({ error: 'invalid_token' });
+  const payload = req.user;
 
   try {
-    const payload = jwt.verify(token, JWT_SECRET);
     const { rows } = await pool.query(
       `SELECT u.id, u.email, u.full_name, u.phone, u.role,
  u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.created_at,
@@ -608,6 +721,7 @@ router.get('/user', async (req, res) => {
       organization_id: rows[0].organization_id || null,
     });
     userObject.pharmacy_enabled = access.allowed === true;
+    userObject.session = await sessionMetaForRequest(req, rows[0].role);
     res.json(userObject);
   } catch (err) {
     res.status(401).json({ error: 'invalid_token', error_description: err.message });
@@ -617,7 +731,7 @@ router.get('/user', async (req, res) => {
 // ═══════════════════════════════════════════════════════════
 //  POST /auth/v1/token/refresh
 // ═══════════════════════════════════════════════════════════
-router.post('/token/refresh', async (req, res) => {
+router.post('/token/refresh', refreshLimiter, async (req, res) => {
   try {
     const { refresh_token } = req.body || {};
     if (!refresh_token) {
@@ -628,48 +742,86 @@ router.post('/token/refresh', async (req, res) => {
     }
 
     const { rows } = await pool.query(
-      `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at,
- u.id AS uid, u.email, u.full_name, u.role,
- u.tenant_id, u.organization_id, u.is_active, u.invite_status, u.phone
- FROM refresh_tokens rt
- JOIN users u ON u.id = rt.user_id
- WHERE rt.token = $1`,
+      `SELECT rt.id, rt.user_id, rt.expires_at, rt.revoked_at, rt.session_id,
+              s.started_at, s.last_seen_at, s.absolute_expires_at,
+              s.revoked_at AS session_revoked_at,
+              u.id AS uid, u.email, u.full_name, u.role,
+              u.tenant_id, u.organization_id, u.is_active,
+              u.invite_status, u.phone
+         FROM refresh_tokens rt
+         JOIN users u ON u.id = rt.user_id
+         LEFT JOIN user_sessions s ON s.id = rt.session_id
+        WHERE rt.token = $1`,
       [refresh_token]
     );
 
     if (!rows.length) {
-      return res.status(401).json({ error: 'invalid_grant', error_description: 'Invalid refresh token' });
+      return res.status(401).json({
+        error: 'invalid_grant',
+        error_description: 'Invalid refresh token',
+      });
     }
 
     const record = rows[0];
+
+    // Reuse of a rotated refresh token revokes the entire session.
     if (record.revoked_at) {
-      return res.status(401).json({ error: 'invalid_grant', error_description: 'Refresh token revoked' });
+      if (record.session_id) {
+        await pool.query(
+          `UPDATE refresh_tokens SET revoked_at = COALESCE(revoked_at, NOW())
+            WHERE session_id = $1 AND revoked_at IS NULL`,
+          [record.session_id]
+        );
+        await pool.query(
+          `UPDATE user_sessions
+              SET revoked_at = COALESCE(revoked_at, NOW()),
+                  revoke_reason = COALESCE(revoke_reason, 'refresh_reuse'),
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [record.session_id]
+        );
+        invalidateSessionCache(record.session_id);
+      }
+      return res.status(401).json({
+        error: 'invalid_grant',
+        error_description: 'Refresh token revoked',
+      });
     }
+
     if (new Date(record.expires_at) < new Date()) {
-      return res.status(401).json({ error: 'invalid_grant', error_description: 'Refresh token expired' });
+      return res.status(401).json({
+        error: 'invalid_grant',
+        error_description: 'Refresh token expired',
+      });
     }
     if (record.is_active === false) {
-      return res.status(403).json({ error: 'account_disabled', error_description: 'Account is disabled' });
+      return res.status(403).json({
+        error: 'account_disabled',
+        error_description: 'Account is disabled',
+      });
     }
 
     // حسابات التجربة تُتحقق من trial_signups أولًا (المصدر الوحيد للصلاحية).
     const trialRes = await pool.query(
       `SELECT id, trial_ends_at FROM trial_signups
- WHERE id = $1 OR email = $2 LIMIT 1`,
+        WHERE id = $1 OR email = $2 LIMIT 1`,
       [record.uid, record.email]
     );
     if (record.role === 'trial_store_admin' && !trialRes.rows.length) {
-      return res.status(401).json({ error: 'invalid_grant', error_description: 'Trial account not found' });
+      return res.status(401).json({
+        error: 'invalid_grant',
+        error_description: 'Trial account not found',
+      });
     }
-    if (trialRes.rows.length && new Date() >= new Date(trialRes.rows[0].trial_ends_at)) {
+    if (
+      trialRes.rows.length &&
+      new Date() >= new Date(trialRes.rows[0].trial_ends_at)
+    ) {
       return res.status(403).json({
         error: 'trial_expired',
         error_description: 'انتهت فترة التجربة. يرجى الترقية للاستمرار.',
       });
     }
-
-    // Rotation
-    await pool.query(`UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1`, [record.id]);
 
     const user = {
       id: record.uid,
@@ -683,11 +835,83 @@ router.post('/token/refresh', async (req, res) => {
       invite_status: record.invite_status,
     };
 
-    const response = await buildAuthResponse(user, req);
+    let session = null;
+    if (record.session_id) {
+      if (record.session_revoked_at) {
+        return res.status(401).json({
+          error: 'invalid_grant',
+          error_description: 'Session revoked',
+        });
+      }
+      session = {
+        id: record.session_id,
+        started_at: record.started_at,
+        last_seen_at: record.last_seen_at,
+        absolute_expires_at: record.absolute_expires_at,
+        revoked_at: record.session_revoked_at,
+        user_id: record.user_id,
+      };
+      const now = Date.now();
+      const clientActivityMs = Date.parse(req.body?.last_activity_at || '');
+      if (
+        Number.isFinite(clientActivityMs) &&
+        clientActivityMs <= now + 60 * 1000
+      ) {
+        session.last_seen_at = new Date(
+          Math.max(
+            new Date(session.last_seen_at).getTime(),
+            clientActivityMs
+          )
+        );
+      }
+      if (
+        isSessionAbsoluteExpired(session, now) ||
+        isSessionIdleExpired(session, record.role, now)
+      ) {
+        await pool.query(
+          `UPDATE user_sessions
+              SET revoked_at = COALESCE(revoked_at, NOW()),
+                  revoke_reason = COALESCE(revoke_reason, 'expired'),
+                  updated_at = NOW()
+            WHERE id = $1`,
+          [session.id]
+        );
+        invalidateSessionCache(session.id);
+        return res.status(401).json({
+          error: 'invalid_grant',
+          error_description: 'Session expired',
+        });
+      }
+    } else {
+      // Legacy refresh token created before session tracking.
+      session = await createSession(user, req);
+      await pool.query(
+        `UPDATE refresh_tokens SET session_id = $1 WHERE id = $2`,
+        [session.id, record.id]
+      );
+    }
+
+    // Rotation: revoke the old token and issue a replacement in the same session.
+    await pool.query(
+      `UPDATE refresh_tokens SET revoked_at = NOW() WHERE id = $1`,
+      [record.id]
+    );
+    await pool.query(
+      `UPDATE user_sessions
+          SET last_seen_at = NOW(), updated_at = NOW()
+        WHERE id = $1`,
+      [session.id]
+    );
+    session.last_seen_at = new Date();
+
+    const response = await buildAuthResponse(user, req, { session });
     res.json(response);
   } catch (err) {
     console.error('Refresh error:', err.message);
-    res.status(500).json({ error: 'server_error', error_description: 'internal_error' });
+    res.status(500).json({
+      error: 'server_error',
+      error_description: 'internal_error',
+    });
   }
 });
 
@@ -853,6 +1077,15 @@ router.put('/user', validate(updatePasswordSchema), async (req, res) => {
       `UPDATE refresh_tokens SET revoked_at = NOW() WHERE user_id = $1 AND revoked_at IS NULL`,
       [payload.sub]
     );
+    await pool.query(
+      `UPDATE user_sessions
+          SET revoked_at = COALESCE(revoked_at, NOW()),
+              revoke_reason = COALESCE(revoke_reason, 'password_reset'),
+              updated_at = NOW()
+        WHERE user_id = $1 AND revoked_at IS NULL`,
+      [payload.sub]
+    );
+    invalidateUserSessionsCache(payload.sub);
 
     res.json({ message: 'Password updated successfully.' });
   } catch (err) {
@@ -969,7 +1202,7 @@ router.post('/2fa/verify-login', async (req, res) => {
 // ═══════════════════════════════════════════════════════════
 //  POST /auth/v1/logout — تسجيل خروج (إبطال refresh tokens)
 // ═══════════════════════════════════════════════════════════
-router.post('/logout', async (req, res) => {
+router.post('/logout', apiLimiter, async (req, res) => {
   try {
     const auth = req.headers.authorization || '';
     const token = auth.replace('Bearer ', '').trim();
@@ -977,11 +1210,40 @@ router.post('/logout', async (req, res) => {
 
     try {
       const payload = jwt.verify(token, JWT_SECRET);
-      await pool.query(
-        `UPDATE refresh_tokens SET revoked_at = NOW()
+      if (payload.sid) {
+        await pool.query(
+          `UPDATE refresh_tokens
+              SET revoked_at = NOW()
+            WHERE session_id = $1 AND revoked_at IS NULL`,
+          [payload.sid]
+        );
+        await pool.query(
+          `UPDATE user_sessions
+              SET revoked_at = COALESCE(revoked_at, NOW()),
+                  revoke_reason = COALESCE(revoke_reason, 'logout'),
+                  updated_at = NOW()
+            WHERE id = $1 AND user_id = $2`,
+          [payload.sid, payload.sub]
+        );
+        invalidateSessionCache(payload.sid);
+      } else {
+        // Legacy access tokens had no session id; preserve the old safe
+        // behaviour and end all of that user's refresh sessions.
+        await pool.query(
+          `UPDATE refresh_tokens SET revoked_at = NOW()
  WHERE user_id = $1 AND revoked_at IS NULL`,
-        [payload.sub]
-      );
+          [payload.sub]
+        );
+        await pool.query(
+          `UPDATE user_sessions
+              SET revoked_at = COALESCE(revoked_at, NOW()),
+                  revoke_reason = COALESCE(revoke_reason, 'logout'),
+                  updated_at = NOW()
+            WHERE user_id = $1 AND revoked_at IS NULL`,
+          [payload.sub]
+        );
+        invalidateUserSessionsCache(payload.sub);
+      }
     } catch {
       // ignore invalid token
     }

@@ -68,6 +68,54 @@ const authLimiter = rateLimit({
   },
 });
 
+const ipKey = (req) => {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
+  return `ip:${ipKeyGenerator ? ipKeyGenerator(ip) : ip}`;
+};
+
+// Login: a broad per-IP ceiling plus a stricter per-IP+email ceiling.
+const loginIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 30 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  keyGenerator: ipKey,
+  message: {
+    error: 'too_many_requests',
+    error_description: 'محاولات دخول كثيرة من نفس الشبكة. حاول لاحقًا.',
+  },
+});
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 10 : 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  keyGenerator: (req) => {
+    const email = String(req.body?.email || '').toLowerCase().trim();
+    return `${ipKey(req)}:email:${email}`;
+  },
+  message: {
+    error: 'too_many_requests',
+    error_description: 'محاولات دخول كثيرة لهذا الحساب. حاول لاحقًا.',
+  },
+});
+
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: process.env.NODE_ENV === 'production' ? 120 : 3000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  keyGenerator: ipKey,
+  message: {
+    error: 'too_many_requests',
+    error_description: 'محاولات تجديد كثيرة. حاول لاحقًا.',
+  },
+});
+
 // ─── Signup: 5/ساعة لكل IP (يبقى على IP لأنه قبل المصادقة) ───
 const signupLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
@@ -82,4 +130,11 @@ const signupLimiter = rateLimit({
   },
 });
 
-module.exports = { authLimiter, apiLimiter, signupLimiter };
+module.exports = {
+  authLimiter,
+  loginLimiter,
+  loginIpLimiter,
+  refreshLimiter,
+  apiLimiter,
+  signupLimiter,
+};

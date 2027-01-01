@@ -30,7 +30,7 @@ const express = require('express');
 const pool = require('./src/db');
 const { initSocket } = require('./src/realtime/socket');
 const { optionalAuth } = require('./src/middleware/auth');
-const { authLimiter, apiLimiter, signupLimiter } = require('./src/middleware/rateLimit');
+const { apiLimiter, signupLimiter } = require('./src/middleware/rateLimit');
 
 // ─── إعدادات الإقلاع ───
 const IS_PROD = process.env.NODE_ENV === 'production';
@@ -327,7 +327,6 @@ app.get('/db-check', async (_req, res) => {
 // ═══════════════════════════════════════════════
 //  Auth Routes
 // ═══════════════════════════════════════════════
-app.use('/auth/v1/token', authLimiter);
 app.use('/auth/v1/signup', signupLimiter);
 app.use('/auth/v1/recover', recoveryLimiter);
 app.use('/auth/v1/verify', sensitiveLimiter);
@@ -490,6 +489,35 @@ serverInstance = app.listen(PORT, () => {
       });
   }, 60 * 60 * 1000);
   idempotencyCleanup.unref?.();
+
+  // Periodic auth hygiene: expired sessions, revoked refresh tokens, old
+  // login-attempt rows. Runs in the background and never blocks requests.
+  const authCleanup = setInterval(() => {
+    Promise.all([
+      pool.query(
+        `UPDATE user_sessions
+            SET revoked_at = COALESCE(revoked_at, NOW()),
+                revoke_reason = COALESCE(revoke_reason, 'expired'),
+                updated_at = NOW()
+          WHERE absolute_expires_at < NOW() AND revoked_at IS NULL`
+      ),
+      pool.query(
+        `DELETE FROM refresh_tokens
+          WHERE expires_at < NOW() - INTERVAL '30 days'`
+      ),
+      pool.query(
+        `DELETE FROM login_attempts
+          WHERE last_failed_at < NOW() - INTERVAL '30 days'`
+      ),
+      pool.query(
+        `DELETE FROM user_sessions
+          WHERE absolute_expires_at < NOW() - INTERVAL '60 days'`
+      ),
+    ]).catch((err) => {
+      console.warn('⚠️ auth cleanup failed:', err.message);
+    });
+  }, 60 * 60 * 1000);
+  authCleanup.unref?.();
 
   // Upgrade old gzip(JSON) backups to encrypted .qbak in the background.
   const migrationTimer = setTimeout(async () => {
