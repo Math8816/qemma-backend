@@ -28,10 +28,11 @@ build/
 .env.test
 *.env
 
-# ─── Storage (ملفات المستخدم) ───
-storage/
-uploads/
-backups/
+# ─── Storage (ملفات المستخدم في جذر المشروع فقط) ───
+# مهم: لا تستخدم storage/ بدون / لأنها تتجاهل src/storage أيضاً
+/storage/
+/uploads/
+/backups/
 
 # ─── Cypress (نواتج الاختبار) ───
 cypress/videos/
