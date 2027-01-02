@@ -5,10 +5,9 @@
 
 module.exports = {
   // ─── Storage Adapter ───
-  // 'db'  → PostgreSQL (default)
-  // 's3'  → Amazon S3 (later)
-  // 'r2'  → Cloudflare R2 (later)
-  // 'disk' → Local filesystem (fallback)
+  // 'db'  → PostgreSQL (default / local development)
+  // 'r2'  → Cloudflare R2 (S3-compatible; production)
+  // 's3'  → Amazon S3 / other S3-compatible endpoint
   storageType: process.env.BACKUP_STORAGE || 'db',
 
   // ─── Limits ───

@@ -77,6 +77,7 @@ async function list(scopeType, scopeId) {
  created_by_email, created_at, notes, version
  FROM backups
  WHERE scope_type = $1 AND scope_id = $2
+   AND storage_backend = 'db'
  ORDER BY created_at DESC`,
     [scopeType, scopeId]
   );
@@ -107,7 +108,8 @@ async function exists(id) {
   try {
     if (!id || id === 'undefined' || id === 'null') return false;
     const { rows } = await pool.query(
-      'SELECT 1 FROM backups WHERE id = $1 LIMIT 1',
+      `SELECT 1 FROM backups
+        WHERE id = $1 AND storage_backend = 'db' LIMIT 1`,
       [id]
     );
     return rows.length > 0;
@@ -132,7 +134,7 @@ async function loadWithDb(db, id) {
     const res = await db.query(
       `SELECT data_compressed, size_bytes, tables_count, 
  records_count, created_at, version
- FROM backups WHERE id = $1`,
+ FROM backups WHERE id = $1 AND storage_backend = 'db'`,
       [id]
     );
     rows = res.rows;
@@ -193,7 +195,8 @@ async function exportFile(id) {
   let rows;
   try {
     const res = await pool.query(
-      'SELECT data_compressed FROM backups WHERE id = $1',
+      `SELECT data_compressed FROM backups
+        WHERE id = $1 AND storage_backend = 'db'`,
       [id]
     );
     rows = res.rows;
@@ -223,7 +226,7 @@ async function remove(id) {
 
   try {
     const { rowCount } = await pool.query(
-      'DELETE FROM backups WHERE id = $1',
+      `DELETE FROM backups WHERE id = $1 AND storage_backend = 'db'`,
       [id]
     );
     return { deleted: rowCount > 0 };
@@ -239,12 +242,14 @@ async function remove(id) {
 async function cleanupWithDb(db, scopeType, scopeId, keepCount = 10) {
   const { rowCount } = await db.query(
     `DELETE FROM backups
- WHERE id IN (
- SELECT id FROM backups
- WHERE scope_type = $1 AND scope_id = $2
- ORDER BY created_at DESC
- OFFSET $3
- )`,
+ WHERE storage_backend = 'db'
+   AND id IN (
+   SELECT id FROM backups
+   WHERE scope_type = $1 AND scope_id = $2
+     AND storage_backend = 'db'
+   ORDER BY created_at DESC
+   OFFSET $3
+   )`,
     [scopeType, scopeId, keepCount]
   );
   return { deleted: rowCount };
@@ -261,7 +266,7 @@ function cleanupPrivileged(...args) {
 // One-time, idempotent upgrade of old gzip(JSON) rows to encrypted .qbak.
 async function encryptLegacyBackups() {
   const { rows } = await servicePool.query(
-    'SELECT id, data_compressed FROM backups'
+    "SELECT id, data_compressed FROM backups WHERE storage_backend = 'db'"
   );
   let migrated = 0;
   let failed = 0;
@@ -301,7 +306,8 @@ async function scopeOf(id) {
   try {
     if (!id || id === 'undefined' || id === 'null') return null;
     const { rows } = await pool.query(
-      'SELECT scope_type, scope_id FROM backups WHERE id = $1',
+      `SELECT scope_type, scope_id FROM backups
+        WHERE id = $1 AND storage_backend = 'db'`,
       [id]
     );
     return rows[0] || null;

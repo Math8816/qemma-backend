@@ -8,11 +8,12 @@ const express = require('express');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { exec } = require('child_process');
 const { promisify } = require('util');
 
 const pool = require('../db');
-const diskAdapter = require('../storage/disk');
+const storageAdapter = require('../storage');
 const { upload } = require('../middleware/upload');
 const { optionalAuth, requireAuth } = require('../middleware/auth');
 const { requireRole } = require('../middleware/authz');
@@ -122,7 +123,7 @@ router.post(
       const randomSuffix = crypto.randomBytes(4).toString('hex');
       const fileName = `${baseName}-${timestamp}-${randomSuffix}${ext}`;
 
-      await diskAdapter.upload(bucket, fileName, req.file.buffer);
+      await storageAdapter.upload(bucket, fileName, req.file.buffer);
 
       const { rows } = await pool.query(
         `INSERT INTO storage.objects
@@ -189,7 +190,7 @@ router.get('/object/:bucket/*', optionalAuth, async (req, res) => {
       return res.status(403).json({ ok: false, error: 'forbidden' });
     }
 
-    const buffer = await diskAdapter.download(bucket, fileName);
+    const buffer = await storageAdapter.download(bucket, fileName);
 
     res.set('Content-Type', rows[0].mime_type || 'application/octet-stream');
     res.set('Cache-Control', bucketRow.public ? 'public, max-age=3600' : 'private, max-age=60');
@@ -227,7 +228,7 @@ router.delete('/object/:bucket/*', requireAuth, async (req, res) => {
       return res.status(403).json({ ok: false, error: 'forbidden' });
     }
 
-    await diskAdapter.remove(bucket, fileName);
+    await storageAdapter.remove(bucket, fileName);
     await pool.query('DELETE FROM storage.objects WHERE id = $1', [rows[0].id]);
 
     res.json({ ok: true, message: 'File deleted' });
@@ -287,16 +288,15 @@ router.get('/list/:bucket', requireAuth, async (req, res) => {
 //  (على منصات ذات قرص مؤقت مثل Render تُفقد الملفات عند النشر)
 // ═══════════════════════════════════════════════
 router.post('/backup/create', requireAuth, requireRole('developer'), async (req, res) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'stokzi-backup-'));
+
   try {
     const PG_DUMP =
       process.env.PG_DUMP_PATH ||
       'C:\\Program Files\\PostgreSQL\\16\\bin\\pg_dump.exe';
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const fileName = `qemma-${timestamp}.sql`;
-    const backupDir = path.join(diskAdapter.STORAGE_ROOT, 'backups');
-
-    fs.mkdirSync(backupDir, { recursive: true });
-    const tmpPath = path.join(backupDir, fileName);
+    const tmpPath = path.join(tempDir, fileName);
 
     const cmd = `"${PG_DUMP}" -U${process.env.DB_USER}-h${process.env.DB_HOST}-p${process.env.DB_PORT}-d${process.env.DB_NAME}-f "${tmpPath}" --no-owner --no-privileges`;
 
@@ -305,27 +305,39 @@ router.post('/backup/create', requireAuth, requireRole('developer'), async (req,
       maxBuffer: 1024 * 1024 * 100,
     });
 
-    const stat = fs.statSync(tmpPath);
+    const buffer = fs.readFileSync(tmpPath);
+    const result = await storageAdapter.upload('backups', fileName, buffer);
 
-    const { rows } = await pool.query(
-      `INSERT INTO storage.objects
- (bucket_id, name, owner, size, mime_type, metadata)
- VALUES ($1, $2, $3, $4, $5, $6)
- RETURNING id, name, size, created_at`,
-      [
-        'backups',
-        fileName,
-        req.user.sub,
-        stat.size,
-        'application/sql',
-        JSON.stringify({ type: 'database_backup', ephemeral_disk: true }),
-      ]
-    );
+    try {
+      const { rows } = await pool.query(
+        `INSERT INTO storage.objects
+   (bucket_id, name, owner, size, mime_type, metadata)
+   VALUES ($1, $2, $3, $4, $5, $6)
+   RETURNING id, name, size, created_at`,
+        [
+          'backups',
+          fileName,
+          req.user.sub,
+          buffer.length,
+          'application/sql',
+          JSON.stringify({
+            type: 'database_backup',
+            storage_backend: process.env.STORAGE_BACKEND || 'disk',
+            storage_key: result?.key || null,
+          }),
+        ]
+      );
 
-    res.status(201).json({ ok: true, data: rows[0] });
+      res.status(201).json({ ok: true, data: rows[0] });
+    } catch (err) {
+      await storageAdapter.remove('backups', fileName).catch(() => {});
+      throw err;
+    }
   } catch (err) {
     console.error('Backup create error:', err.message);
     res.status(500).json({ ok: false, error: 'backup_failed' });
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
 

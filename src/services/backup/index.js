@@ -7,11 +7,17 @@ const config = require('./config');
 const qbak = require('./qbak');
 
 // ─── Adapters ───
+const s3Adapter = require('./adapters/s3.adapter');
 const adapters = {
   db: require('./adapters/db.adapter'),
-  // s3: require('./adapters/s3.adapter'),   // ← فعّلها عند الحاجة
-  // disk: require('./adapters/disk.adapter'),
+  s3: s3Adapter,
+  r2: s3Adapter,
 };
+
+if (config.storageType === 's3' || config.storageType === 'r2') {
+  const { assertR2Config } = require('../../storage/r2Client');
+  assertR2Config({ needBackupBucket: true, needUploadBucket: false });
+}
 
 // ─── اختر Adapter حسب .env ───
 const adapter = adapters[config.storageType];

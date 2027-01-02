@@ -11,7 +11,9 @@
     "db:role": "node scripts/provision-db-role.js",
     "db:check": "node scripts/check-db-roles.js",
     "test": "node tests/all.test.js",
-    "test:api": "node tests/api.integration.js"
+    "test:api": "node tests/api.integration.js",
+    "test:r2": "node tests/r2.integration.js",
+    "migrate:files:r2": "node scripts/migrate-files-to-r2.js"
   },
   "keywords": [
     "backend",
@@ -21,6 +23,7 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1200.0",
     "@sentry/node": "^11.27.0",
     "bcrypt": "^6.0.0",
     "cors": "^2.8.5",
