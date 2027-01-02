@@ -38,6 +38,7 @@ migrations/
 ├── 027_backfill_ledger_tax.sql # تعبئة الضريبة والصافي في القيود التاريخية
 ├── 028_allow_product_unit_cascade.sql # السماح بحذف product_units بالتتابع مع حذف المحل/المنظمة/المنتج
 ├── 029_session_security.sql     # user_sessions + ربط refresh_tokens بالجلسة + login_attempts
+├── 030_r2_backup_storage.sql    # أعمدة تخزين النسخ على R2/S3 + فهارس
 ├── README.md
 └── history/               # الترحيلات القديمة 000…024 (للأرشيف فقط — لا تُنفَّذ)
 ```
@@ -76,6 +77,7 @@ migrations/
 | `027_backfill_ledger_tax.sql` | تعبئة `tax_amount` و`tax_rate` و`subtotal` للقيود التاريخية من الفواتير والمرتجعات، مع عكس الإشارة للقيود العكسية |
 | `028_allow_product_unit_cascade.sql` | تحديث `guard_product_unit_changes` للسماح بحذف `product_units` عند حذف المحل/المنظمة/المنتج (ON DELETE CASCADE) مع بقاء منع حذف وحدة الأساس المباشر |
 | `029_session_security.sql` | إنشاء `user_sessions` (سجل جلسات الخادم) + `refresh_tokens.session_id` (ربط الجلسة) + `login_attempts` (قفل محاولات الدخول) مع الفهارس والقيود |
+| `030_r2_backup_storage.sql` | إضافة `storage_backend` و`storage_bucket` و`storage_key` إلى `backups` + فهرسي التخزين والنطاق |
 
 > **سبب الترتيب:** بعض الفهارس/القيود تستدعي دوالًا (مثل `get_year_month(date)`)،
 > لذلك تُنفَّذ الدوال قبل القيود: `000_1` ← `000_2` ← `000_3`.
