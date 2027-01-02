@@ -303,7 +303,7 @@ function buildInviteHtml({ name, email, role, contextName, tempPassword, loginUr
  </p>
  </div>
  <div class="footer">
- 2026 Stokzi — جميع الحقوق محفوظة
+ 2027 Stokzi — جميع الحقوق محفوظة
  </div>
  </div>
  </body>
