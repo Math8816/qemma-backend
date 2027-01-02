@@ -58,6 +58,8 @@ const DEFAULT_ORIGINS = [
   'https://app.qemma-platform.com',
   'https://qemma-platform.web.app',
   'https://qc-services.vercel.app',
+  'https://stokzi.com',
+  'https://www.stokzi.com',
 ];
 
 const ENV_ORIGINS = String(process.env.FRONTEND_ORIGINS || '')

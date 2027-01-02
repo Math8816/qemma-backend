@@ -458,7 +458,7 @@ router.post('/', optionalAuth, async (req, res) => {
     }
 
     // ═══ 8. إرسال الإيميل ═══
-    const loginUrl = `${process.env.FRONTEND_URL || 'https://qc-services.vercel.app'}/login`;
+    const loginUrl = `${process.env.FRONTEND_URL || 'https://stokzi.com'}/login`;
 
     try {
       const html = buildInviteHtml({
@@ -829,7 +829,7 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
       }
     } catch (e) {}
 
-    const loginUrl = `${process.env.FRONTEND_URL || 'https://qc-services.vercel.app'}/login`;
+    const loginUrl = `${process.env.FRONTEND_URL || 'https://stokzi.com'}/login`;
     const html = buildInviteHtml({
       name: targetUser.full_name,
       email: targetUser.email,
