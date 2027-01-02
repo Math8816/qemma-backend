@@ -406,7 +406,7 @@ if (app._router?.stack) {
 //  Root
 // ═══════════════════════════════════════════════
 app.get('/', (_req, res) => {
-  const base = { message: 'Qemma Backend', version: APP_VERSION };
+  const base = { message: 'Stokzi Backend', version: APP_VERSION };
 
   if (IS_PROD) return res.json(base);
 

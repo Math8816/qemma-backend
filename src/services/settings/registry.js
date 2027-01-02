@@ -101,7 +101,7 @@ const PLATFORM = {
   },
   siteName: {
     type: 'string',
-    default: 'منصة القمة',
+    default: 'Stokzi',
     check: (v) => isNonEmptyString(v, 120),
     error: 'invalid_site_name',
     consumers: ['public settings', 'landing'],

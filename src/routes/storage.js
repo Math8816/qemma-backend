@@ -295,7 +295,7 @@ router.post('/backup/create', requireAuth, requireRole('developer'), async (req,
       process.env.PG_DUMP_PATH ||
       'C:\\Program Files\\PostgreSQL\\16\\bin\\pg_dump.exe';
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const fileName = `qemma-${timestamp}.sql`;
+    const fileName = `stokzi-${timestamp}.sql`;
     const tmpPath = path.join(tempDir, fileName);
 
     const cmd = `"${PG_DUMP}" -U${process.env.DB_USER}-h${process.env.DB_HOST}-p${process.env.DB_PORT}-d${process.env.DB_NAME}-f "${tmpPath}" --no-owner --no-privileges`;

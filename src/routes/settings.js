@@ -189,7 +189,7 @@ router.get('/public', async (req, res) => {
     res.json({
       ok: true,
       data: {
-        siteName: 'منصة القمة',
+        siteName: 'Stokzi',
         siteEmail: '',
         contactPhone: '01065110800',
         contactWhatsapp: '01128623521',

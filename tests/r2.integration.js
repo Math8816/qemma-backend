@@ -73,8 +73,11 @@ const server = http.createServer(async (req, res) => {
 
   const id = crypto.randomUUID();
   const scopeId = '00000000-0000-0000-0000-000000000000';
+  const tenantBackupId = crypto.randomUUID();
+  const tenantScopeId = crypto.randomUUID();
   const data = { test: true, at: new Date().toISOString(), items: [1, 2, 3] };
   let backupSaved = false;
+  let tenantBackupSaved = false;
 
   try {
     const saved = await backupStorage.savePrivileged(
@@ -104,6 +107,37 @@ const server = http.createServer(async (req, res) => {
     backupSaved = false;
     assert.strictEqual(await backupStorage.exists(id), false);
 
+    // Store-admin backups use scope_type=tenant and a tenant scope id.
+    const tenantData = { store: true, items: [4, 5, 6] };
+    const tenantSaved = await backupStorage.savePrivileged(
+      tenantBackupId,
+      'tenant',
+      tenantScopeId,
+      tenantData,
+      {
+        tables_count: 1,
+        records_count: 1,
+        version: '2.1',
+      }
+    );
+    tenantBackupSaved = true;
+    assert.strictEqual(tenantSaved.id, tenantBackupId);
+    assert.ok(
+      objects.has(
+        `test-backups/backups/tenant/${tenantScopeId}/${tenantBackupId}.qbak`
+      )
+    );
+    const tenantLoaded = await backupStorage.loadPrivileged(tenantBackupId);
+    assert.deepStrictEqual(tenantLoaded.data, tenantData);
+    const tenantRemoved = await backupStorage.delete(tenantBackupId);
+    assert.strictEqual(tenantRemoved.deleted, true);
+    tenantBackupSaved = false;
+    assert.ok(
+      objects.has(
+        `test-backups/backups/tenant/${tenantScopeId}/${tenantBackupId}.qbak`
+      ) === false
+    );
+
     await storage.upload('attachments', 'r2-test.txt', Buffer.from('hello-r2'));
     assert.strictEqual(
       (await storage.download('attachments', 'r2-test.txt')).toString(),
@@ -118,6 +152,9 @@ const server = http.createServer(async (req, res) => {
   } finally {
     if (backupSaved) {
       await backupStorage.delete(id).catch(() => {});
+    }
+    if (tenantBackupSaved) {
+      await backupStorage.delete(tenantBackupId).catch(() => {});
     }
     await new Promise((resolve) => server.close(resolve));
   }

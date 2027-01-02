@@ -234,6 +234,9 @@ async function validateContext(inviter, targetRole, organizationId, tenantId) {
 // Helper — بناء HTML الدعوة
 // ═══════════════════════════════════════════════════════════
 function buildInviteHtml({ name, email, role, contextName, tempPassword, loginUrl }) {
+  const logoUrl =
+    process.env.EMAIL_LOGO_URL ||
+    `${(process.env.FRONTEND_URL || 'https://stokzi.com').replace(/\/$/, '')}/logo512.png`;
   const roleLabel = {
     developer: 'مطور',
     dev_assistant: 'مساعد المطور',
@@ -276,8 +279,9 @@ function buildInviteHtml({ name, email, role, contextName, tempPassword, loginUr
  <body>
  <div class="container">
  <div class="header">
- <h1> منصة القمة</h1>
- <p>نظام إدارة المحلات المتكامل</p>
+ <img src="${logoUrl}" alt="Stokzi" width="72" height="72" style="display:block;margin:0 auto 12px;border-radius:18px;" />
+ <h1>Stokzi</h1>
+ <p>من الرف إلى التقرير</p>
  </div>
  <div class="content">
  <h2>مرحباً${name || email}،</h2>
@@ -299,7 +303,7 @@ function buildInviteHtml({ name, email, role, contextName, tempPassword, loginUr
  </p>
  </div>
  <div class="footer">
- 2026 منصة القمة — جميع الحقوق محفوظة
+ 2026 Stokzi — جميع الحقوق محفوظة
  </div>
  </div>
  </body>
@@ -438,7 +442,7 @@ router.post('/', optionalAuth, async (req, res) => {
     }
 
     // ═══ 7. جلب اسم السياق (للإيميل) ═══
-    let contextName = 'منصة القمة';
+    let contextName = 'Stokzi';
     try {
       if (finalOrgId) {
         const orgRes = await pool.query(
@@ -472,7 +476,7 @@ router.post('/', optionalAuth, async (req, res) => {
 
       await sendEmail({
         to: normalizedEmail,
-        subject: `دعوة للانضمام إلى${contextName}— منصة القمة`,
+        subject: `دعوة للانضمام إلى ${contextName} — Stokzi`,
         html,
         text: `مرحباً${fullName || normalizedEmail}،
 
@@ -812,7 +816,7 @@ router.post('/:userId/resend', optionalAuth, async (req, res) => {
     );
 
     // جلب اسم السياق
-    let contextName = 'منصة القمة';
+    let contextName = 'Stokzi';
     try {
       if (targetUser.organization_id) {
         const r = await pool.query(

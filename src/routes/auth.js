@@ -958,10 +958,13 @@ router.post('/recover', validate(recoverSchema), async (req, res) => {
       try {
         await sendEmail({
           to: user.email,
-          subject: 'إعادة تعيين كلمة المرور — Qemma',
+          subject: 'إعادة تعيين كلمة المرور — Stokzi',
           text: `رمز إعادة تعيين كلمة المرور:${code}\nالرمز صالح لمدة 15 دقيقة ولا يجب مشاركته مع أي شخص.`,
           html: `<div dir="rtl" style="font-family:sans-serif">
- <p>طلب إعادة تعيين كلمة المرور لحسابك في <b>Qemma</b>.</p>
+ <img src="${(process.env.FRONTEND_URL || 'https://stokzi.com').replace(/\/$/, '')}/logo512.png" alt="Stokzi" width="64" height="64" style="display:block;margin:0 0 12px;border-radius:16px;" />
+ <h2 style="margin:0 0 4px">Stokzi</h2>
+ <p style="margin:0 0 18px;color:#64748b">من الرف إلى التقرير</p>
+ <p>طلب إعادة تعيين كلمة المرور لحسابك في <b>Stokzi</b>.</p>
  <p>رمز التحقق:</p>
  <p style="font-size:26px;letter-spacing:6px;font-weight:bold">${code}</p>
  <p>الرمز صالح لمدة 15 دقيقة. إن لم تطلب ذلك فتجاهل هذه الرسالة.</p>

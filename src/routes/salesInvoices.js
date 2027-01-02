@@ -124,7 +124,7 @@ function buildInvoiceShareToken(invoice) {
       JWT_SECRET,
       {
         expiresIn: INVOICE_SHARE_TTL,
-        issuer: 'qemma',
+        issuer: 'stokzi',
         audience: 'invoice-share',
       }
     );
@@ -570,7 +570,7 @@ router.get('/public/:token', async (req, res) => {
     let payload;
     try {
       payload = jwt.verify(req.params.token, JWT_SECRET, {
-        issuer: 'qemma',
+        issuer: 'stokzi',
         audience: 'invoice-share',
       });
     } catch {

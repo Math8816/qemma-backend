@@ -44,7 +44,7 @@ function buildStatementShareToken({
       JWT_SECRET,
       {
         expiresIn: STATEMENT_SHARE_TTL,
-        issuer: 'qemma',
+        issuer: 'stokzi',
         audience: 'statement-share',
       }
     );
@@ -473,7 +473,7 @@ router.get('/public/statement/:token', async (req, res) => {
     let payload;
     try {
       payload = jwt.verify(req.params.token, JWT_SECRET, {
-        issuer: 'qemma',
+        issuer: 'stokzi',
         audience: 'statement-share',
       });
     } catch {
